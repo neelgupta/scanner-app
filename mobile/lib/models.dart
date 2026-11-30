@@ -1,0 +1,36 @@
+// Mirrors backend/src/schema.ts.
+
+enum FieldKind { text, multiline, phone, email, url }
+
+class FieldDef {
+  const FieldDef(this.key, this.label, [this.kind = FieldKind.text]);
+  final String key;
+  final String label;
+  final FieldKind kind;
+}
+
+/// Fields that hold several values (entered separated by ";").
+const listFields = {'phones', 'emails', 'social_media'};
+
+/// The review form, in the order a person reads a card. Each maps to a sheet column.
+const formFields = [
+  FieldDef('name', 'Name'),
+  FieldDef('designation', 'Designation'),
+  FieldDef('business', 'Business'),
+  FieldDef('category', 'Category (type of business)'),
+  FieldDef('phones', 'Contacts (separate with ;) → Contact1–3', FieldKind.phone),
+  FieldDef('emails', 'Emails (separate with ;) → Email1–2', FieldKind.email),
+  FieldDef('website', 'Website', FieldKind.url),
+  FieldDef('social_media', 'Social Media (separate with ;)'),
+  FieldDef('address', 'Address', FieldKind.multiline),
+  FieldDef('city', 'City'),
+  FieldDef('state', 'State'),
+  FieldDef('country', 'Country'),
+  FieldDef('zip_code', 'Zip Code', FieldKind.phone),
+  FieldDef('notes', 'Notes', FieldKind.multiline),
+];
+
+class ScanResult {
+  ScanResult(this.fields);
+  final Map<String, dynamic> fields;
+}

@@ -1,0 +1,22 @@
+node_modules/
+.env
+data/
+*.tmp
+.DS_Store
+# Google service account key: never commit
+google-service-account*.json
+*-service-account*.json
+/backend/saas-workshop-493407-f5506823b1a6.json
+
+# Google sign-in (OAuth) files: never commit
+google-oauth-client*.json
+google-oauth-token*.json
+client_secret_*.json
+
+# Release build outputs and signing key (back these up, never commit)
+release/
+release-backend-url.txt
+mobile/android/key.properties
+mobile/android/*.jks
+# App user accounts (hashed passwords)
+backend/users.json
