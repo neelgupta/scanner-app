@@ -11,7 +11,7 @@ import { ExtractionError } from "../lib/extract";
 import { CardDataInput, type CardData } from "../lib/schema";
 import { createSession, readSession } from "../lib/session";
 import { generatePassword, UserStore } from "../lib/users";
-import { StatsStore } from "../lib/stats";
+import { StatsStore, dayKey } from "../lib/stats";
 
 const SECRET = "test-session-secret";
 const CARD = CardDataInput.parse({ name: "Asha Patel", business: "Acme Pvt Ltd", phones: ["+919876543210"] });
@@ -287,11 +287,25 @@ describe("dashboard stats", () => {
     expect((await request().get("/admin/api/stats").set(bearer(token))).status).toBe(403);
     const r = await request().get("/admin/api/stats").set(bearer(admin));
     expect(r.status).toBe(200);
-    expect(r.body.totals).toMatchObject({ appUsers: 1, activeToday: 1, scansToday: 2, scansWeek: 2, scanErrorsWeek: 1, draftsWeek: 1 });
-    expect(r.body.days).toHaveLength(14);
+    expect(r.body.totals).toMatchObject({ appUsers: 1, activeUsers: 1, scans: 2, scanErrors: 1, drafts: 1 });
+    expect(r.body.totals.busiestDay.scans).toBe(2);
+    expect(r.body.days).toHaveLength(14); // default: last 14 days
     expect(r.body.days.at(-1)).toMatchObject({ scans: 2, scanErrors: 1, drafts: 1, active: 1 });
     const asha = r.body.users.find((u: { username: string }) => u.username === "asha");
-    expect(asha).toMatchObject({ scansWeek: 2, scansTotal: 2 });
+    expect(asha).toMatchObject({ scansInRange: 2, scansTotal: 2 });
+
+    // A custom range: older days count only when they're in it.
+    const day = (n: number) => dayKey(new Date(Date.now() - n * 86400_000));
+    (deps.stats as StatsStore).record("asha", "scan", new Date(Date.now() - 20 * 86400_000));
+    const old = (await request().get(`/admin/api/stats?from=${day(25)}&to=${day(15)}`).set(bearer(admin))).body;
+    expect(old.range).toMatchObject({ from: day(25), to: day(15), days: 11 });
+    expect(old.totals.scans).toBe(1);
+    expect(old.users[0].scansInRange).toBe(1);
+    // Future dates, reversed ranges and ranges beyond the 120 days kept are clamped.
+    const clamped = (await request().get(`/admin/api/stats?from=2000-01-01&to=2999-01-01`).set(bearer(admin))).body;
+    expect(clamped.range).toMatchObject({ to: day(0), days: 120 });
+    const reversed = (await request().get(`/admin/api/stats?from=${day(1)}&to=${day(5)}`).set(bearer(admin))).body;
+    expect(reversed.range.days).toBe(1);
     expect(asha.lastScan).toBeTruthy();
     expect(r.body.users.map((u: { username: string }) => u.username)).not.toContain("boss"); // admins aren't app users
     expect(JSON.stringify(r.body)).not.toContain("Acme"); // counts only, never card contents

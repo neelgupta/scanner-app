@@ -2,6 +2,7 @@
 
 /** Dashboard: how the app is being used (counts only; card details stay in each user's Google Sheet). */
 import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Expired, api, fmtDate, timeAgo, useAdmin } from "./client";
 
@@ -13,19 +14,19 @@ type UserRow = {
   lastSeen: string | null;
   lastLogin: string | null;
   lastScan: string | null;
-  scansWeek: number;
+  scansInRange: number;
   scansTotal: number;
 };
 type Stats = {
   since: string;
+  range: { from: string; to: string; days: number; earliest: string };
   totals: {
     appUsers: number;
-    activeToday: number;
-    activeWeek: number;
-    scansToday: number;
-    scansWeek: number;
-    scanErrorsWeek: number;
-    draftsWeek: number;
+    activeUsers: number;
+    scans: number;
+    scanErrors: number;
+    drafts: number;
+    busiestDay: Day;
   };
   days: Day[];
   users: UserRow[];
@@ -34,8 +35,51 @@ type Stats = {
 
 const fmt = (n: number) => n.toLocaleString();
 
+// ---------- Date range ----------
+
+const PRESETS = [
+  { key: "today", label: "Today", days: 1 },
+  { key: "7d", label: "Last 7 days", days: 7 },
+  { key: "14d", label: "Last 14 days", days: 14 },
+  { key: "30d", label: "Last 30 days", days: 30 },
+  { key: "90d", label: "Last 90 days", days: 90 },
+] as const;
+const DEFAULT_RANGE = "14d";
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Local calendar date "YYYY-MM-DD". */
+function ymd(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+function daysAgo(n: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() - n);
+  return ymd(d);
+}
+
+type Range = { key: string; from: string; to: string; label: string };
+
+/** The range from the address: ?range=7d, or ?range=custom&from=…&to=… (default: last 14 days). */
+function rangeFromParams(params: URLSearchParams): Range {
+  const key = params.get("range") ?? DEFAULT_RANGE;
+  const preset = PRESETS.find((p) => p.key === key);
+  if (preset) return { key, from: daysAgo(preset.days - 1), to: daysAgo(0), label: preset.label };
+  const from = params.get("from") ?? "";
+  const to = params.get("to") ?? "";
+  if (key === "custom" && DATE.test(from) && DATE.test(to) && from <= to) {
+    return { key, from, to, label: `${longDay(from)} – ${longDay(to)}` };
+  }
+  const d = PRESETS.find((p) => p.key === DEFAULT_RANGE)!;
+  return { key: d.key, from: daysAgo(d.days - 1), to: daysAgo(0), label: d.label };
+}
+
 export default function DashboardView() {
   const { onExpired } = useAdmin();
+  const router = useRouter();
+  const pathname = usePathname();
+  const params = useSearchParams();
+  const range = rangeFromParams(new URLSearchParams(params.toString()));
   const [stats, setStats] = useState<Stats | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -44,23 +88,38 @@ export default function DashboardView() {
     setLoading(true);
     setError(null);
     try {
-      setStats(await api<Stats>("GET", "/admin/api/stats"));
+      setStats(await api<Stats>("GET", `/admin/api/stats?from=${range.from}&to=${range.to}`));
     } catch (e) {
       if (e instanceof Expired) onExpired(e.message);
       else setError((e as Error).message);
     } finally {
       setLoading(false);
     }
-  }, [onExpired]);
+  }, [onExpired, range.from, range.to]);
 
   useEffect(() => {
     load();
   }, [load]);
 
+  const setRange = (next: { key: string; from?: string; to?: string }) => {
+    const q = new URLSearchParams();
+    if (next.key === "custom") {
+      q.set("range", "custom");
+      q.set("from", next.from!);
+      q.set("to", next.to!);
+    } else if (next.key !== DEFAULT_RANGE) {
+      q.set("range", next.key);
+    }
+    const qs = q.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  };
+
   if (!stats) return <section>{error ? <p className="error">{error}</p> : <p className="center">Loading…</p>}</section>;
 
   const t = stats.totals;
   const users = [...stats.users].sort((a, b) => (b.lastSeen ?? "").localeCompare(a.lastSeen ?? ""));
+  const perDay = stats.range.days ? t.scans / stats.range.days : 0;
+  const rangeText = stats.range.days === 1 ? longDay(stats.range.from) : `${longDay(stats.range.from)} – ${longDay(stats.range.to)}`;
 
   return (
     <section>
@@ -69,66 +128,74 @@ export default function DashboardView() {
           <h1>Dashboard</h1>
           <p className="muted">How the app is being used. Counted since {fmtDate(stats.since)}.</p>
         </div>
-        <button onClick={load} disabled={loading}>
+      </div>
+
+      <div className="filters">
+        <DateFilter range={range} earliest={stats.range.earliest} onChange={setRange} />
+        {range.key !== "custom" && <span className="muted range-text">{rangeText}</span>}
+        <button className="refresh" onClick={load} disabled={loading}>
           {loading ? "Refreshing…" : "Refresh"}
         </button>
       </div>
       {error && <p className="error">{error}</p>}
 
-      <div className="tiles">
-        <Tile label="App users" value={t.appUsers} />
-        <Tile label="Active today" value={t.activeToday} />
-        <Tile label="Active, last 7 days" value={t.activeWeek} sub={t.appUsers ? `of ${fmt(t.appUsers)} users` : undefined} />
-        <Tile label="Scans today" value={t.scansToday} />
-        <Tile
-          label="Scans, last 7 days"
-          value={t.scansWeek}
-          sub={t.scanErrorsWeek ? `${fmt(t.scanErrorsWeek)} couldn't be read` : "All read successfully"}
-        />
-        <Tile label="AI drafts, last 7 days" value={t.draftsWeek} />
-      </div>
-
-      <ScansChart days={stats.days} />
-
-      <div className="card list">
-        <div className="card-head">
-          <h2>User activity</h2>
-          <Link href="/admin/users" className="small-link">
-            Manage users →
-          </Link>
+      {/* While new numbers load, the old ones stay in place, faded (no jump). */}
+      <div className={loading ? "dash-body loading" : "dash-body"} aria-busy={loading}>
+        <div className="tiles">
+          <Tile label="App users" value={t.appUsers} sub="All accounts" />
+          <Tile label="Active users" value={t.activeUsers} sub={t.appUsers ? `of ${fmt(t.appUsers)} used the app` : undefined} />
+          <Tile label="Scans" value={t.scans} sub={`${perDay < 10 ? perDay.toFixed(1) : Math.round(perDay)} per day on average`} />
+          <Tile label="Couldn't be read" value={t.scanErrors} sub={t.scans + t.scanErrors ? `${Math.round((t.scanErrors / (t.scans + t.scanErrors)) * 100)}% of attempts` : undefined} />
+          <Tile label="AI drafts" value={t.drafts} sub="Follow-up messages" />
+          <Tile
+            label="Busiest day"
+            value={t.busiestDay?.scans ?? 0}
+            sub={t.busiestDay && t.busiestDay.scans > 0 ? `scans on ${longDay(t.busiestDay.date)}` : "No scans yet"}
+          />
         </div>
-        {users.length === 0 ? (
-          <p className="muted pad">No app users yet. Add one on the Users page.</p>
-        ) : (
-          <table className="activity">
-            <thead>
-              <tr>
-                <th>User</th>
-                <th>Last active</th>
-                <th className="num">Scans, 7 days</th>
-                <th className="num">Total scans</th>
-                <th>Last scan</th>
-              </tr>
-            </thead>
-            <tbody>
-              {users.map((u) => (
-                <tr key={u.username}>
-                  <td>
-                    <strong>{u.username}</strong>
-                    {u.name && <div className="name">{u.name}</div>}
-                  </td>
-                  <td>{timeAgo(u.lastSeen)}</td>
-                  <td className="num">{fmt(u.scansWeek)}</td>
-                  <td className="num">{fmt(u.scansTotal)}</td>
-                  <td>{timeAgo(u.lastScan)}</td>
+
+        <ScansChart days={stats.days} subtitle={`${range.label}, all users`} today={ymd(new Date())} />
+
+        <div className="card list">
+          <div className="card-head">
+            <h2>User activity</h2>
+            <Link href="/admin/users" className="small-link">
+              Manage users →
+            </Link>
+          </div>
+          {users.length === 0 ? (
+            <p className="muted pad">No app users yet. Add one on the Users page.</p>
+          ) : (
+            <table className="activity">
+              <thead>
+                <tr>
+                  <th>User</th>
+                  <th>Last active</th>
+                  <th className="num">Scans in period</th>
+                  <th className="num">Total scans</th>
+                  <th>Last scan</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
+              </thead>
+              <tbody>
+                {users.map((u) => (
+                  <tr key={u.username}>
+                    <td>
+                      <strong>{u.username}</strong>
+                      {u.name && <div className="name">{u.name}</div>}
+                    </td>
+                    <td>{timeAgo(u.lastSeen)}</td>
+                    <td className="num">{fmt(u.scansInRange)}</td>
+                    <td className="num">{fmt(u.scansTotal)}</td>
+                    <td>{timeAgo(u.lastScan)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
       </div>
 
-      <div className="card">
+      {/* <div className="card">
         <h2>Server</h2>
         <dl className="facts">
           <dt>Card reading</dt>
@@ -151,9 +218,108 @@ export default function DashboardView() {
             )}
           </dd>
         </dl>
-      </div>
-      <p className="muted small">Only counts are kept. Card details and photos stay in each user&apos;s own Google Sheet and Drive.</p>
+      </div> */}
+      <p className="muted small">
+        Only counts are kept, for 120 days. Card details and photos stay in each user&apos;s own Google Sheet and Drive.
+      </p>
     </section>
+  );
+}
+
+/** A 16px bold tick (an icon, so every menu row keeps the same height). */
+function Check({ on }: { on: boolean }) {
+  return (
+    <svg className="tick" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+      {on && <path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />}
+    </svg>
+  );
+}
+
+/** Date range menu: presets as rows (the chosen one ticked), custom range at the bottom. */
+function DateFilter({ range, earliest, onChange }: { range: Range; earliest: string; onChange: (r: { key: string; from?: string; to?: string }) => void }) {
+  const [open, setOpen] = useState(false);
+  const [from, setFrom] = useState(range.from);
+  const [to, setTo] = useState(range.to);
+  const [problem, setProblem] = useState<string | null>(null);
+  const ref = useRef<HTMLDivElement>(null);
+  const today = ymd(new Date());
+
+  useEffect(() => {
+    if (!open) return;
+    setFrom(range.from);
+    setTo(range.to);
+    setProblem(null);
+    const onDown = (e: MouseEvent) => ref.current && !ref.current.contains(e.target as Node) && setOpen(false);
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open, range.from, range.to]);
+
+  const applyCustom = () => {
+    if (!from || !to) return setProblem("Pick both dates.");
+    if (from > to) return setProblem("The start date is after the end date.");
+    if (to > today) return setProblem("The end date can't be in the future.");
+    if (from < earliest) return setProblem(`Counts go back to ${longDay(earliest)}.`);
+    onChange({ key: "custom", from, to });
+    setOpen(false);
+  };
+
+  return (
+    <div className="datefilter" ref={ref}>
+      <button className="datefilter-btn" aria-haspopup="true" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+          <path
+            fill="currentColor"
+            d="M19 4h-1V2h-2v2H8V2H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 16H5V10h14v10zm0-12H5V6h14v2z"
+          />
+        </svg>
+        {range.label}
+        <span aria-hidden="true">▾</span>
+      </button>
+      {open && (
+        <div className="datefilter-menu" role="menu">
+          {PRESETS.map((p) => (
+            <button
+              key={p.key}
+              role="menuitemradio"
+              aria-checked={range.key === p.key}
+              className={range.key === p.key ? "preset on" : "preset"}
+              onClick={() => {
+                onChange({ key: p.key });
+                setOpen(false);
+              }}
+            >
+              <Check on={range.key === p.key} />
+              {p.label}
+            </button>
+          ))}
+          <div className="custom">
+            <div className="custom-title">
+              <Check on={range.key === "custom"} />
+              Custom range
+            </div>
+            <div className="custom-row">
+              <label>
+                From
+                <input type="date" value={from} min={earliest} max={today} onChange={(e) => setFrom(e.target.value)} />
+              </label>
+              <label>
+                To
+                <input type="date" value={to} min={earliest} max={today} onChange={(e) => setTo(e.target.value)} />
+              </label>
+            </div>
+            {problem && <p className="error small-error">{problem}</p>}
+            <button className="primary apply" onClick={applyCustom}>
+              Apply
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -176,13 +342,16 @@ function niceMax(max: number): { top: number; step: number } {
   return { top: Math.ceil(max / step) * step, step };
 }
 
+const longDay = (date: string) =>
+  new Date(`${date}T00:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+
 const shortDay = (date: string) => {
   const d = new Date(`${date}T00:00:00`);
   return d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
 };
 
-/** Scans per day, last 14 days: one series, bars from a single baseline, hover tooltip, table view. */
-function ScansChart({ days }: { days: Day[] }) {
+/** Scans per day for the chosen range: one series, bars from a single baseline, hover tooltip, table view. */
+function ScansChart({ days, subtitle, today }: { days: Day[]; subtitle: string; today: string }) {
   const [hover, setHover] = useState<number | null>(null);
   const [asTable, setAsTable] = useState(false);
   // Draw at the real width so text stays 11px on a phone instead of being scaled down.
@@ -203,20 +372,22 @@ function ScansChart({ days }: { days: Day[] }) {
   const max = Math.max(0, ...days.map((d) => d.scans));
   const { top, step } = niceMax(max);
   const band = plotW / days.length;
-  const barW = Math.min(24, band - 8);
+  // Bars: at most 24px, with at least a 2px gap between neighbours (90 days still fits).
+  const barW = Math.max(1, Math.min(24, band - Math.max(2, band * 0.3)));
   const y = (v: number) => pad.top + plotH - (v / top) * plotH;
   const peak = max > 0 ? days.findIndex((d) => d.scans === max) : -1;
   const ticks = Array.from({ length: Math.round(top / step) + 1 }, (_, i) => i * step);
   const hovered = hover === null ? null : days[hover];
-  // Date labels: every other day, or every 4th when bars are narrow; always "Today".
-  const every = band < 34 ? 4 : 2;
+  // Date labels at least ~56px apart, counted back from the last day so it is always labelled.
+  const every = Math.max(1, Math.ceil(56 / band));
+  const dayLabel = (date: string) => (date === today ? "Today" : shortDay(date));
 
   return (
     <div className="card">
       <div className="card-head">
         <div>
           <h2>Scans per day</h2>
-          <p className="muted">Last 14 days, all users</p>
+          <p className="muted">{subtitle}</p>
         </div>
         <button className="link" onClick={() => setAsTable((v) => !v)}>
           {asTable ? "Show chart" : "Show as table"}
@@ -248,7 +419,7 @@ function ScansChart({ days }: { days: Day[] }) {
         </table>
       ) : (
         <div className="chart" ref={box} onMouseLeave={() => setHover(null)}>
-          <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Scans per day for the last 14 days. Highest: ${max}.`}>
+          <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Scans per day, ${subtitle}. Highest: ${max}.`}>
             {ticks.map((v) => (
               <g key={v}>
                 <line x1={pad.left} x2={W - pad.right} y1={y(v)} y2={y(v)} className="grid" />
@@ -262,7 +433,7 @@ function ScansChart({ days }: { days: Day[] }) {
               const h = (d.scans / top) * plotH;
               const x = cx - barW / 2;
               const yTop = pad.top + plotH - h;
-              const r = Math.min(4, h);
+              const r = Math.min(4, h, barW / 2);
               return (
                 <g key={d.date}>
                   {h > 0 && (
@@ -277,8 +448,8 @@ function ScansChart({ days }: { days: Day[] }) {
                     </text>
                   )}
                   {((days.length - 1 - i) % every === 0 && (days.length - 1 - i >= every || i === days.length - 1)) && (
-                    <text x={cx} y={H - 8} textAnchor="middle" className="axis">
-                      {i === days.length - 1 ? "Today" : shortDay(d.date)}
+                    <text x={cx} y={H - 8} textAnchor={cx + 24 > W ? "end" : "middle"} className="axis">
+                      {dayLabel(d.date)}
                     </text>
                   )}
                   {/* Hit target: the whole column, bigger than the bar. */}
@@ -306,7 +477,7 @@ function ScansChart({ days }: { days: Day[] }) {
                 top: `${(y(hovered.scans) / H) * 100}%`,
               }}
             >
-              <strong>{hover === days.length - 1 ? "Today" : shortDay(hovered.date)}</strong>
+              <strong>{dayLabel(hovered.date)}</strong>
               <div>
                 <span className="key" /> {hovered.scans} {hovered.scans === 1 ? "scan" : "scans"}
               </div>
@@ -317,7 +488,7 @@ function ScansChart({ days }: { days: Day[] }) {
               </div>
             </div>
           )}
-          {max === 0 && <p className="chart-empty">No scans in the last 14 days yet.</p>}
+          {max === 0 && <p className="chart-empty">No scans in this period.</p>}
         </div>
       )}
     </div>

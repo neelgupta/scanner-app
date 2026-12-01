@@ -5,17 +5,41 @@ import { dayKey } from "@/lib/stats";
 
 export const dynamic = "force-dynamic";
 
-const DAYS = 14;
+const DEFAULT_DAYS = 14;
+const MAX_DAYS = 120; // counts are kept for 120 days
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-/** Everything the dashboard shows: totals, the last 14 days, per-user activity and server status. */
+/** Local calendar dates from..to inclusive ("YYYY-MM-DD"). */
+function datesBetween(from: string, to: string): string[] {
+  const out: string[] = [];
+  const d = new Date(`${from}T12:00:00`);
+  while (dayKey(d) <= to && out.length <= MAX_DAYS) {
+    out.push(dayKey(d));
+    d.setDate(d.getDate() + 1);
+  }
+  return out;
+}
+
+/**
+ * Everything the dashboard shows for a date range (?from=YYYY-MM-DD&to=YYYY-MM-DD, default the last 14 days):
+ * totals, one entry per day, per-user activity and server status.
+ */
 export const GET = route((req) => {
   requireAdmin(req);
   const stats = deps.stats.snapshot();
   const appUsers = deps.users.list().filter((u) => !u.admin);
   const now = new Date();
-  const dates = Array.from({ length: DAYS }, (_, i) => dayKey(new Date(now.getTime() - (DAYS - 1 - i) * 86400_000)));
-  const today = dates[DAYS - 1];
-  const week = new Set(dates.slice(-7));
+  const today = dayKey(now);
+  const earliest = dayKey(new Date(now.getTime() - (MAX_DAYS - 1) * 86400_000));
+  const q = new URL(req.url).searchParams;
+  let to = q.get("to") ?? "";
+  let from = q.get("from") ?? "";
+  if (!DATE.test(to) || to > today) to = today;
+  if (!DATE.test(from)) from = dayKey(new Date(new Date(`${to}T12:00:00`).getTime() - (DEFAULT_DAYS - 1) * 86400_000));
+  if (from < earliest) from = earliest;
+  if (from > to) from = to;
+  const dates = datesBetween(from, to);
+  const inRange = new Set(dates);
 
   const days = dates.map((date) => {
     let scans = 0;
@@ -35,7 +59,7 @@ export const GET = route((req) => {
 
   const users = appUsers.map((u) => {
     const s = stats.users[u.username];
-    const scansWeek = Object.entries(s?.days ?? {}).reduce((n, [k, d]) => n + (week.has(k) ? d.scans : 0), 0);
+    const scansInRange = Object.entries(s?.days ?? {}).reduce((n, [k, d]) => n + (inRange.has(k) ? d.scans : 0), 0);
     return {
       username: u.username,
       name: u.name ?? null,
@@ -43,27 +67,27 @@ export const GET = route((req) => {
       lastSeen: s?.lastSeen ?? null,
       lastLogin: s?.lastLogin ?? null,
       lastScan: s?.lastScan ?? null,
-      scansWeek,
+      scansInRange,
       scansTotal: s?.totalScans ?? 0,
     };
   });
 
   const activeIn = (keys: Set<string>) =>
     appUsers.filter((u) => Object.entries(stats.users[u.username]?.days ?? {}).some(([k, d]) => keys.has(k) && d.requests > 0)).length;
-  const lastWeek = days.slice(-7);
+  const sum = (k: "scans" | "scanErrors" | "drafts") => days.reduce((n, d) => n + d[k], 0);
   const apk = fs.existsSync(deps.apkPath) ? fs.statSync(deps.apkPath).mtime.toISOString() : null;
   const reader = cardReader();
 
   return json({
     since: stats.since,
+    range: { from, to, days: dates.length, earliest },
     totals: {
       appUsers: appUsers.length,
-      activeToday: activeIn(new Set([today])),
-      activeWeek: activeIn(week),
-      scansToday: days[DAYS - 1].scans,
-      scansWeek: lastWeek.reduce((n, d) => n + d.scans, 0),
-      scanErrorsWeek: lastWeek.reduce((n, d) => n + d.scanErrors, 0),
-      draftsWeek: lastWeek.reduce((n, d) => n + d.drafts, 0),
+      activeUsers: activeIn(inRange),
+      scans: sum("scans"),
+      scanErrors: sum("scanErrors"),
+      drafts: sum("drafts"),
+      busiestDay: days.reduce((best, d) => (d.scans > best.scans ? d : best), days[0]),
     },
     days,
     users,

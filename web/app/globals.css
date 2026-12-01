@@ -14,8 +14,6 @@ h1{margin:0 0 4px;font-size:26px}h2{margin:0 0 14px;font-size:18px}
 label{display:block;font-weight:600;font-size:13px;color:#374151;margin-bottom:12px}
 input{display:block;width:100%;margin-top:6px;padding:12px 14px;border:1px solid var(--border);border-radius:12px;font-size:15px;background:#fff}
 input:focus{outline:2px solid var(--blue);outline-offset:-1px;border-color:var(--blue)}
-.check{display:flex;align-items:center;gap:8px;font-weight:600;align-self:end;margin-bottom:22px}
-.check input{width:18px;height:18px;margin:0}
 button{font:inherit;font-weight:700;border-radius:12px;padding:10px 16px;border:1px solid var(--border);background:#fff;color:#111827;cursor:pointer}
 button:hover{border-color:#c7ccd8}
 button.primary{background:var(--blue);border-color:var(--blue);color:#fff;padding:12px 18px}
@@ -137,3 +135,28 @@ table.compact td,table.compact th{padding:8px 12px}
   .sort{margin-left:auto}
 }
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+/* ---------- Dashboard date filter ---------- */
+.filters{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+.range-text{margin:0;font-size:14px}
+.filters .refresh{margin-left:auto}
+.datefilter{position:relative}
+.datefilter-btn{display:flex;align-items:center;gap:8px;padding:10px 14px}
+.datefilter-menu{position:absolute;top:calc(100% + 6px);left:0;z-index:20;background:#fff;border:1px solid var(--border);border-radius:14px;box-shadow:0 12px 32px rgba(0,0,0,.14);padding:6px;width:300px}
+.preset{display:flex;align-items:center;gap:8px;width:100%;text-align:left;border:none;background:none;border-radius:10px;padding:10px 10px;font-weight:600}
+.preset:hover{background:var(--bg)}
+.preset.on{font-weight:800}
+.tick{width:16px;height:16px;color:var(--blue);flex:none}
+.custom{border-top:1px solid var(--border);margin-top:6px;padding:10px}
+.custom-title{display:flex;align-items:center;gap:8px;font-weight:700;margin-bottom:8px}
+.custom-row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.custom-row label{margin:0}
+.custom-row input{padding:8px 8px;font-size:14px}
+.apply{width:100%;margin-top:10px;padding:10px}
+.small-error{font-size:13px;margin:8px 0 0}
+.dash-body{transition:opacity .15s}
+.dash-body.loading{opacity:.5}
+@media (max-width:760px){
+  .filters .refresh{margin-left:0}
+  .range-text{flex-basis:100%;order:3}
+}

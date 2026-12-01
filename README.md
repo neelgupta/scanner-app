@@ -64,7 +64,7 @@ The paths the phone app uses (`/login`, `/me`, `/scan`, `/draft`, `/card`, `/app
 
 Open `https://card-scanner.tail3994d8.ts.net/admin` (or `http://localhost:8000/admin`) and log in with the **admin** account. The sidebar has two pages:
 
-- **Dashboard** (`/admin`): app users, who was active today and this week, scans per day for 14 days, failed scans, AI drafts, per-user activity (last active, scans), and server status. The server keeps **counts only** in `web/stats.json`, which is git-ignored; card details never leave each user's Google Sheet.
+- **Dashboard** (`/admin`): pick a date range (today, last 7 / 14 / 30 / 90 days, or a custom range up to 120 days back; it's kept in the address, e.g. `/admin?range=30d`). It shows app users, active users, scans and scans that couldn't be read, AI drafts, the busiest day, scans per day, per-user activity, and server status. The server keeps **counts only** in `web/stats.json`, which is git-ignored; card details never leave each user's Google Sheet.
 - **Users** (`/admin/users`), where you can:
 - add a user (the password is generated and shown once, or set your own)
 - reset a password (this signs that user out on every phone)
