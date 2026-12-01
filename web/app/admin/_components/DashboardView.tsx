@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Expired, api, fmtDate, timeAgo, useAdmin } from "./client";
+import { csvTime, downloadCsv } from "./csv";
 
 type Day = { date: string; scans: number; scanErrors: number; drafts: number; active: number };
 type UserRow = {
@@ -133,9 +134,12 @@ export default function DashboardView() {
       <div className="filters">
         <DateFilter range={range} earliest={stats.range.earliest} onChange={setRange} />
         {range.key !== "custom" && <span className="muted range-text">{rangeText}</span>}
-        <button className="refresh" onClick={load} disabled={loading}>
-          {loading ? "Refreshing…" : "Refresh"}
-        </button>
+        <div className="filter-actions">
+          <ExportMenu stats={stats} />
+          <button onClick={load} disabled={loading}>
+            {loading ? "Refreshing…" : "Refresh"}
+          </button>
+        </div>
       </div>
       {error && <p className="error">{error}</p>}
 
@@ -223,6 +227,73 @@ export default function DashboardView() {
         Only counts are kept, for 120 days. Card details and photos stay in each user&apos;s own Google Sheet and Drive.
       </p>
     </section>
+  );
+}
+
+/** Export menu: the daily totals or the per-user activity for the chosen range, as CSV files. */
+function ExportMenu({ stats }: { stats: Stats }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => ref.current && !ref.current.contains(e.target as Node) && setOpen(false);
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const { from, to } = stats.range;
+  const suffix = from === to ? from : `${from}_to_${to}`;
+
+  const exportDaily = () => {
+    downloadCsv(`nocard-daily-${suffix}.csv`, [
+      ["Date", "Scans", "Couldn't be read", "AI drafts", "Active users"],
+      ...stats.days.map((d) => [d.date, d.scans, d.scanErrors, d.drafts, d.active]),
+      ["Total", stats.totals.scans, stats.totals.scanErrors, stats.totals.drafts, stats.totals.activeUsers],
+    ]);
+    setOpen(false);
+  };
+
+  const exportUsers = () => {
+    const users = [...stats.users].sort((a, b) => a.username.localeCompare(b.username));
+    downloadCsv(`nocard-users-${suffix}.csv`, [
+      ["Username", "Full name", "Account created", "Last active", "Last scan", `Scans ${from} to ${to}`, "Total scans"],
+      ...users.map((u) => [
+        u.username,
+        u.name ?? "",
+        csvTime(u.created),
+        csvTime(u.lastSeen),
+        csvTime(u.lastScan),
+        u.scansInRange,
+        u.scansTotal,
+      ]),
+    ]);
+    setOpen(false);
+  };
+
+  return (
+    <div className="menu-wrap" ref={ref}>
+      <button aria-haspopup="true" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        Export CSV <span aria-hidden="true">▾</span>
+      </button>
+      {open && (
+        <div className="menu menu-right" role="menu">
+          <button role="menuitem" className="menu-item" onClick={exportDaily}>
+            <strong>Daily totals</strong>
+            <span>One row per day: scans, couldn&apos;t read, drafts, active users</span>
+          </button>
+          <button role="menuitem" className="menu-item" onClick={exportUsers}>
+            <strong>User activity</strong>
+            <span>One row per user: last active, scans in this period, total</span>
+          </button>
+        </div>
+      )}
+    </div>
   );
 }
 
