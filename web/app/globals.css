@@ -6,7 +6,7 @@ body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;b
 .logo{background:var(--blue);width:30px;height:30px;border-radius:9px;display:grid;place-items:center}
 .who{display:flex;gap:14px;align-items:center;color:#c5cde0}
 .who .link{color:#fff}
-main{max-width:980px;margin:0 auto;padding:24px 16px 48px}
+main{margin:0 auto;padding:24px 16px 48px}
 h1{margin:0 0 4px;font-size:26px}h2{margin:0 0 14px;font-size:18px}
 .muted{color:var(--muted);margin:0 0 12px}.small{font-size:13px;margin-top:14px}
 .card{background:#fff;border:1px solid var(--border);border-radius:18px;padding:20px;margin-bottom:16px}
@@ -53,4 +53,65 @@ button.danger-fill:hover{background:#b91c1c}
   th:nth-child(3),td:nth-child(3){display:none}
   .head{flex-direction:column;align-items:stretch}
   .actions{justify-content:flex-start}
+}
+
+/* ---------- Admin shell: sidebar + content ---------- */
+.shell{display:grid;grid-template-columns:232px 1fr;min-height:100vh}
+.sidebar{background:var(--navy);color:#fff;display:flex;flex-direction:column;padding:18px 14px;position:sticky;top:0;height:100vh}
+.sidebar .brand{padding:4px 8px 20px}
+.sidebar nav{display:flex;flex-direction:column;gap:4px}
+.nav-item{display:flex;align-items:center;gap:12px;padding:11px 12px;border-radius:12px;color:#c5cde0;text-decoration:none;font-weight:600}
+.nav-item:hover{background:#1e2840;color:#fff}
+.nav-item.active{background:var(--blue);color:#fff}
+.sidebar-foot{margin-top:auto;border-top:1px solid #2a3550;padding:14px 8px 0;display:flex;justify-content:space-between;align-items:center;color:#c5cde0;font-size:14px;gap:8px}
+.sidebar-foot .link{color:#fff;padding:4px}
+.content{width:100%;padding:28px 28px 48px;margin:0}
+
+/* ---------- Dashboard ---------- */
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:16px}
+.tile{background:#fff;border:1px solid var(--border);border-radius:16px;padding:16px}
+.tile-label{color:var(--muted);font-size:13px;font-weight:600}
+.tile-value{font-size:28px;font-weight:700;margin-top:6px;font-variant-numeric:tabular-nums}
+.tile-sub{color:var(--muted);font-size:12.5px;margin-top:4px}
+.card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:8px}
+.card.list .card-head{padding:14px 16px 4px;margin:0}
+.card-head h2{margin:0 0 2px}
+.card-head .muted{margin:0}
+.small-link{color:var(--blue);font-weight:700;font-size:14px;text-decoration:none}
+.pad{padding:0 16px 12px}
+.num{text-align:right;font-variant-numeric:tabular-nums}
+table.compact td,table.compact th{padding:8px 12px}
+.chart{position:relative}
+.chart svg{width:100%;height:auto;display:block}
+.chart .grid{stroke:#eceef3;stroke-width:1}
+.chart .baseline{stroke:#d5d9e2;stroke-width:1}
+.chart .axis{fill:var(--muted);font-size:11px}
+.chart .value{fill:#111827;font-size:12px;font-weight:700}
+.chart .bar{fill:var(--blue)}
+.chart .bar.on{fill:#2a4bd0}
+.chart rect:focus{outline:none}
+.chart-empty{position:absolute;inset:0;display:grid;place-items:center;color:var(--muted);margin:0;pointer-events:none}
+.tooltip{position:absolute;transform:translate(-50%,calc(-100% - 10px));background:#fff;border:1px solid var(--border);border-radius:10px;padding:8px 10px;font-size:13px;box-shadow:0 8px 24px rgba(0,0,0,.12);pointer-events:none;white-space:nowrap}
+.tooltip .key{display:inline-block;width:10px;height:10px;border-radius:3px;background:var(--blue);vertical-align:-1px}
+.muted-line{color:var(--muted)}
+.facts{display:grid;grid-template-columns:160px 1fr;gap:10px 16px;margin:0}
+.facts dt{color:var(--muted);font-weight:600}
+.facts dd{margin:0}
+.facts a{color:var(--blue);font-weight:700}
+.status{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;font-size:12px;font-weight:800;color:#fff}
+.status.ok{background:#15803d}
+.status.bad{background:var(--red)}
+
+@media (max-width:760px){
+  .shell{grid-template-columns:1fr}
+  .sidebar{position:static;height:auto;flex-direction:row;flex-wrap:wrap;align-items:center;gap:8px;padding:12px}
+  .sidebar .brand{padding:4px 8px}
+  .sidebar nav{flex-direction:row;order:3;width:100%}
+  .nav-item{flex:1;justify-content:center;padding:9px}
+  .sidebar-foot{margin:0 0 0 auto;border:none;padding:0}
+  .sidebar-foot span{display:none}
+  .content{padding:20px 16px 40px}
+  .facts{grid-template-columns:1fr}
+  .facts dt{margin-top:6px}
+  table th:nth-child(5),table td:nth-child(5){display:none}
 }

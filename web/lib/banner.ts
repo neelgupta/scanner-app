@@ -24,7 +24,9 @@ export function printBanner() {
     console.log("⚠  No AI set up: fill in the AZURE_* settings (or GEMINI_API_KEY) in .env. Scanning will fail until then.");
   }
   const users = new UserStore(config.usersFile).list();
-  console.log(users.length ? `Users: ${users.length} (${users.filter((u) => u.admin).length} admin)` : "⚠  No users yet. Add one with: npm run users -- add <username> --admin");
+  const admins = users.filter((u) => u.admin).length;
+  console.log(`App users: ${users.length - admins}`);
+  if (!admins) console.log("⚠  No admin yet: set ADMIN_USERNAME / ADMIN_PASSWORD in .env and run: npm run seed");
   if (!process.env.K_SERVICE) {
     console.log(`Same Wi-Fi address: http://${lanAddresses()[0] ?? "localhost"}:${port}`);
     if (process.env.PUBLIC_URL) console.log(`Public address: ${process.env.PUBLIC_URL}`);

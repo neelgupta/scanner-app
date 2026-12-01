@@ -6,11 +6,13 @@ import { config } from "./config";
 import { draftFollowUp } from "./draft";
 import { ExtractionError, extractCard } from "./extract";
 import { readSessionInfo } from "./session";
+import { StatsStore } from "./stats";
 import { type UserRecord, UserStore } from "./users";
 
 /** What the routes use. Tests swap these for fakes. */
 export const deps = {
   users: new UserStore(config.usersFile),
+  stats: new StatsStore(config.statsFile),
   sessionSecret: config.sessionSecret,
   extract: extractCard as (front: Buffer, back?: Buffer) => ReturnType<typeof extractCard>,
   draft: draftFollowUp as typeof draftFollowUp,
@@ -89,6 +91,7 @@ export function requireUser(req: Request): UserRecord {
   // A password reset signs out every login made before it.
   const stale = user?.passwordChanged && session && session.issuedAt < Date.parse(user.passwordChanged);
   if (!session || !user || stale) throw new HttpError(401, "Your login has expired or the account was removed. Please log in again.");
+  if (!user.admin) deps.stats.record(user.username, "seen");
   return user;
 }
 

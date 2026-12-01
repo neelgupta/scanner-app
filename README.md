@@ -35,7 +35,8 @@ One Next.js project holds both the admin panel and the API the phone app calls. 
 ```
 web/
   app/                      Next.js App Router
-    admin/                  admin panel page (React) + admin/api/users/* (admins only)
+    admin/                  admin panel: layout with sidebar, page.tsx (Dashboard), users/ (Users),
+                            _components/ (shared React components), api/ (admin-only: users, stats)
     login/ me/ scan/ draft/ API routes used by the phone app (route.ts in each)
     card/ card.vcf/         public "My card" page and contact file
     health/ app.apk/        status check and the Android app download
@@ -61,27 +62,28 @@ The paths the phone app uses (`/login`, `/me`, `/scan`, `/draft`, `/card`, `/app
 
 ### Admin panel
 
-Open `https://card-scanner.tail3994d8.ts.net/admin` (or `http://localhost:8000/admin`) and log in with an **admin** account. From there you can:
+Open `https://card-scanner.tail3994d8.ts.net/admin` (or `http://localhost:8000/admin`) and log in with the **admin** account. The sidebar has two pages:
+
+- **Dashboard** (`/admin`): app users, who was active today and this week, scans per day for 14 days, failed scans, AI drafts, per-user activity (last active, scans), and server status. The server keeps **counts only** in `web/stats.json`, which is git-ignored; card details never leave each user's Google Sheet.
+- **Users** (`/admin/users`), where you can:
 - add a user (the password is generated and shown once, or set your own)
 - reset a password (this signs that user out on every phone)
 - rename a user
-- make a user an admin, or remove admin access
 - remove a user (they're signed out immediately)
 
-There's always at least one admin, and you can't remove yourself. To create the first admin, set `ADMIN_USERNAME` and `ADMIN_PASSWORD` in `web/.env`, then run the seeder:
+Users created here are app users. The only admin is the panel login made by the seeder: set `ADMIN_USERNAME` and `ADMIN_PASSWORD` in `web/.env`, then run:
 
 ```bash
 npm run seed                      # creates the admin (safe to re-run)
 npm run seed -- --reset-password  # sets the admin's password back to ADMIN_PASSWORD
 ```
 
-Or with the users tool: `npm run users -- add <username> --admin --password "your-password"`. Leave out `--password` to get a generated one.
+App users can also be added on the computer: `npm run users -- add <username> --password "their-password"`. Leave out `--password` to get a generated one.
 
 ### Managing users
 
 ```bash
 npm run users -- add asha --name "Asha Patel"   # prints a generated password. Give it to the user.
-npm run users -- make-admin asha                # or remove-admin
 npm run users -- reset-password asha             # add --password "…" to choose it
 npm run users -- remove asha                    # locks them out immediately
 npm run users -- list

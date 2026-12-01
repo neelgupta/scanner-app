@@ -1,7 +1,7 @@
-import AdminPanel from "./AdminPanel";
+import DashboardView from "./_components/DashboardView";
 
-export const metadata = { title: "NoCard admin" };
+export const metadata = { title: "Dashboard · NoCard admin" };
 
-export default function AdminPage() {
-  return <AdminPanel />;
+export default function DashboardPage() {
+  return <DashboardView />;
 }

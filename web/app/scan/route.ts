@@ -29,7 +29,14 @@ export const POST = route(async (req) => {
   if (!(front instanceof File)) throw new HttpError(400, "Send the photo in a form field named 'image'.");
   if (!limits.scan(user.username)) throw new HttpError(429, "Scan limit reached for this hour. Try again later.");
   const [jpeg, backJpeg] = await Promise.all([normalize(front), back instanceof File ? normalize(back) : undefined]);
-  const fields = await deps.extract(jpeg, backJpeg);
+  let fields;
+  try {
+    fields = await deps.extract(jpeg, backJpeg);
+  } catch (e) {
+    deps.stats.record(user.username, "scanError");
+    throw e;
+  }
+  deps.stats.record(user.username, "scan");
   console.log(`scan by ${user.username}${backJpeg ? " (front + back)" : ""}`);
   return json({ fields });
 });

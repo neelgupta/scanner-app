@@ -25,3 +25,5 @@ web/users.json
 web/.next/
 web/next-env.d.ts
 *.tsbuildinfo
+web/stats.json
+web/stats.json.tmp

@@ -14,6 +14,7 @@ export const POST = route(async (req) => {
     throw new HttpError(429, "Too many login attempts. Wait 15 minutes and try again.");
   const user = await deps.users.verify(username, password);
   if (!user) throw new HttpError(401, "Wrong username or password.");
+  if (!user.admin) deps.stats.record(user.username, "login");
   return json({
     token: createSession(user.username, deps.sessionSecret),
     user: { username: user.username, name: user.name ?? null, admin: !!user.admin },

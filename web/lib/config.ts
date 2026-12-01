@@ -10,6 +10,8 @@ export const config = {
   sessionSecret: process.env.SESSION_SECRET ?? "",
   /** App user accounts (created with `npm run users`). On Cloud Run: a mounted secret. */
   usersFile: fromBackend(process.env.USERS_FILE ?? "users.json"),
+  /** Usage counts for the admin dashboard (git-ignored). */
+  statsFile: fromBackend(process.env.STATS_FILE ?? "stats.json"),
   /** Scans allowed per user per hour (protects the AI quota). */
   scansPerHour: Number(process.env.SCANS_PER_HOUR ?? 60),
   /** Gemini: fallback card reader while Azure isn't configured. */

@@ -6,6 +6,7 @@
 import * as adminUser from "@/app/admin/api/users/[username]/route";
 import * as adminReset from "@/app/admin/api/users/[username]/reset-password/route";
 import * as adminUsers from "@/app/admin/api/users/route";
+import * as adminStats from "@/app/admin/api/stats/route";
 import * as apk from "@/app/app.apk/route";
 import * as card from "@/app/card/route";
 import * as vcf from "@/app/card.vcf/route";
@@ -29,6 +30,7 @@ const routes: [string, Module][] = [
   ["/card.vcf", vcf],
   ["/app.apk", apk],
   ["/admin/api/users", adminUsers],
+  ["/admin/api/stats", adminStats],
   ["/admin/api/users/:username", adminUser],
   ["/admin/api/users/:username/reset-password", adminReset],
 ];

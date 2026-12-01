@@ -1,9 +1,7 @@
 /**
  * Manage app user accounts (there is no sign-up in the app).
  *
- *   npm run users -- add <username> [--name "Full Name"] [--admin] [--password "secret"]   create (password generated unless given)
- *   npm run users -- make-admin <username>                  can use the admin panel (/admin)
- *   npm run users -- remove-admin <username>
+ *   npm run users -- add <username> [--name "Full Name"] [--password "secret"]   create (password generated unless given)
  *   npm run users -- reset-password <username> [--password "secret"]   new password (generated unless given)
  *   npm run users -- remove <username>                      locks them out immediately
  *   npm run users -- list
@@ -38,9 +36,8 @@ try {
   switch (cmd) {
     case "add": {
       if (!username) throw new Error("Usage: npm run users -- add <username> [--name \"Full Name\"]");
-      const admin = rest.includes("--admin");
-      const password = await store.setPassword(username, { name, create: true, admin, password: customPassword });
-      console.log(`✓ Created ${admin ? "admin" : "user"} ${username.toLowerCase()}`);
+      const password = await store.setPassword(username, { name, create: true, password: customPassword });
+      console.log(`✓ Created user ${username.toLowerCase()}`);
       printCredentials(username.toLowerCase(), password);
       break;
     }
@@ -49,13 +46,6 @@ try {
       const password = await store.setPassword(username, { create: false, password: customPassword });
       console.log(`✓ New password for ${username.toLowerCase()}`);
       printCredentials(username.toLowerCase(), password);
-      break;
-    }
-    case "make-admin":
-    case "remove-admin": {
-      if (!username) throw new Error(`Usage: npm run users -- ${cmd} <username>`);
-      if (!store.update(username, { admin: cmd === "make-admin" })) throw new Error(`No user "${username}".`);
-      console.log(`✓ ${username.toLowerCase()} ${cmd === "make-admin" ? "can now use the admin panel (/admin)" : "is no longer an admin"}`);
       break;
     }
     case "remove": {
@@ -81,7 +71,7 @@ try {
     }
     default:
       console.log(
-        'Commands: add <username> [--name "Full Name"] [--admin] [--password "secret"] | make-admin <username> | remove-admin <username> | reset-password <username> [--password "secret"] | remove <username> | list | push',
+        'Commands: add <username> [--name "Full Name"] [--password "secret"] | reset-password <username> [--password "secret"] | remove <username> | list | push',
       );
       process.exitCode = cmd ? 1 : 0;
   }
