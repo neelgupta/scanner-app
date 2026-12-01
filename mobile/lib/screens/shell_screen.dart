@@ -1,7 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
+import 'dart:async';
+
 import '../app_state.dart';
+import '../scheduler.dart';
 import '../theme.dart';
 import '../ui.dart';
 import 'contacts_tab.dart';
@@ -27,15 +30,21 @@ class _ShellScreenState extends State<ShellScreen> {
   late final AppState _state = widget.state ?? AppState(widget.session);
   late int _tab = widget.initialTab;
   final _contactsKey = GlobalKey<ContactsTabState>();
+  StreamSubscription<void>? _reminders;
 
   @override
   void initState() {
     super.initState();
     if (widget.state == null) _state.start();
+    // Tapping a "follow-ups ready to send" reminder opens the Follow-ups tab.
+    _reminders = FollowUpScheduler.instance.opened.stream.listen((_) {
+      if (mounted) _go(2);
+    });
   }
 
   @override
   void dispose() {
+    _reminders?.cancel();
     if (widget.state == null) _state.dispose();
     super.dispose();
   }

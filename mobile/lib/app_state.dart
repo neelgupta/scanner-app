@@ -2,6 +2,7 @@
 /// events ("Saving to"), custom tags and the weekly goal.
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -9,7 +10,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'google_account.dart';
+import 'my_card.dart';
 import 'records.dart';
+import 'scheduler.dart';
 import 'user_sheet.dart';
 
 class AppState extends ChangeNotifier {
@@ -30,6 +33,8 @@ class AppState extends ChangeNotifier {
 
   Future<void> start() async {
     await _loadPrefs();
+    await FollowUpScheduler.instance.init();
+    scheduled = await FollowUpScheduler.instance.load(user);
     googleEmail = await google.restore(user);
     restoring = false;
     notifyListeners();
@@ -91,7 +96,8 @@ class AppState extends ChangeNotifier {
   }
 
   List<Contact> get dueFollowUps {
-    final due = contacts.where((c) => c.isFollowUpDue).toList();
+    // Contacts with a scheduled message are listed under Scheduled instead.
+    final due = contacts.where((c) => c.isFollowUpDue && scheduledFor(c) == null).toList();
     // Hot first, then newest.
     due.sort((a, b) {
       if (a.isHot != b.isHot) return a.isHot ? -1 : 1;
@@ -148,12 +154,53 @@ class AppState extends ChangeNotifier {
     return updated;
   }
 
+  // ---------- Scheduled follow-ups (kept on this phone) ----------
+
+  List<ScheduledFollowUp> scheduled = [];
+
+  ScheduledFollowUp? scheduledFor(Contact c) {
+    for (final f in scheduled) {
+      if (f.title == c.title && f.contactDate == c['Date']) return f;
+    }
+    return null;
+  }
+
+  Contact? contactFor(ScheduledFollowUp f) {
+    for (final c in contacts) {
+      if (f.title == c.title && f.contactDate == c['Date']) return c;
+    }
+    return null;
+  }
+
+  Future<void> scheduleFollowUp(ScheduledFollowUp item) async {
+    // One scheduled message per contact: a new one replaces the old.
+    for (final old in scheduled.where((f) => f.title == item.title && f.contactDate == item.contactDate).toList()) {
+      scheduled = await FollowUpScheduler.instance.remove(user, old.id);
+    }
+    scheduled = await FollowUpScheduler.instance.add(user, item);
+    notifyListeners();
+  }
+
+  Future<void> cancelScheduled(ScheduledFollowUp item) async {
+    scheduled = await FollowUpScheduler.instance.remove(user, item.id);
+    notifyListeners();
+  }
+
+  /// After the user sent a scheduled message: drop it and mark the contact Followed up.
+  Future<void> scheduledSent(ScheduledFollowUp item) async {
+    scheduled = await FollowUpScheduler.instance.remove(user, item.id);
+    notifyListeners();
+    final c = contactFor(item);
+    if (c != null && c.isFollowUpDue) await updateContact(c, {'Status': 'Followed up'});
+  }
+
   // ---------- Events, tags, goal (kept on this phone, per user) ----------
 
   List<String> events = [];
   String? currentEvent;
   List<String> customTags = [];
   int weeklyGoal = 50;
+  MyCardInfo? myCard;
 
   List<String> get allTags => [...defaultTags, ...customTags.where((t) => !defaultTags.contains(t))];
 
@@ -165,6 +212,12 @@ class AppState extends ChangeNotifier {
     currentEvent = p.getString(_k('event.current'));
     customTags = p.getStringList(_k('tags')) ?? [];
     weeklyGoal = p.getInt(_k('goal')) ?? 50;
+    try {
+      final raw = p.getString(_k('mycard'));
+      myCard = raw == null ? null : MyCardInfo.fromJson(Map<String, dynamic>.from(jsonDecode(raw) as Map));
+    } catch (_) {
+      myCard = null;
+    }
   }
 
   Future<void> setEvent(String? event) async {
@@ -188,6 +241,13 @@ class AppState extends ChangeNotifier {
     customTags = [...customTags, t];
     final p = await SharedPreferences.getInstance();
     await p.setStringList(_k('tags'), customTags);
+    notifyListeners();
+  }
+
+  Future<void> setMyCard(MyCardInfo card) async {
+    myCard = card;
+    final p = await SharedPreferences.getInstance();
+    await p.setString(_k('mycard'), jsonEncode(card.toJson()));
     notifyListeners();
   }
 

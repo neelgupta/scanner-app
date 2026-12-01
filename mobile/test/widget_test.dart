@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:card_scanner/main.dart';
 import 'package:card_scanner/models.dart';
+import 'package:card_scanner/my_card.dart';
+import 'package:card_scanner/scheduler.dart';
 import 'package:card_scanner/phone_contact.dart';
 import 'package:card_scanner/records.dart';
 import 'package:card_scanner/user_sheet.dart';
@@ -287,6 +289,44 @@ void main() {
     expect(p.websites.single.url, 'https://sunrise.in');
     expect(p.addresses.single.city, 'Jaipur');
     expect(p.notes.single.note, 'Met at Solar Expo 2026\nNeeds a quote\nTags: Hot lead');
+  });
+
+  group('scheduling', () {
+    test('offers send now, the 7 PM batch and tomorrow 10 AM', () {
+      final morning = sendTimes(DateTime(2026, 12, 1, 9));
+      expect(morning.map((t) => t.label), ['Send now', 'Today at 7 PM (batch with others)', 'Tomorrow at 10 AM']);
+      expect(morning[0].at, isNull);
+      expect(morning[1].at, DateTime(2026, 12, 1, 19));
+      expect(morning[1].short, '7 PM');
+      // After 6:30 PM the batch moves to tomorrow evening.
+      final late = sendTimes(DateTime(2026, 12, 1, 18, 45));
+      expect(late[1].at, DateTime(2026, 12, 2, 19));
+      expect(late[1].label, 'Tomorrow at 7 PM (batch with others)');
+    });
+
+    test('one reminder per time slot, naming who is ready', () {
+      ScheduledFollowUp f(String name, DateTime at) =>
+          ScheduledFollowUp(id: name, title: name, contactDate: null, channel: 'whatsapp', to: '+91', message: 'Hi', at: at);
+      final seven = DateTime(2026, 12, 1, 19);
+      expect(slotId(seven), slotId(seven.add(const Duration(seconds: 30))));
+      expect(slotId(seven), isNot(slotId(DateTime(2026, 12, 2, 10))));
+      expect(reminderText([f('Amit', seven)]).$1, 'Follow up with Amit');
+      final four = [for (final n in ['Amit', 'Priya', 'Neha', 'Rakesh']) f(n, seven)];
+      expect(reminderText(four), ('4 follow-ups ready to send', 'Amit, Priya, Neha and 1 more'));
+      final round = ScheduledFollowUp.fromJson(f('Amit', seven).toJson());
+      expect(round.at, seven);
+      expect(round.title, 'Amit');
+    });
+  });
+
+  test('my card link carries the details for the server page', () {
+    const card = MyCardInfo(name: 'Rahul Verma', title: 'Head of Sales', company: '', phone: '+919876543210');
+    final link = card.link('https://example.ts.net/');
+    expect(link, startsWith('https://example.ts.net/card?d='));
+    final d = Uri.parse(link).queryParameters['d']!;
+    final json = jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(d)))) as Map;
+    expect(json, {'n': 'Rahul Verma', 't': 'Head of Sales', 'p': '+919876543210'});
+    expect(card.roleLine, 'Head of Sales');
   });
 
   test('form fields match the backend schema keys', () {

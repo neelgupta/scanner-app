@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { defaultApp } from "./app.ts";
-import { config, missingAzureSettings } from "./config.ts";
+import { cardReader, config } from "./config.ts";
 import { UserStore } from "./users.ts";
 
 const online = process.argv.includes("--online");
@@ -84,9 +84,14 @@ function startCloudflare() {
 defaultApp().listen(config.port, "0.0.0.0", () => {
   console.log(`\nCard scanner backend running on port ${config.port}`);
   if (!config.sessionSecret) console.log("⚠  SESSION_SECRET is not set. Nobody can log in until you set it.");
-  console.log(`Card reading: Azure (Document Intelligence ${config.azure.docIntel.model} + OpenAI deployment "${config.azure.openai.deployment}")`);
-  const missing = missingAzureSettings();
-  if (missing.length) console.log(`⚠  Missing Azure settings: ${missing.join(", ")}. Scanning will fail until you set them.`);
+  const reader = cardReader();
+  if (reader === "azure") {
+    console.log(`Card reading: Azure (Document Intelligence ${config.azure.docIntel.model} + OpenAI deployment "${config.azure.openai.deployment}")`);
+  } else if (reader === "gemini") {
+    console.log(`Card reading: Google Gemini (${config.geminiModels.join(", ")}); fill in the AZURE_* settings to switch to Azure`);
+  } else {
+    console.log("⚠  No AI set up: fill in the AZURE_* settings (or GEMINI_API_KEY) in .env. Scanning will fail until then.");
+  }
   const users = new UserStore(config.usersFile).list().length;
   console.log(users ? `Users: ${users}` : "⚠  No users yet. Add one with: npm run users -- add <username>");
 

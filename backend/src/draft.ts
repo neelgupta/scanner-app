@@ -2,7 +2,8 @@
 import { z } from "zod";
 import { chatJson } from "./azureExtract.ts";
 import { ExtractionError } from "./extractCommon.ts";
-import { requireAzure } from "./extract.ts";
+import { requireReader } from "./extract.ts";
+import { geminiJson, toGeminiSchema } from "./geminiExtract.ts";
 
 const short = (max: number) => z.string().trim().max(max).nullish();
 
@@ -28,18 +29,23 @@ const Draft = z.object({
 });
 export type Draft = z.infer<typeof Draft>;
 const { $schema: _drop, ...DRAFT_SCHEMA } = z.toJSONSchema(Draft) as Record<string, unknown>;
+const GEMINI_DRAFT_SCHEMA = toGeminiSchema(z.toJSONSchema(Draft));
 
 const SYSTEM = `You write short, friendly business follow-up messages after meeting someone (usually at an event,
 where their business card was scanned). Write as the sender, in first person, in plain English.
 - WhatsApp: 2-4 sentences, no subject (null), no signature block, at most one emoji or none.
 - Email: a clear subject line, a greeting, 3-6 sentences, and a short sign-off with the sender's name.
+  Put a blank line (two newline characters) between the greeting, each paragraph and the sign-off.
 - Use the conversation note and tags to make it specific (e.g. a quote they asked for, a product they liked).
+- Mention where you met only if contact.event is given.
 - Never invent facts, prices, dates or attachments that are not in the input. If there is no note, keep it general:
   nice meeting you, happy to help, suggest a short call.`;
 
 export async function draftFollowUp(input: DraftIn): Promise<Draft> {
-  requireAzure();
-  const text = await chatJson(SYSTEM, JSON.stringify(input), "follow_up", DRAFT_SCHEMA);
+  const text =
+    requireReader() === "azure"
+      ? await chatJson(SYSTEM, JSON.stringify(input), "follow_up", DRAFT_SCHEMA)
+      : await geminiJson([{ text: JSON.stringify(input) }], GEMINI_DRAFT_SCHEMA, SYSTEM);
   try {
     const d = Draft.parse(JSON.parse(text ?? ""));
     return { subject: input.channel === "email" ? d.subject : null, message: d.message.trim() };

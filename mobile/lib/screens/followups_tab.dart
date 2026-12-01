@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app_state.dart';
 import '../records.dart';
+import '../scheduler.dart';
 import '../theme.dart';
 import '../ui.dart';
 import 'contact_screen.dart';
@@ -28,7 +29,12 @@ class FollowUpsTab extends StatelessWidget {
             due.isEmpty ? 'Nobody is waiting on you.' : '${due.length} ${due.length == 1 ? 'person' : 'people'} to follow up',
             style: theme.textTheme.bodySmall?.copyWith(fontSize: 14),
           ),
-          const SizedBox(height: 16),
+          if (s.scheduled.isNotEmpty) ...[
+            SectionHeader('Scheduled', icon: Icons.schedule),
+            for (final f in s.scheduled) ...[_ScheduledRow(item: f), const SizedBox(height: 10)],
+            const SectionHeader('To follow up'),
+          ] else
+            const SizedBox(height: 16),
           if (s.restoring || (s.loading && s.contacts.isEmpty))
             const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()))
           else if (!s.connected)
@@ -99,6 +105,78 @@ class _DueRow extends StatelessWidget {
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
             ),
             onPressed: () => openPage(context, FollowUpScreen(contact: c)),
+            icon: const Icon(Icons.send_rounded, color: Colors.white, size: 20),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ScheduledRow extends StatelessWidget {
+  const _ScheduledRow({required this.item});
+  final ScheduledFollowUp item;
+
+  Future<void> _send(BuildContext context) async {
+    final s = AppScope.read(context);
+    final uri = item.channel == 'whatsapp' ? whatsappUri(item.to, item.message) : emailUri(item.to, subject: item.subject, body: item.message);
+    if (!await openLink(context, uri) || !context.mounted) return;
+    final sent = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Did you send it?'),
+        content: Text('Mark ${item.title} as followed up.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Not yet')),
+          TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Yes, sent')),
+        ],
+      ),
+    );
+    if (sent != true) return;
+    try {
+      await s.scheduledSent(item);
+    } catch (e) {
+      if (context.mounted) showError(context, "Couldn't update the status", e);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final due = item.isDue;
+    return Panel(
+      color: due ? AppColors.primarySoft : null,
+      child: Row(
+        children: [
+          Initials(Contact({'Name': item.title}, 0).initials),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(item.title, style: theme.textTheme.titleMedium, maxLines: 1, overflow: TextOverflow.ellipsis),
+                Text(item.message, style: theme.textTheme.bodySmall?.copyWith(fontSize: 13), maxLines: 1, overflow: TextOverflow.ellipsis),
+                Text(
+                  '${item.channel == 'email' ? 'Email' : 'WhatsApp'} · ${due ? 'Ready to send' : timeLabel(item.at)}',
+                  style: TextStyle(color: due ? AppColors.hot : AppColors.primary, fontWeight: FontWeight.w600, fontSize: 12.5),
+                ),
+              ],
+            ),
+          ),
+          PopupMenuButton<String>(
+            tooltip: 'More',
+            onSelected: (v) async {
+              if (v == 'cancel') await AppScope.read(context).cancelScheduled(item);
+            },
+            itemBuilder: (_) => const [PopupMenuItem(value: 'cancel', child: Text('Cancel schedule'))],
+          ),
+          IconButton.filled(
+            tooltip: 'Send now',
+            style: IconButton.styleFrom(
+              backgroundColor: AppColors.primary,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+            onPressed: () => _send(context),
             icon: const Icon(Icons.send_rounded, color: Colors.white, size: 20),
           ),
         ],

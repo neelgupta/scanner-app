@@ -4,6 +4,7 @@ import '../api.dart';
 import '../app_state.dart';
 import '../main.dart';
 import '../records.dart';
+import '../scheduler.dart';
 import '../theme.dart';
 import '../ui.dart';
 
@@ -25,6 +26,11 @@ class _FollowUpScreenState extends State<FollowUpScreen> {
   bool _drafting = false;
   bool _fromTemplate = false;
   final _drafts = <String, (String?, String)>{}; // per channel, so switching back keeps edits
+  late final List<SendTime> _times = sendTimes();
+  int _when = 0; // index into _times, or -1 for _customAt
+  DateTime? _customAt;
+
+  DateTime? get _sendAt => _when < 0 ? _customAt : _times[_when].at;
 
   @override
   void initState() {
@@ -100,6 +106,44 @@ class _FollowUpScreenState extends State<FollowUpScreen> {
     _drafts[_channel] = (_subject.text, _message.text);
     setState(() => _channel = channel);
     _draft();
+  }
+
+  Future<void> _pickTime() async {
+    final now = DateTime.now();
+    final day = await showDatePicker(
+      context: context,
+      firstDate: DateTime(now.year, now.month, now.day),
+      lastDate: now.add(const Duration(days: 60)),
+      initialDate: now,
+    );
+    if (day == null || !mounted) return;
+    final time = await showTimePicker(context: context, initialTime: const TimeOfDay(hour: 10, minute: 0));
+    if (time == null || !mounted) return;
+    final at = DateTime(day.year, day.month, day.day, time.hour, time.minute);
+    if (!at.isAfter(DateTime.now())) {
+      snack(context, 'Pick a time in the future.');
+      return;
+    }
+    setState(() => (_when = -1, _customAt = at));
+  }
+
+  Future<void> _schedule(DateTime at) async {
+    final text = _message.text.trim();
+    if (text.isEmpty) return;
+    final s = AppScope.read(context);
+    await s.scheduleFollowUp(ScheduledFollowUp(
+      id: '${DateTime.now().microsecondsSinceEpoch}',
+      title: _contact.title,
+      contactDate: _contact['Date'],
+      channel: _channel,
+      to: _channel == 'whatsapp' ? _contact.phone! : _contact.email!,
+      subject: _channel == 'email' ? _subject.text.trim() : null,
+      message: text,
+      at: at,
+    ));
+    if (!mounted) return;
+    snack(context, 'Scheduled for ${timeLabel(at).toLowerCase()}. You\'ll get a reminder to send it.');
+    Navigator.pop(context);
   }
 
   Future<void> _send() async {
@@ -248,16 +292,41 @@ class _FollowUpScreenState extends State<FollowUpScreen> {
                           : 'Opens your email app to ${_contact.email} with this message.',
                       style: theme.textTheme.bodySmall?.copyWith(fontSize: 13),
                     ),
+                  const SizedBox(height: 22),
+                  Text('When to send', style: theme.textTheme.titleMedium?.copyWith(fontSize: 17)),
+                  const SizedBox(height: 10),
+                  for (final (i, t) in _times.indexed)
+                    _TimeOption(t.label, on: _when == i, onTap: () => setState(() => _when = i)),
+                  _TimeOption(
+                    _customAt == null ? 'Pick a date and time…' : timeLabel(_customAt!),
+                    on: _when == -1,
+                    icon: Icons.event_outlined,
+                    onTap: _pickTime,
+                  ),
+                  const SizedBox(height: 6),
+                  if (_sendAt != null)
+                    Text(
+                      "You'll get a reminder at that time with the message ready; tap Send in WhatsApp/email then.",
+                      style: theme.textTheme.bodySmall?.copyWith(fontSize: 12.5),
+                    ),
                 ],
               ),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-              child: FilledButton.icon(
-                onPressed: canSend && !_drafting ? _send : null,
-                icon: Icon(_channel == 'whatsapp' ? Icons.chat : Icons.email_outlined),
-                label: Text(_channel == 'whatsapp' ? 'Send on WhatsApp' : 'Send email'),
-              ),
+              child: _sendAt != null
+                  ? FilledButton.icon(
+                      onPressed: canSend && !_drafting ? () => _schedule(_sendAt!) : null,
+                      icon: const Icon(Icons.schedule),
+                      label: Text(
+                        'Schedule for ${_when >= 0 ? _times[_when].short : timeLabel(_customAt!).toLowerCase()}',
+                      ),
+                    )
+                  : FilledButton.icon(
+                      onPressed: canSend && !_drafting ? _send : null,
+                      icon: Icon(_channel == 'whatsapp' ? Icons.chat : Icons.email_outlined),
+                      label: Text(_channel == 'whatsapp' ? 'Send on WhatsApp' : 'Send email'),
+                    ),
             ),
           ],
         ),
@@ -288,6 +357,41 @@ class _Segment extends StatelessWidget {
           alignment: Alignment.center,
           child: Text(label,
               style: TextStyle(fontWeight: FontWeight.w700, color: on ? AppColors.text : AppColors.muted, fontSize: 15)),
+        ),
+      ),
+    );
+  }
+}
+
+class _TimeOption extends StatelessWidget {
+  const _TimeOption(this.label, {required this.on, required this.onTap, this.icon});
+  final String label;
+  final bool on;
+  final VoidCallback onTap;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: on ? AppColors.primarySoft : AppColors.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(color: on ? AppColors.primary : AppColors.border, width: on ? 1.2 : 1),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+            child: Row(
+              children: [
+                Expanded(child: Text(label, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15))),
+                if (icon != null) Icon(icon, size: 20, color: AppColors.muted),
+              ],
+            ),
+          ),
         ),
       ),
     );

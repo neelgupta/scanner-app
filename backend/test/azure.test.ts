@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { extractWithAzure } from "../src/azureExtract.ts";
-import { config } from "../src/config.ts";
+import { cardReader, config } from "../src/config.ts";
 import { ExtractionError } from "../src/extractCommon.ts";
 
 type Handler = (url: string, init: RequestInit) => Response | Promise<Response>;
@@ -144,5 +144,23 @@ describe("Azure back side and drafts", () => {
     const body = JSON.parse(calls.at(-1)!.init.body as string);
     expect(body.response_format.json_schema.name).toBe("follow_up");
     expect(JSON.parse(body.messages[1].content).contact.name).toBe("Amit");
+  });
+});
+
+describe("choosing the card reader", () => {
+  it("uses Azure when fully set up, Gemini as the fallback, and explains when neither is", async () => {
+    const { RESPONSE_SCHEMA } = await import("../src/geminiExtract.ts");
+    const { extractCard } = await import("../src/extract.ts");
+    expect(cardReader()).toBe("azure");
+    config.azure.openai.deployment = "";
+    config.geminiApiKey = "test-key";
+    expect(cardReader()).toBe("gemini");
+    config.geminiApiKey = "";
+    expect(cardReader()).toBe("none");
+    await expect(extractCard(Buffer.from([1]))).rejects.toMatchObject({ message: expect.stringContaining("No AI is set up") });
+    // Gemini gets nullable fields as anyOf and no $schema header.
+    const s = RESPONSE_SCHEMA as { properties: Record<string, { anyOf?: unknown }>; $schema?: string };
+    expect(s.$schema).toBeUndefined();
+    expect(s.properties.name.anyOf).toEqual([{ type: "string" }, { type: "null" }]);
   });
 });

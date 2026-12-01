@@ -10,7 +10,9 @@ import 'package:card_scanner/records.dart';
 import 'package:card_scanner/screens/card_scanned_screen.dart';
 import 'package:card_scanner/screens/contact_screen.dart';
 import 'package:card_scanner/screens/follow_up_screen.dart';
+import 'package:card_scanner/my_card.dart';
 import 'package:card_scanner/screens/login_screen.dart';
+import 'package:card_scanner/screens/my_card_screen.dart';
 import 'package:card_scanner/screens/shell_screen.dart';
 import 'package:card_scanner/theme.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -60,7 +62,7 @@ void main() {
     await _font('MaterialIcons', ['MaterialIcons-Regular.otf']);
   });
   // ignore: invalid_use_of_visible_for_testing_member
-  setUp(() => SharedPreferences.setMockInitialValues({}));
+  setUp(() => SharedPreferences.setMockInitialValues({'backendUrl': 'https://card-scanner.tail3994d8.ts.net'}));
 
   Future<void> shot(WidgetTester t, String name, Widget w) async {
     t.view.physicalSize = const Size(1170, 2532); // 390 × 844 at 3x
@@ -68,6 +70,7 @@ void main() {
     addTearDown(t.view.reset);
     await t.pumpWidget(w);
     await t.pump(const Duration(milliseconds: 300));
+    await t.pump(const Duration(seconds: 1));
     await expectLater(find.byType(MaterialApp), matchesGoldenFile('out/$name.png'));
   }
 
@@ -115,6 +118,12 @@ void main() {
         s,
       ),
     );
+  });
+  testWidgets('my card', (t) async {
+    final s = _state()
+      ..myCard = const MyCardInfo(
+          name: 'Rahul Verma', title: 'Head of Sales', company: 'Sunrise Energy', phone: '+919876543210', email: 'rahul@sunrise.in');
+    await shot(t, '9_my_card', _app(const MyCardScreen(), s));
   });
   testWidgets('login', (t) async {
     await shot(t, '8_login', MaterialApp(theme: buildTheme(fontFamily: 'Roboto'), debugShowCheckedModeBanner: false, home: const LoginScreen()));

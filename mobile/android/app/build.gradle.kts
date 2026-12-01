@@ -8,10 +8,13 @@ plugins {
 
 android {
     namespace = "com.cardscanner.card_scanner"
-    compileSdk = flutter.compileSdkVersion
+    // 37: required by flutter_local_notifications and androidx.core 1.19 (follow-up reminders).
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
+        // Needed by flutter_local_notifications (scheduled follow-up reminders).
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -63,4 +66,8 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }

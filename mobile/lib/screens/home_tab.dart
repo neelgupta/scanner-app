@@ -10,6 +10,7 @@ import '../ui.dart';
 import '../user_sheet.dart';
 import 'contact_screen.dart';
 import 'follow_up_screen.dart';
+import 'my_card_screen.dart';
 import 'scan_screen.dart';
 
 typedef GoToTab = void Function(int tab, {String? filter, bool focusSearch});
@@ -65,7 +66,7 @@ class HomeTab extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 16),
-          _Hero(onScan: () => openPage(context, const ScanScreen()), onSheet: () => openMySheet(context)),
+          _Hero(onScan: () => openPage(context, const ScanScreen()), onQr: () => openPage(context, const MyCardScreen())),
           if (s.restoring)
             const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()))
           else if (!s.connected)
@@ -167,9 +168,9 @@ class _RoundButton extends StatelessWidget {
 }
 
 class _Hero extends StatelessWidget {
-  const _Hero({required this.onScan, required this.onSheet});
+  const _Hero({required this.onScan, required this.onQr});
   final VoidCallback onScan;
-  final VoidCallback onSheet;
+  final VoidCallback onQr;
 
   @override
   Widget build(BuildContext context) {
@@ -220,13 +221,13 @@ class _Hero extends StatelessWidget {
                     const SizedBox(width: 10),
                     Expanded(
                       child: OutlinedButton.icon(
-                        onPressed: onSheet,
+                        onPressed: onQr,
                         style: OutlinedButton.styleFrom(
                           foregroundColor: Colors.white,
                           side: const BorderSide(color: Color(0xFF4A5675)),
                         ),
-                        icon: const Icon(Icons.table_chart_outlined, size: 20),
-                        label: const Text('My sheet'),
+                        icon: const Icon(Icons.qr_code_2, size: 20),
+                        label: const Text('Share my QR'),
                       ),
                     ),
                   ],
@@ -409,6 +410,14 @@ Future<void> showAccountSheet(BuildContext context) {
             subtitle: Text(s.googleEmail == null ? 'Google Drive not connected' : 'Google: ${s.googleEmail}'),
           ),
           const Divider(),
+          ListTile(
+            leading: const Icon(Icons.qr_code_2),
+            title: const Text('My card'),
+            onTap: () {
+              Navigator.pop(sheetContext);
+              openPage(context, const MyCardScreen());
+            },
+          ),
           if (s.connected)
             ListTile(
               leading: const Icon(Icons.table_chart_outlined),

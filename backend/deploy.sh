@@ -28,8 +28,11 @@ env_value() { grep -E "^$1=" .env | tail -1 | cut -d= -f2- || true; }
 AZ_DI_ENDPOINT="$(env_value AZURE_DOCINTEL_ENDPOINT)"; AZ_DI_KEY="$(env_value AZURE_DOCINTEL_KEY)"
 AZ_AI_ENDPOINT="$(env_value AZURE_OPENAI_ENDPOINT)"; AZ_AI_KEY="$(env_value AZURE_OPENAI_KEY)"
 AZ_AI_DEPLOYMENT="$(env_value AZURE_OPENAI_DEPLOYMENT)"
-[[ -n "$AZ_DI_ENDPOINT" && -n "$AZ_DI_KEY" && -n "$AZ_AI_ENDPOINT" && -n "$AZ_AI_KEY" && -n "$AZ_AI_DEPLOYMENT" ]] \
-  || die "Fill in all AZURE_* settings in .env (see .env.example)"
+GEMINI_API_KEY="$(env_value GEMINI_API_KEY)"; GEMINI_MODEL="$(env_value GEMINI_MODEL)"
+USE_AZURE=""
+[[ -n "$AZ_DI_ENDPOINT" && -n "$AZ_DI_KEY" && -n "$AZ_AI_ENDPOINT" && -n "$AZ_AI_KEY" && -n "$AZ_AI_DEPLOYMENT" ]] && USE_AZURE=1
+[[ -n "$USE_AZURE" || -n "$GEMINI_API_KEY" ]] \
+  || die "No card reader configured: fill in the AZURE_* settings (or GEMINI_API_KEY) in .env"
 SESSION_SECRET="$(env_value SESSION_SECRET)"; [[ -n "$SESSION_SECRET" ]] || die "SESSION_SECRET is empty in .env"
 SCANS_PER_HOUR="$(env_value SCANS_PER_HOUR)"
 
@@ -56,8 +59,11 @@ put_secret() { # name, file-or-dash
 }
 
 echo "→ Storing keys and the user list in Secret Manager…"
-printf '%s' "$AZ_DI_KEY" | put_secret card-scanner-azure-docintel-key -
-printf '%s' "$AZ_AI_KEY" | put_secret card-scanner-azure-openai-key -
+if [[ -n "$USE_AZURE" ]]; then
+  printf '%s' "$AZ_DI_KEY" | put_secret card-scanner-azure-docintel-key -
+  printf '%s' "$AZ_AI_KEY" | put_secret card-scanner-azure-openai-key -
+fi
+[[ -n "$GEMINI_API_KEY" ]] && printf '%s' "$GEMINI_API_KEY" | put_secret card-scanner-gemini-key -
 printf '%s' "$SESSION_SECRET" | put_secret card-scanner-session-secret -
 put_secret card-scanner-users users.json
 
@@ -67,13 +73,19 @@ put_secret card-scanner-users users.json
 
 ENV_VARS="USERS_FILE=/secrets/users/users.json"
 [[ -n "$SCANS_PER_HOUR" ]] && ENV_VARS+=",SCANS_PER_HOUR=$SCANS_PER_HOUR"
-for v in AZURE_DOCINTEL_MODEL AZURE_DOCINTEL_API_VERSION AZURE_OPENAI_API_VERSION; do
+for v in AZURE_DOCINTEL_MODEL AZURE_DOCINTEL_API_VERSION AZURE_OPENAI_API_VERSION EXTRACTOR; do
   val="$(env_value $v)"; [[ -n "$val" ]] && ENV_VARS+=",$v=$val"
 done
 
 SECRETS="SESSION_SECRET=card-scanner-session-secret:latest,/secrets/users/users.json=card-scanner-users:latest"
-ENV_VARS+=",AZURE_DOCINTEL_ENDPOINT=$AZ_DI_ENDPOINT,AZURE_OPENAI_ENDPOINT=$AZ_AI_ENDPOINT,AZURE_OPENAI_DEPLOYMENT=$AZ_AI_DEPLOYMENT"
-SECRETS+=",AZURE_DOCINTEL_KEY=card-scanner-azure-docintel-key:latest,AZURE_OPENAI_KEY=card-scanner-azure-openai-key:latest"
+if [[ -n "$USE_AZURE" ]]; then
+  ENV_VARS+=",AZURE_DOCINTEL_ENDPOINT=$AZ_DI_ENDPOINT,AZURE_OPENAI_ENDPOINT=$AZ_AI_ENDPOINT,AZURE_OPENAI_DEPLOYMENT=$AZ_AI_DEPLOYMENT"
+  SECRETS+=",AZURE_DOCINTEL_KEY=card-scanner-azure-docintel-key:latest,AZURE_OPENAI_KEY=card-scanner-azure-openai-key:latest"
+fi
+if [[ -n "$GEMINI_API_KEY" ]]; then
+  SECRETS+=",GEMINI_API_KEY=card-scanner-gemini-key:latest"
+  [[ -n "$GEMINI_MODEL" ]] && ENV_VARS+=",GEMINI_MODEL=${GEMINI_MODEL//,/;}"
+fi
 
 echo "→ Building and deploying (3–5 minutes)…"
 # One instance keeps the per-user scan limit and login-attempt limit exact; plenty for a small team.

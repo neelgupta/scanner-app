@@ -3,6 +3,7 @@ import express, { type NextFunction, type Request, type Response } from "express
 import multer from "multer";
 import { z } from "zod";
 import { config } from "./config.ts";
+import { cardPage, decodeCard, toVCard } from "./card.ts";
 import { DraftIn, draftFollowUp } from "./draft.ts";
 import { ExtractionError, extractCard } from "./extract.ts";
 import { InvalidImageError, normalizeImage } from "./imaging.ts";
@@ -69,6 +70,19 @@ export function createApp(deps: Deps) {
     const exists = apk && (await fs.access(apk).then(() => true, () => false));
     if (!exists) throw new HttpError(404, "The app hasn't been built yet.");
     res.type("application/vnd.android.package-archive").download(apk, "card-scanner.apk");
+  });
+
+  // Public "My card" page and contact file. The details are in the link itself; nothing is stored.
+  app.get("/card", (req, res) => {
+    const card = decodeCard(req.query.d);
+    if (!card) throw new HttpError(404, "This card link is incomplete or broken.");
+    res.set("Cache-Control", "public, max-age=300").type("html").send(cardPage(card, String(req.query.d)));
+  });
+  app.get("/card.vcf", (req, res) => {
+    const card = decodeCard(req.query.d);
+    if (!card) throw new HttpError(404, "This card link is incomplete or broken.");
+    const file = card.n.replace(/[^A-Za-z0-9 ._-]/g, "").trim() || "contact";
+    res.attachment(`${file}.vcf`).set("Content-Type", "text/vcard; charset=utf-8").send(toVCard(card));
   });
 
   app.post("/login", async (req, res) => {

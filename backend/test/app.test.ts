@@ -5,6 +5,7 @@ import sharp from "sharp";
 import request from "supertest";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.ts";
+import { encodeCard } from "../src/card.ts";
 import type { Draft, DraftIn } from "../src/draft.ts";
 import { ExtractionError } from "../src/extract.ts";
 import { CardDataInput, type CardData } from "../src/schema.ts";
@@ -183,5 +184,22 @@ describe("POST /draft", () => {
     expect(r.body.message).toBe("Hi Amit, great meeting you.");
     expect(got?.contact.name).toBe("Amit Sharma");
     expect(got?.sender).toEqual({});
+  });
+});
+
+describe("My card page", () => {
+  it("serves a public contact page and vCard from the link, escaping HTML", async () => {
+    const d = encodeCard({ n: "Rahul <b>Verma</b>", t: "Head of Sales", c: "Acme, Inc", p: "+91 98765 43210", e: "rahul@acme.in" });
+    const page = await request(app).get(`/card?d=${d}`);
+    expect(page.status).toBe(200);
+    expect(page.text).toContain("Rahul &lt;b&gt;Verma&lt;/b&gt;");
+    expect(page.text).not.toContain("<b>Verma");
+    expect(page.text).toContain("https://wa.me/919876543210");
+    const vcf = await request(app).get(`/card.vcf?d=${d}`);
+    expect(vcf.status).toBe(200);
+    expect(vcf.headers["content-type"]).toContain("text/vcard");
+    expect(vcf.text).toContain("ORG:Acme\\, Inc");
+    expect(vcf.text).toContain("TEL;TYPE=CELL:+91 98765 43210");
+    expect((await request(app).get("/card?d=garbage")).status).toBe(404);
   });
 });

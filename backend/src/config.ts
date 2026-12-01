@@ -12,6 +12,13 @@ export const config = {
   usersFile: path.resolve(backendDir, process.env.USERS_FILE ?? "users.json"),
   /** Scans allowed per user per hour (protects the AI quota). */
   scansPerHour: Number(process.env.SCANS_PER_HOUR ?? 60),
+  /** Gemini: fallback card reader while Azure isn't configured. */
+  geminiApiKey: process.env.GEMINI_API_KEY?.trim() ?? "",
+  /** Tried in order; later ones are fallbacks when a model is overloaded or slow. Comma- or semicolon-separated. */
+  geminiModels: (process.env.GEMINI_MODEL || "gemini-2.5-flash,gemini-3.5-flash")
+    .split(/[,;]/)
+    .map((m) => m.trim())
+    .filter(Boolean),
   /** Azure: Document Intelligence reads the text, Azure OpenAI sorts it into fields. */
   azure: {
     docIntel: {
@@ -43,4 +50,15 @@ export function missingAzureSettings(): string[] {
   })
     .filter(([, v]) => !v)
     .map(([k]) => k);
+}
+
+/**
+ * Which AI reads cards and writes drafts: Azure when all its settings are filled in, otherwise Gemini
+ * when GEMINI_API_KEY is set. EXTRACTOR=azure or EXTRACTOR=gemini forces one.
+ */
+export function cardReader(): "azure" | "gemini" | "none" {
+  const forced = process.env.EXTRACTOR?.trim().toLowerCase();
+  if (forced === "azure" || forced === "gemini") return forced;
+  if (!missingAzureSettings().length) return "azure";
+  return config.geminiApiKey ? "gemini" : "none";
 }
