@@ -154,6 +154,25 @@ class AppState extends ChangeNotifier {
     return updated;
   }
 
+  /// Deletes a saved card from the sheet (photos go to the Drive trash) and drops any scheduled follow-up.
+  Future<void> deleteContact(Contact contact) async {
+    var target = contact;
+    if (target.row <= 0) {
+      await reload();
+      target = contacts.firstWhere(
+        (c) => c['Date'] == contact['Date'] && c.title == contact.title,
+        orElse: () => throw StateError('Could not find this card in your sheet. Pull down to refresh.'),
+      );
+    }
+    await sheet.delete(target);
+    final f = scheduledFor(target);
+    if (f != null) scheduled = await FollowUpScheduler.instance.remove(user, f.id);
+    // Rows below it moved up by one, so reload to get the new row numbers.
+    contacts = contacts.where((c) => c.row != target.row).toList();
+    notifyListeners();
+    await reload();
+  }
+
   // ---------- Scheduled follow-ups (kept on this phone) ----------
 
   List<ScheduledFollowUp> scheduled = [];

@@ -140,6 +140,13 @@ class Api {
     return Draft(json['subject'] as String?, json['message'] as String? ?? '');
   }
 
+  /// Asks the server whether this login is still valid. Throws [SessionExpired] when the account was
+  /// removed or its password reset; other errors (offline, server down) are left to the caller.
+  static Future<void> checkSession(Session session) async {
+    final req = http.Request('GET', await _uri('/me'))..headers['Authorization'] = 'Bearer ${session.token}';
+    await _send(req, const Duration(seconds: 15));
+  }
+
   static Future<void> checkServer() async {
     await _send(http.Request('GET', await _uri('/health')), const Duration(seconds: 10));
   }

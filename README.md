@@ -4,15 +4,15 @@ Photograph business cards and invitations with your phone. Azure AI reads the de
 
 ```
 mobile/   Flutter app: login, connect Google, scan, save, saved cards
-backend/  Node + Express server: login + card reading (Azure). Stores no user data.
+web/      Next.js app: admin panel (web) + API for the phone app (login, card reading, drafts, My card). Stores no user data.
 ```
 
 ## How it works
 
-- **The admin creates accounts.** There's no sign-up. Users log in with the username and password you give them.
+- **The admin creates accounts** in the admin panel (`/admin`) or with `npm run users`. There's no sign-up. Users log in with the username and password you give them.
 - **Each user connects their own Google account in the app**, once. The app then creates a **Card Scanner** sheet (tab **Cards**) and a **Card Scanner Photos** folder in *their* Drive, and writes to them directly from the phone.
 - **Limited Drive access.** The app uses Google's `drive.file` permission, so it can only see files it created, not the rest of the user's Drive.
-- **The server only reads cards.** It checks the login, sends the photo to Azure and returns the fields. It never sees or stores anyone's sheet, photos or Google sign-in.
+- **The server only reads cards.** It checks the login, sends the photo to Azure (or Gemini) and returns the fields. It never sees or stores anyone's sheet, photos or Google sign-in.
 
 Sheet columns:
 
@@ -28,30 +28,67 @@ How they're filled:
 - **Event** is the "Saving to" event chosen on the scan screen. **Tags** are the quick tags. **Status** is the lead status (New, Hot, Warm, Followed up, Quoted, Cold). **Conversation Note** is the typed or spoken note.
 - **Text** is stored as plain text, so `+91…` stays intact and nothing can run as a formula.
 
-## 1. Backend
+## 1. Server: web/ (Next.js)
 
-Requires Node 20 or later.
+One Next.js project holds both the admin panel and the API the phone app calls. Requires Node 20.9 or later.
 
-```bash
-cd backend
-npm install
-cp .env.example .env        # fill in SESSION_SECRET and the AZURE_* settings
-npm start                   # or: npm run online  (public address through Cloudflare)
+```
+web/
+  app/                      Next.js App Router
+    admin/                  admin panel page (React) + admin/api/users/* (admins only)
+    login/ me/ scan/ draft/ API routes used by the phone app (route.ts in each)
+    card/ card.vcf/         public "My card" page and contact file
+    health/ app.apk/        status check and the Android app download
+  lib/                      shared server code: users, sessions, card reading (Azure/Gemini), drafts, config
+  scripts/                  command-line tools: users, extract, online
+  test/                     vitest tests (call the route handlers directly)
+  instrumentation.ts        prints the startup message (which AI is in use, missing settings, users)
 ```
 
-`npm run online` uses a temporary trycloudflare.com address that changes on every restart. For a fixed address, create a named tunnel in the Cloudflare dashboard (Zero Trust > Networks > Tunnels) with a public hostname pointing at `http://localhost:8000`. Then put `CLOUDFLARE_TUNNEL_TOKEN` and `PUBLIC_URL` in `backend/.env`. `mobile/build_release.sh` uses `PUBLIC_URL` automatically.
+```bash
+cd web
+npm install
+cp .env.example .env        # fill in SESSION_SECRET, and the AZURE_* settings or GEMINI_API_KEY
+npm run build               # after any code change
+npm start                   # production server on port 8000 (or: npm run dev while developing)
+```
+
+The paths the phone app uses (`/login`, `/me`, `/scan`, `/draft`, `/card`, `/app.apk`, `/health`) are unchanged.
+
+**Public address:** Tailscale Funnel forwards `https://card-scanner.tail3994d8.ts.net` to port 8000 (see `PUBLIC_URL` in `.env`). Alternatively, `npm run online` starts the server plus a Cloudflare tunnel: a temporary trycloudflare.com address, or a fixed one with `CLOUDFLARE_TUNNEL_TOKEN` + `PUBLIC_URL`.
+
+**On this computer** the server runs as a background service (`~/.config/systemd/user/card-scanner.service`, runs `next start -p 8000`). After changing code: `npm run build && systemctl --user restart card-scanner`.
+
+### Admin panel
+
+Open `https://card-scanner.tail3994d8.ts.net/admin` (or `http://localhost:8000/admin`) and log in with an **admin** account. From there you can:
+- add a user (the password is generated and shown once, or set your own)
+- reset a password (this signs that user out on every phone)
+- rename a user
+- make a user an admin, or remove admin access
+- remove a user (they're signed out immediately)
+
+There's always at least one admin, and you can't remove yourself. To create the first admin, set `ADMIN_USERNAME` and `ADMIN_PASSWORD` in `web/.env`, then run the seeder:
+
+```bash
+npm run seed                      # creates the admin (safe to re-run)
+npm run seed -- --reset-password  # sets the admin's password back to ADMIN_PASSWORD
+```
+
+Or with the users tool: `npm run users -- add <username> --admin --password "your-password"`. Leave out `--password` to get a generated one.
 
 ### Managing users
 
 ```bash
 npm run users -- add asha --name "Asha Patel"   # prints a generated password. Give it to the user.
-npm run users -- reset-password asha
+npm run users -- make-admin asha                # or remove-admin
+npm run users -- reset-password asha             # add --password "…" to choose it
 npm run users -- remove asha                    # locks them out immediately
 npm run users -- list
 npm run users -- push                           # after any change, when running on Cloud Run
 ```
 
-Passwords are stored only as scrypt hashes in `backend/users.json`, which is git-ignored. A login lasts 30 days. Each user can do 60 scans per hour (`SCANS_PER_HOUR`).
+Passwords are stored only as scrypt hashes in `web/users.json`, which is git-ignored. A login lasts 30 days. Each user can do 60 scans per hour (`SCANS_PER_HOUR`).
 
 ## 2. Google sign-in setup (one-time, Google Cloud Console)
 
@@ -75,11 +112,11 @@ One-time setup:
 
 Then:
 ```bash
-cd backend
+cd web
 npm run users -- add <first-user>
 ./deploy.sh
 ```
-The keys and the user list go into Google Secret Manager; the code upload never includes them. The service address is saved to `release-backend-url.txt`. For later user changes, run `npm run users -- push`; no redeploy is needed.
+The keys and the user list go into Google Secret Manager; the code upload never includes them. The service address is saved to `release-server-url.txt`. For later user changes, run `npm run users -- push`; no redeploy is needed.
 
 ## 4. Build the release app
 
@@ -113,7 +150,7 @@ To test against a local server instead, run `BACKEND_URL=http://<this-pc-ip>:800
 ## Development
 
 ```bash
-cd backend && npm test && npm run typecheck
+cd web && npm test && npm run typecheck
 cd mobile && flutter analyze && flutter test
 cd mobile && flutter test test_preview --update-goldens   # renders the main screens to test_preview/out/*.png
 ```
@@ -126,18 +163,18 @@ export JAVA_HOME="$HOME/development/jdk-21"
 export ANDROID_HOME="$HOME/Android/Sdk"
 ```
 
-### Card reading (Azure)
+### Card reading (Azure, with Gemini as a fallback)
 
-Each scan makes two Azure calls:
+The server uses Azure when all five AZURE_* settings are filled in, and Google Gemini (`GEMINI_API_KEY`) otherwise. `EXTRACTOR=azure` or `EXTRACTOR=gemini` forces one. With Azure, each scan makes two calls:
 1. Azure AI Document Intelligence (`prebuilt-read`) reads the text from the photo.
 2. An Azure OpenAI deployment sorts that text into the fields.
 
-Settings in `backend/.env`: `AZURE_DOCINTEL_ENDPOINT`, `AZURE_DOCINTEL_KEY`, `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_KEY`, `AZURE_OPENAI_DEPLOYMENT`. See `.env.example` and `docs/Azure-details-required.pdf` for where to find each one. The startup message lists any that are missing.
+Settings in `web/.env`: `AZURE_DOCINTEL_ENDPOINT`, `AZURE_DOCINTEL_KEY`, `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_KEY`, `AZURE_OPENAI_DEPLOYMENT`. See `.env.example` for where to find each one. The startup message lists any that are missing.
 
 To test on one photo: `npm run extract -- path/to/card.jpg`.
 
 
-systemctl --user restart card-scanner    # after changing backend/.env (e.g. adding the Azure keys) or the code
+systemctl --user restart card-scanner    # after changing web/.env (e.g. adding the Azure keys) or the code
 systemctl --user stop card-scanner       # stop it
 systemctl --user start card-scanner      # start it again
 systemctl --user status card-scanner     # is it running?

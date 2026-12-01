@@ -2,7 +2,7 @@
 # Builds the release APK with the server address and Google sign-in client built in.
 # Users log in with the username/password you create (npm run users -- add …) and connect their own Google Drive.
 #
-#   ./build_release.sh                       (after backend/deploy.sh)
+#   ./build_release.sh                       (after web/deploy.sh)
 #   BACKEND_URL=http://192.168.1.60:8000 ./build_release.sh    (test build against a local server)
 #
 # Needs mobile/google-web-client-id.txt containing the *Web* OAuth client ID (…apps.googleusercontent.com).
@@ -15,10 +15,10 @@ export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
 
 die() { echo "✗ $*" >&2; exit 1; }
 
-# Address order: BACKEND_URL env, then PUBLIC_URL in backend/.env (fixed Cloudflare tunnel), then Cloud Run's.
-ENV_PUBLIC_URL="$(grep -E '^PUBLIC_URL=' ../backend/.env 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '[:space:]' || true)"
-BACKEND_URL="${BACKEND_URL:-${ENV_PUBLIC_URL:-$(cat ../release-backend-url.txt 2>/dev/null || true)}}"
-[[ "$BACKEND_URL" == http* ]] || die "No server address. Run backend/deploy.sh first, or set BACKEND_URL=https://…"
+# Address order: BACKEND_URL env, then PUBLIC_URL in web/.env (fixed Cloudflare tunnel), then Cloud Run's.
+ENV_PUBLIC_URL="$(grep -E '^PUBLIC_URL=' ../web/.env 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '[:space:]' || true)"
+BACKEND_URL="${BACKEND_URL:-${ENV_PUBLIC_URL:-$(cat ../release-server-url.txt 2>/dev/null || true)}}"
+[[ "$BACKEND_URL" == http* ]] || die "No server address. Run web/deploy.sh first, or set BACKEND_URL=https://…"
 WEB_CLIENT_ID="${GOOGLE_WEB_CLIENT_ID:-$(tr -d '[:space:]' < google-web-client-id.txt 2>/dev/null || true)}"
 [[ "$WEB_CLIENT_ID" == *.apps.googleusercontent.com ]] \
   || die "Put the Web OAuth client ID in mobile/google-web-client-id.txt (see README: Google sign-in setup)."

@@ -1,0 +1,12 @@
+# Only the code goes to Cloud Build. Keys go through Secret Manager (deploy.sh).
+.gcloudignore
+.env
+.env.*
+*.json
+!package.json
+!package-lock.json
+!tsconfig.json
+node_modules/
+test/
+deploy.sh
+.next

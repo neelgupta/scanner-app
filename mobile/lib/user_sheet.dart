@@ -296,6 +296,7 @@ class UserSheet {
     String? event,
     List<String> tags = const [],
     String? note,
+    DateTime? now,
   }) async {
     String? warning;
     void warn(String why) => warning ??= 'Saved, but without the card photo: $why';
@@ -304,7 +305,7 @@ class UserSheet {
     final backLink = backPhoto == null
         ? null
         : await _uploadWithRetry(backPhoto, name.replaceFirst(RegExp(r'\.jpg$'), ' (back).jpg'), warn);
-    final record = buildRecord(fields, link, backLink: backLink, event: event, tags: tags, note: note);
+    final record = buildRecord(fields, link, backLink: backLink, event: event, tags: tags, note: note, now: now);
     try {
       await _append(record);
     } on GoogleApiException catch (e) {
@@ -320,6 +321,57 @@ class UserSheet {
       }
     }
     return SaveResult(record, warning);
+  }
+
+  /// Deletes one saved card: removes its row and moves its photos to the Drive trash (restorable for 30 days).
+  /// First re-reads the row and checks it is still the same card (Date + Name/Business), so a sheet edited
+  /// elsewhere in the meantime can't make it delete the wrong row.
+  Future<void> delete(Contact contact) async {
+    final id = await sheetId();
+    final header = await _ensureHeader(id);
+    final row = contact.row;
+    if (row < 2) throw GoogleApiException('This card is still being saved. Try again in a moment.');
+    final range = Uri.encodeComponent('A$row:$_lastCol$row');
+    final res = await _call('GET', 'https://sheets.googleapis.com/v4/spreadsheets/$id/values/$range') as Map;
+    final values = ((res['values'] as List?)?.firstOrNull as List?)?.map((v) => '$v').toList() ?? const <String>[];
+    String cell(String col) {
+      final i = header.indexOf(col);
+      return i >= 0 && i < values.length ? values[i].trim() : '';
+    }
+
+    final sameCard = cell('Date') == (contact['Date'] ?? '') &&
+        cell('Name') == (contact['Name'] ?? '') &&
+        cell('Business') == (contact['Business'] ?? '');
+    if (!sameCard) {
+      throw GoogleApiException('Your sheet changed since this list was loaded. Pull down to refresh, then try again.');
+    }
+
+    final meta = await _call('GET', 'https://sheets.googleapis.com/v4/spreadsheets/$id?fields=sheets.properties.sheetId') as Map;
+    final tab = (((meta['sheets'] as List).first as Map)['properties'] as Map)['sheetId'];
+    try {
+      await _call('POST', 'https://sheets.googleapis.com/v4/spreadsheets/$id:batchUpdate', json: {
+        'requests': [
+          {
+            'deleteDimension': {
+              'range': {'sheetId': tab, 'dimension': 'ROWS', 'startIndex': row - 1, 'endIndex': row},
+            },
+          },
+        ],
+      });
+    } on GoogleApiException catch (e) {
+      throw _step('delete the card from your Google Sheet', e);
+    }
+
+    // Photos: best effort (the row is already gone).
+    for (final col in linkColumns.keys) {
+      final fileId = RegExp(r'/d/([A-Za-z0-9_-]+)').firstMatch(contact[col] ?? '')?.group(1);
+      if (fileId == null) continue;
+      try {
+        await _call('PATCH', 'https://www.googleapis.com/drive/v3/files/$fileId?fields=id', json: {'trashed': true});
+      } on GoogleApiException {
+        // Already deleted, or not made by this app: nothing to do.
+      }
+    }
   }
 
   /// Changes some cells of one saved card (e.g. Status, Tags), by header name.

@@ -1,4 +1,4 @@
-// Mirrors backend/src/schema.ts.
+// Mirrors web/lib/schema.ts.
 
 enum FieldKind { text, multiline, phone, email, url }
 

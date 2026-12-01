@@ -1,9 +1,0 @@
-node_modules
-test
-.env
-*.json
-!package.json
-!package-lock.json
-!tsconfig.json
-Dockerfile
-deploy.sh

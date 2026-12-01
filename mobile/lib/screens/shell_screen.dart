@@ -4,6 +4,7 @@ import '../api.dart';
 import 'dart:async';
 
 import '../app_state.dart';
+import '../main.dart';
 import '../scheduler.dart';
 import '../theme.dart';
 import '../ui.dart';
@@ -26,7 +27,7 @@ class ShellScreen extends StatefulWidget {
   State<ShellScreen> createState() => _ShellScreenState();
 }
 
-class _ShellScreenState extends State<ShellScreen> {
+class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
   late final AppState _state = widget.state ?? AppState(widget.session);
   late int _tab = widget.initialTab;
   final _contactsKey = GlobalKey<ContactsTabState>();
@@ -35,7 +36,11 @@ class _ShellScreenState extends State<ShellScreen> {
   @override
   void initState() {
     super.initState();
-    if (widget.state == null) _state.start();
+    if (widget.state == null) {
+      _state.start();
+      WidgetsBinding.instance.addObserver(this);
+      _checkLogin();
+    }
     // Tapping a "follow-ups ready to send" reminder opens the Follow-ups tab.
     _reminders = FollowUpScheduler.instance.opened.stream.listen((_) {
       if (mounted) _go(2);
@@ -44,9 +49,36 @@ class _ShellScreenState extends State<ShellScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _reminders?.cancel();
     if (widget.state == null) _state.dispose();
     super.dispose();
+  }
+
+  /// Coming back to the app: make sure the login is still valid.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _checkLogin();
+  }
+
+  bool _checking = false;
+
+  /// If an admin removed this account or reset its password, go back to the login screen.
+  /// Offline or server problems are ignored: the app keeps working with Google Sheets.
+  Future<void> _checkLogin() async {
+    if (_checking) return;
+    _checking = true;
+    try {
+      await Api.checkSession(widget.session);
+    } on SessionExpired catch (e) {
+      if (!mounted) return;
+      _state.forgetGoogle();
+      await goToLogin(context, message: e.message);
+    } on ApiException {
+      // Can't reach the server right now; try again next time.
+    } finally {
+      _checking = false;
+    }
   }
 
   void _go(int tab, {String? filter, bool focusSearch = false}) {

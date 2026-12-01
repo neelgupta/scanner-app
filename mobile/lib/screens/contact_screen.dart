@@ -44,6 +44,41 @@ class _ContactScreenState extends State<ContactScreen> {
     }
   }
 
+  Future<void> _delete() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        icon: const Icon(Icons.delete_outline, color: Color(0xFFDC2626)),
+        title: Text('Delete ${_c.title}?'),
+        content: const Text(
+          'This removes the card from your Google Sheet and moves its photos to the Google Drive trash '
+          '(you can restore them there for 30 days). Contacts saved on your phone are not affected.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xFFDC2626), minimumSize: const Size(0, 44)),
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _saving = true);
+    try {
+      await AppScope.read(context).deleteContact(_c);
+      if (!mounted) return;
+      snack(context, '${_c.title} deleted.');
+      Navigator.pop(context);
+    } catch (e) {
+      if (mounted) {
+        setState(() => _saving = false);
+        showError(context, "Couldn't delete the card", e);
+      }
+    }
+  }
+
   Future<void> _saveToPhone() async {
     try {
       if (await saveToPhoneContacts(_c) && mounted) snack(context, '${_c.title} saved to your phone contacts.');
@@ -68,6 +103,11 @@ class _ContactScreenState extends State<ContactScreen> {
       appBar: AppBar(
         title: const Text('Contact'),
         actions: [
+          IconButton(
+            tooltip: 'Delete card',
+            icon: const Icon(Icons.delete_outline),
+            onPressed: _saving ? null : _delete,
+          ),
           if (_saving)
             const Padding(
               padding: EdgeInsets.only(right: 16),

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:card_scanner/api.dart';
 import 'package:card_scanner/main.dart';
 import 'package:card_scanner/models.dart';
 import 'package:card_scanner/my_card.dart';
@@ -48,6 +49,13 @@ class FakeGoogle {
       if (sheet) rows[id] = [];
       return http.Response(jsonEncode({'id': id}), 200);
     }
+    final file = RegExp(r'^/drive/v3/files/([^/]+)$').firstMatch(u.path);
+    if (file != null && req.method == 'PATCH') {
+      final f = files[file.group(1)];
+      if (f == null) return http.Response('{"error":{"message":"File not found"}}', 404);
+      if ((jsonDecode(req.body) as Map)['trashed'] == true) f['trashed'] = 'true';
+      return http.Response(jsonEncode({'id': file.group(1)}), 200);
+    }
     if (u.path == '/upload/drive/v3/files') {
       final parent = RegExp(r'"parents":\["([^"]+)"\]').firstMatch(utf8.decode(req.bodyBytes, allowMalformed: true))!.group(1)!;
       if (!files.containsKey(parent)) return http.Response('{"error":{"message":"File not found"}}', 404);
@@ -61,6 +69,15 @@ class FakeGoogle {
     final meta = RegExp(r'^/v4/spreadsheets/([^/:]+)(:batchUpdate)?$').firstMatch(u.path);
     if (meta != null) {
       if (!rows.containsKey(meta.group(1))) return http.Response('{"error":{"message":"not found"}}', 404);
+      if (meta.group(2) != null) {
+        for (final r in (jsonDecode(req.body) as Map)['requests'] as List) {
+          final del = (r as Map)['deleteDimension'] as Map?;
+          if (del != null) {
+            final range = del['range'] as Map;
+            rows[meta.group(1)]!.removeRange(range['startIndex'] as int, range['endIndex'] as int);
+          }
+        }
+      }
       return http.Response(jsonEncode({'sheets': [{'properties': {'sheetId': 0}}]}), 200);
     }
     final batch = RegExp(r'^/v4/spreadsheets/([^/]+)/values:batchUpdate$').firstMatch(u.path);
@@ -94,9 +111,16 @@ class FakeGoogle {
         return http.Response('{}', 200);
       }
       final formula = u.queryParameters['valueRenderOption'] == 'FORMULA';
+      var selected = rows[id]!;
+      // A single-row range like "A3:X3" returns just that row.
+      final one = RegExp(r'^A(\d+):[A-Z]+(\d+)$').firstMatch(Uri.decodeComponent(m.group(2)!));
+      if (one != null && one.group(1) == one.group(2)) {
+        final i = int.parse(one.group(1)!) - 1;
+        selected = i < selected.length ? [selected[i]] : [];
+      }
       return http.Response(
         jsonEncode({
-          'values': formula ? [for (final r in rows[id]!) r] : [for (final r in rows[id]!) r.map(shown).toList()],
+          'values': formula ? [for (final r in selected) r] : [for (final r in selected) r.map(shown).toList()],
         }),
         200,
       );
@@ -253,6 +277,26 @@ void main() {
       expect((await sheet.list()).firstWhere((c) => c.title == 'One').status, 'New');
     });
 
+    test('deletes the right row and trashes its photos, but refuses when the sheet changed', () async {
+      final g = FakeGoogle();
+      final sheet = sheetWith(g);
+      await sheet.save({'name': 'One'}, photo: [1], now: DateTime(2026, 12, 1, 9));
+      await sheet.save({'name': 'Two'}, photo: [2], backPhoto: [3], now: DateTime(2026, 12, 1, 10));
+      await sheet.save({'name': 'Three'}, now: DateTime(2026, 12, 1, 11));
+      final two = (await sheet.list()).firstWhere((c) => c.title == 'Two');
+      await sheet.delete(two);
+      final left = await sheet.list();
+      expect(left.map((c) => c.title), ['Three', 'One']);
+      final trashed = g.files.entries.where((e) => e.value['trashed'] == 'true').map((e) => e.key).toSet();
+      expect(trashed, hasLength(2)); // front and back of "Two"
+      expect(trashed.any((id) => two['Card']!.contains(id)), true);
+
+      // A stale row number (the sheet changed meanwhile) must not delete another card.
+      final stale = Contact({...left.first.record}, 2);
+      await expectLater(sheet.delete(stale), throwsA(isA<GoogleApiException>()));
+      expect((await sheet.list()).map((c) => c.title), ['Three', 'One']);
+    });
+
     test('contact helpers', () {
       final c = Contact(
         buildRecord({'name': 'Amit Sharma', 'designation': 'Director', 'business': 'Sunrise Energy', 'phones': ['+911']},
@@ -343,5 +387,20 @@ void main() {
     expect(find.text('Log in'), findsWidgets);
     expect(find.text('Username'), findsOneWidget);
     expect(find.textContaining('Ask your admin'), findsOneWidget);
+  });
+
+  testWidgets('a removed user is sent back to the login screen', (tester) async {
+    SharedPreferences.setMockInitialValues({'backendUrl': 'https://server.test'});
+    final seen = <String>[];
+    Api.client = MockClient((req) async {
+      seen.add(req.url.path);
+      return http.Response('{"detail":"Your login has expired or the account was removed. Please log in again."}', 401);
+    });
+    await tester.pumpWidget(CardScannerApp(session: Session('old-token', 'ravi', 'Ravi')));
+    await tester.pumpAndSettle();
+    expect(seen, contains('/me'));
+    expect(find.text('Username'), findsOneWidget);
+    expect(find.textContaining('account was removed'), findsOneWidget);
+    Api.client = http.Client();
   });
 }

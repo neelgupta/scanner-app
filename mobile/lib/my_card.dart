@@ -18,7 +18,7 @@ class MyCardInfo {
     return s.isEmpty ? null : s;
   }
 
-  /// Short keys keep the QR code small. Must match backend/src/card.ts.
+  /// Short keys keep the QR code small. Must match web/lib/card.ts.
   Map<String, String> toJson() => {
         'n': name.trim(),
         if (_s(title) != null) 't': _s(title)!,

@@ -6,7 +6,7 @@ data/
 # Google service account key: never commit
 google-service-account*.json
 *-service-account*.json
-/backend/saas-workshop-493407-f5506823b1a6.json
+/web/saas-workshop-493407-f5506823b1a6.json
 
 # Google sign-in (OAuth) files: never commit
 google-oauth-client*.json
@@ -15,8 +15,13 @@ client_secret_*.json
 
 # Release build outputs and signing key (back these up, never commit)
 release/
-release-backend-url.txt
+release-server-url.txt
 mobile/android/key.properties
 mobile/android/*.jks
 # App user accounts (hashed passwords)
-backend/users.json
+web/users.json
+
+# Next.js build output
+web/.next/
+web/next-env.d.ts
+*.tsbuildinfo
