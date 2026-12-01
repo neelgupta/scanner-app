@@ -5,6 +5,7 @@ import sharp from "sharp";
 import request from "supertest";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.ts";
+import type { Draft, DraftIn } from "../src/draft.ts";
 import { ExtractionError } from "../src/extract.ts";
 import { CardDataInput, type CardData } from "../src/schema.ts";
 import { createSession, readSession } from "../src/session.ts";
@@ -15,7 +16,8 @@ const CARD = CardDataInput.parse({ name: "Asha Patel", business: "Acme Pvt Ltd",
 
 let dir: string;
 let users: UserStore;
-let extractImpl: (jpeg: Buffer) => Promise<CardData>;
+let extractImpl: (jpeg: Buffer, back?: Buffer) => Promise<CardData>;
+let draftImpl: (input: DraftIn) => Promise<Draft>;
 let app: ReturnType<typeof createApp>;
 let password: string;
 
@@ -24,7 +26,14 @@ beforeEach(async () => {
   users = new UserStore(path.join(dir, "users.json"));
   password = await users.setPassword("asha", { name: "Asha Patel", create: true });
   extractImpl = async () => CARD;
-  app = createApp({ users, sessionSecret: SECRET, extract: (j) => extractImpl(j), scansPerHour: 3 });
+  draftImpl = async (input) => ({ subject: null, message: `Hi ${input.contact.name}` });
+  app = createApp({
+    users,
+    sessionSecret: SECRET,
+    extract: (j, b) => extractImpl(j, b),
+    draft: (i) => draftImpl(i),
+    scansPerHour: 3,
+  });
 });
 
 const png = () => sharp({ create: { width: 2400, height: 1400, channels: 3, background: "white" } }).png().toBuffer();
@@ -131,6 +140,22 @@ describe("POST /scan", () => {
     expect(busy.status).toBe(503);
   });
 
+  it("passes the back side too when sent", async () => {
+    const { token } = (await login()).body;
+    let gotBack = false;
+    extractImpl = async (_front, back) => {
+      gotBack = !!back && (await sharp(back).metadata()).format === "jpeg";
+      return CARD;
+    };
+    const r = await request(app)
+      .post("/scan")
+      .set(bearer(token))
+      .attach("image", await png(), "front.png")
+      .attach("back", await png(), "back.png");
+    expect(r.status).toBe(200);
+    expect(gotBack).toBe(true);
+  });
+
   it("limits scans per user per hour", async () => {
     const { token } = (await login()).body;
     const statuses = [];
@@ -140,12 +165,23 @@ describe("POST /scan", () => {
   });
 });
 
-describe("Gemini response schema", () => {
-  it("only uses supported keywords and expresses nullable fields with anyOf", async () => {
-    const { RESPONSE_SCHEMA } = await import("../src/extract.ts");
-    const s = RESPONSE_SCHEMA as { properties: Record<string, { anyOf?: unknown }>; $schema?: string };
-    expect(s.$schema).toBeUndefined();
-    expect(s.properties.name.anyOf).toEqual([{ type: "string" }, { type: "null" }]);
-    expect(JSON.stringify(s)).not.toMatch(/"type":\[/);
+describe("POST /draft", () => {
+  it("needs a login, validates input and returns the draft", async () => {
+    expect((await request(app).post("/draft").send({})).status).toBe(401);
+    const { token } = (await login()).body;
+    expect((await request(app).post("/draft").set(bearer(token)).send({ channel: "fax" })).status).toBe(400);
+    let got: DraftIn | undefined;
+    draftImpl = async (input) => {
+      got = input;
+      return { subject: null, message: "Hi Amit, great meeting you." };
+    };
+    const r = await request(app)
+      .post("/draft")
+      .set(bearer(token))
+      .send({ channel: "whatsapp", contact: { name: "Amit Sharma" }, note: "Needs a quote", tags: ["Hot lead"] });
+    expect(r.status).toBe(200);
+    expect(r.body.message).toBe("Hi Amit, great meeting you.");
+    expect(got?.contact.name).toBe("Amit Sharma");
+    expect(got?.sender).toEqual({});
   });
 });

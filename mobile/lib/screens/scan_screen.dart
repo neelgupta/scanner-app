@@ -1,0 +1,562 @@
+import 'package:camera/camera.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../api.dart';
+import '../app_state.dart';
+import '../main.dart';
+import '../theme.dart';
+import '../ui.dart';
+import 'card_scanned_screen.dart';
+
+/// Quick scan: in-app camera with a card frame. Takes the front (and the back when "Front + back" is on),
+/// reads the card on the server, then opens the Card scanned screen.
+///
+/// With `backOnly`, it takes one photo and returns its path (used by "Scan back side").
+class ScanScreen extends StatefulWidget {
+  const ScanScreen({super.key, this.backOnly = false});
+  final bool backOnly;
+
+  @override
+  State<ScanScreen> createState() => _ScanScreenState();
+}
+
+class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver, SingleTickerProviderStateMixin {
+  CameraController? _camera;
+  String? _cameraError;
+  bool _flash = false;
+  bool _frontBack = false;
+  String? _frontPath; // set while waiting for the back side
+  bool _busy = false;
+  String _busyText = 'Reading card…';
+  late final AnimationController _line =
+      AnimationController(vsync: this, duration: const Duration(milliseconds: 1800))..repeat(reverse: true);
+
+  bool get _waitingForBack => _frontPath != null;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    SharedPreferences.getInstance().then((p) {
+      if (mounted) setState(() => _frontBack = p.getBool('scan.frontBack') ?? false);
+    });
+    _startCamera();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _line.dispose();
+    _camera?.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final cam = _camera;
+    if (state == AppLifecycleState.inactive) {
+      _camera = null;
+      cam?.dispose();
+      if (mounted) setState(() {});
+    } else if (state == AppLifecycleState.resumed && cam == null) {
+      _startCamera();
+    }
+  }
+
+  Future<void> _startCamera() async {
+    try {
+      final cams = await availableCameras();
+      if (cams.isEmpty) throw CameraException('none', 'No camera found on this phone.');
+      final back = cams.firstWhere((c) => c.lensDirection == CameraLensDirection.back, orElse: () => cams.first);
+      final controller = CameraController(back, ResolutionPreset.veryHigh, enableAudio: false);
+      await controller.initialize();
+      if (!mounted) {
+        await controller.dispose();
+        return;
+      }
+      if (_flash) await controller.setFlashMode(FlashMode.torch);
+      setState(() => (_camera = controller, _cameraError = null));
+    } on CameraException catch (e) {
+      if (mounted) {
+        setState(() => _cameraError = e.code == 'CameraAccessDenied'
+            ? 'Camera permission is off. Allow it in the phone settings, or choose a photo instead.'
+            : (e.description ?? "Couldn't start the camera. Choose a photo instead."));
+      }
+    }
+  }
+
+  Future<void> _toggleFlash() async {
+    final cam = _camera;
+    if (cam == null) return;
+    final on = !_flash;
+    try {
+      await cam.setFlashMode(on ? FlashMode.torch : FlashMode.off);
+      setState(() => _flash = on);
+    } on CameraException {
+      if (mounted) snack(context, 'This phone has no flash.');
+    }
+  }
+
+  Future<void> _setFrontBack(bool v) async {
+    setState(() => (_frontBack = v, _frontPath = v ? _frontPath : null));
+    (await SharedPreferences.getInstance()).setBool('scan.frontBack', v);
+  }
+
+  Future<void> _capture() async {
+    final cam = _camera;
+    if (cam == null || _busy || cam.value.isTakingPicture) return;
+    final XFile shot;
+    try {
+      shot = await cam.takePicture();
+    } on CameraException catch (e) {
+      if (mounted) snack(context, "Couldn't take the photo: ${e.description ?? e.code}");
+      return;
+    }
+    if (!mounted) return;
+    if (widget.backOnly) {
+      Navigator.pop(context, shot.path);
+    } else if (_frontBack && !_waitingForBack) {
+      setState(() => _frontPath = shot.path);
+    } else if (_waitingForBack) {
+      await _read(_frontPath!, shot.path);
+    } else {
+      await _read(shot.path, null);
+    }
+  }
+
+  Future<void> _pickPhoto() async {
+    final photo = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 2000, maxHeight: 2000, imageQuality: 90);
+    if (photo == null || !mounted) return;
+    if (widget.backOnly) {
+      Navigator.pop(context, photo.path);
+    } else if (_waitingForBack) {
+      await _read(_frontPath!, photo.path);
+    } else {
+      await _read(photo.path, null);
+    }
+  }
+
+  Future<void> _read(String front, String? back) async {
+    final s = AppScope.read(context);
+    setState(() => (_busy = true, _busyText = back == null ? 'Reading card…' : 'Reading both sides…'));
+    try {
+      final result = await Api.scanCard(s.session, front, backPath: back);
+      if (!mounted) return;
+      setState(() => _busy = false);
+      await _camera?.pausePreview();
+      if (!mounted) return;
+      final next = await openPage<String>(
+        context,
+        CardScannedScreen(fields: result.fields, frontPath: front, backPath: back),
+      );
+      if (!mounted) return;
+      if (next == 'done') {
+        Navigator.pop(context);
+        return;
+      }
+      await _camera?.resumePreview();
+    } on SessionExpired catch (e) {
+      if (mounted) await goToLogin(context, message: e.message);
+      return;
+    } on ApiException catch (e) {
+      if (mounted) await showError(context, "Couldn't read the card", e.message);
+    } finally {
+      if (mounted) setState(() => (_busy = false, _frontPath = null));
+    }
+  }
+
+  Future<void> _chooseEvent() async {
+    final s = AppScope.read(context);
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (c) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Text('Save new cards to', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+            ),
+            ListTile(
+              leading: const Icon(Icons.add),
+              title: const Text('New event…'),
+              onTap: () => Navigator.pop(c, '\u0000new'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.block),
+              title: const Text('No event'),
+              selected: s.currentEvent == null,
+              onTap: () => Navigator.pop(c, ''),
+            ),
+            for (final e in s.events)
+              ListTile(
+                leading: const Icon(Icons.event_outlined),
+                title: Text(e),
+                selected: e == s.currentEvent,
+                onTap: () => Navigator.pop(c, e),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    if (picked == '\u0000new') {
+      final name = await askText(context, title: 'Event name', hint: 'e.g. Solar Expo 2026 · Dec 1–2');
+      if (name != null && name.isNotEmpty) await s.setEvent(name);
+    } else {
+      await s.setEvent(picked);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScope.of(context);
+    final title = widget.backOnly ? 'Back side' : 'Quick scan';
+    final today = s.savedToday;
+    final status = widget.backOnly || _waitingForBack
+        ? 'Now the back side · hold steady'
+        : _frontBack
+            ? 'Front + back · hold steady'
+            : 'Front side · hold steady';
+
+    return Scaffold(
+      backgroundColor: AppColors.navy,
+      body: SafeArea(
+        child: Stack(
+          children: [
+            Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                  child: Row(
+                    children: [
+                      _DarkCircle(icon: Icons.close, tooltip: 'Close', onTap: () => Navigator.pop(context)),
+                      Expanded(
+                        child: Column(
+                          children: [
+                            Text(title, style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w700)),
+                            if (!widget.backOnly)
+                              Text(
+                                '$today ${today == 1 ? 'card' : 'cards'} saved today',
+                                style: const TextStyle(color: Color(0xFF93A8F5), fontSize: 12.5),
+                              ),
+                          ],
+                        ),
+                      ),
+                      _DarkCircle(
+                        icon: _flash ? Icons.flash_on : Icons.flash_off,
+                        tooltip: _flash ? 'Flash off' : 'Flash on',
+                        onTap: _toggleFlash,
+                      ),
+                    ],
+                  ),
+                ),
+                if (!widget.backOnly)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                    child: Material(
+                      color: AppColors.navySoft,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        side: const BorderSide(color: Color(0xFF2E3A57)),
+                      ),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: _chooseEvent,
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 34,
+                                height: 34,
+                                decoration: BoxDecoration(color: AppColors.primary, borderRadius: BorderRadius.circular(9)),
+                                child: const Icon(Icons.calendar_month_outlined, color: Colors.white, size: 19),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Text('SAVING TO',
+                                        style: TextStyle(
+                                            color: Color(0xFF93A8F5), fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 0.8)),
+                                    Text(
+                                      s.currentEvent ?? 'No event · tap to choose',
+                                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 15),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const Icon(Icons.keyboard_arrow_down, color: Colors.white),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: 18),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  decoration: BoxDecoration(color: const Color(0xFF173B36), borderRadius: BorderRadius.circular(20)),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.circle, color: AppColors.scanGreen, size: 9),
+                      const SizedBox(width: 8),
+                      Text(status, style: const TextStyle(color: AppColors.scanGreen, fontWeight: FontWeight.w700, fontSize: 13)),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Expanded(child: _viewfinder()),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(32, 12, 32, 0),
+                  child: Text(
+                    _waitingForBack
+                        ? 'Front saved. Turn the card over and take the back.'
+                        : 'Fit the card in the frame. Tags and a note open right after capture.',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Color(0xFFC5CDE0), fontSize: 14, height: 1.4),
+                  ),
+                ),
+                if (!widget.backOnly)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                    child: Container(
+                      padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+                      decoration: BoxDecoration(color: AppColors.navySoft, borderRadius: BorderRadius.circular(14)),
+                      child: Row(
+                        children: [
+                          const Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('Front + back',
+                                    style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 15)),
+                                Text('Capture both sides in one go', style: TextStyle(color: Color(0xFFA7B1C8), fontSize: 12.5)),
+                              ],
+                            ),
+                          ),
+                          if (_waitingForBack)
+                            TextButton(
+                              onPressed: () => _read(_frontPath!, null),
+                              child: const Text('Skip back'),
+                            )
+                          else
+                            Switch(value: _frontBack, onChanged: _setFrontBack),
+                        ],
+                      ),
+                    ),
+                  ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(32, 18, 32, 16),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      _DarkSquare(icon: Icons.image_outlined, tooltip: 'Choose a photo', onTap: _busy ? null : _pickPhoto),
+                      Semantics(
+                        button: true,
+                        label: 'Take photo',
+                        child: GestureDetector(
+                          onTap: _capture,
+                          child: Container(
+                            width: 78,
+                            height: 78,
+                            padding: const EdgeInsets.all(5),
+                            decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 4)),
+                            child: Container(
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: _camera == null ? const Color(0xFF4A5675) : AppColors.primary,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      widget.backOnly
+                          ? const SizedBox(width: 52)
+                          : _DarkSquare(
+                              icon: Icons.people_outline,
+                              tooltip: 'Contacts',
+                              onTap: () => Navigator.pop(context, 'contacts'),
+                            ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            if (_busy)
+              Positioned.fill(
+                child: ColoredBox(
+                  color: const Color(0xCC0B1120),
+                  child: Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const CircularProgressIndicator(color: Colors.white),
+                        const SizedBox(height: 16),
+                        Text(_busyText, style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600)),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _viewfinder() {
+    final cam = _camera;
+    Widget inner;
+    if (_cameraError != null) {
+      inner = Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(_cameraError!, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white)),
+        ),
+      );
+    } else if (cam == null || !cam.value.isInitialized) {
+      inner = const Center(child: CircularProgressIndicator(color: Colors.white));
+    } else {
+      final size = cam.value.previewSize!;
+      inner = FittedBox(
+        fit: BoxFit.cover,
+        clipBehavior: Clip.hardEdge,
+        // Preview size is reported in landscape; the phone is portrait.
+        child: SizedBox(width: size.height, height: size.width, child: CameraPreview(cam)),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 28),
+      child: LayoutBuilder(
+        builder: (context, box) {
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              ClipRRect(borderRadius: BorderRadius.circular(18), child: inner),
+              const IgnorePointer(child: CustomPaint(painter: _CornersPainter())),
+              if (cam != null)
+                AnimatedBuilder(
+                  animation: _line,
+                  builder: (context, _) => Positioned(
+                    left: 12,
+                    right: 12,
+                    top: 20 + (box.maxHeight - 40) * _line.value,
+                    child: Container(
+                      height: 2,
+                      decoration: const BoxDecoration(
+                        color: AppColors.primary,
+                        boxShadow: [BoxShadow(color: Color(0xAA3459E6), blurRadius: 10, spreadRadius: 1)],
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _CornersPainter extends CustomPainter {
+  const _CornersPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = Paint()
+      ..color = AppColors.primary
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 4
+      ..strokeCap = StrokeCap.round;
+    const l = 34.0;
+    const r = 18.0;
+    final w = size.width;
+    final h = size.height;
+    // Each corner: a short line, a rounded bend, a short line.
+    canvas.drawPath(
+      Path()
+        ..moveTo(0, l)
+        ..lineTo(0, r)
+        ..arcToPoint(const Offset(r, 0), radius: const Radius.circular(r))
+        ..lineTo(l, 0),
+      p,
+    );
+    canvas.drawPath(
+      Path()
+        ..moveTo(w - l, 0)
+        ..lineTo(w - r, 0)
+        ..arcToPoint(Offset(w, r), radius: const Radius.circular(r))
+        ..lineTo(w, l),
+      p,
+    );
+    canvas.drawPath(
+      Path()
+        ..moveTo(w, h - l)
+        ..lineTo(w, h - r)
+        ..arcToPoint(Offset(w - r, h), radius: const Radius.circular(r))
+        ..lineTo(w - l, h),
+      p,
+    );
+    canvas.drawPath(
+      Path()
+        ..moveTo(l, h)
+        ..lineTo(r, h)
+        ..arcToPoint(Offset(0, h - r), radius: const Radius.circular(r))
+        ..lineTo(0, h - l),
+      p,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_CornersPainter old) => false;
+}
+
+class _DarkCircle extends StatelessWidget {
+  const _DarkCircle({required this.icon, required this.onTap, required this.tooltip});
+  final IconData icon;
+  final VoidCallback onTap;
+  final String tooltip;
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      tooltip: tooltip,
+      onPressed: onTap,
+      style: IconButton.styleFrom(backgroundColor: AppColors.navySoft, fixedSize: const Size(46, 46)),
+      icon: Icon(icon, color: Colors.white),
+    );
+  }
+}
+
+class _DarkSquare extends StatelessWidget {
+  const _DarkSquare({required this.icon, required this.onTap, required this.tooltip});
+  final IconData icon;
+  final VoidCallback? onTap;
+  final String tooltip;
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      tooltip: tooltip,
+      onPressed: onTap,
+      style: IconButton.styleFrom(
+        backgroundColor: AppColors.navySoft,
+        fixedSize: const Size(52, 52),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: Color(0xFF2E3A57)),
+        ),
+      ),
+      icon: Icon(icon, color: Colors.white),
+    );
+  }
+}

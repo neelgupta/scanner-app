@@ -3,6 +3,7 @@ import express, { type NextFunction, type Request, type Response } from "express
 import multer from "multer";
 import { z } from "zod";
 import { config } from "./config.ts";
+import { DraftIn, draftFollowUp } from "./draft.ts";
 import { ExtractionError, extractCard } from "./extract.ts";
 import { InvalidImageError, normalizeImage } from "./imaging.ts";
 import { createSession, readSession } from "./session.ts";
@@ -16,6 +17,7 @@ export type Deps = {
   users: UserStore;
   sessionSecret: string;
   extract: typeof extractCard;
+  draft?: typeof draftFollowUp;
   scansPerHour?: number;
   apkPath?: string;
 };
@@ -55,6 +57,7 @@ export function createApp(deps: Deps) {
   app.use(express.json({ limit: "100kb" }));
   const allowScan = rateLimiter(deps.scansPerHour ?? 60, 60 * 60 * 1000);
   const allowLoginTry = rateLimiter(10, 15 * 60 * 1000); // per username: slows password guessing
+  const allowDraft = rateLimiter(120, 60 * 60 * 1000);
 
   app.get("/health", (_req, res) => {
     res.json({ ok: true });
@@ -93,20 +96,41 @@ export function createApp(deps: Deps) {
     res.json({ username: user.username, name: user.name ?? null });
   });
 
-  /** Photo in, extracted fields out. Nothing is stored on the server. */
-  app.post("/scan", upload.single("image"), async (req: Authed, res) => {
-    if (!req.file) throw new HttpError(400, "Send the photo in a form field named 'image'.");
-    if (!allowScan(req.username!)) throw new HttpError(429, "Scan limit reached for this hour. Try again later.");
-    let jpeg: Buffer;
-    try {
-      jpeg = await normalizeImage(req.file.buffer);
-    } catch (e) {
-      if (e instanceof InvalidImageError) throw new HttpError(400, e.message);
-      throw e;
-    }
-    const fields = await deps.extract(jpeg);
-    console.log(`scan by ${req.username}`);
-    res.json({ fields });
+  /** Photo in (plus optionally the card's back side), extracted fields out. Nothing is stored on the server. */
+  app.post(
+    "/scan",
+    upload.fields([
+      { name: "image", maxCount: 1 },
+      { name: "back", maxCount: 1 },
+    ]),
+    async (req: Authed, res) => {
+      const files = (req.files ?? {}) as Record<string, Express.Multer.File[]>;
+      const front = files.image?.[0];
+      if (!front) throw new HttpError(400, "Send the photo in a form field named 'image'.");
+      if (!allowScan(req.username!)) throw new HttpError(429, "Scan limit reached for this hour. Try again later.");
+      const normalize = async (f: Express.Multer.File) => {
+        try {
+          return await normalizeImage(f.buffer);
+        } catch (e) {
+          if (e instanceof InvalidImageError) throw new HttpError(400, e.message);
+          throw e;
+        }
+      };
+      const backFile = files.back?.[0];
+      const [jpeg, back] = await Promise.all([normalize(front), backFile ? normalize(backFile) : undefined]);
+      const fields = await deps.extract(jpeg, back);
+      console.log(`scan by ${req.username}${back ? " (front + back)" : ""}`);
+      res.json({ fields });
+    },
+  );
+
+  /** AI-drafted follow-up message for a contact. Nothing is stored on the server. */
+  app.post("/draft", async (req: Authed, res) => {
+    if (!deps.draft) throw new HttpError(501, "Drafting is not available on this server.");
+    const parsed = DraftIn.safeParse(req.body);
+    if (!parsed.success) throw new HttpError(400, "Invalid draft request.");
+    if (!allowDraft(req.username!)) throw new HttpError(429, "Draft limit reached for this hour. Try again later.");
+    res.json(await deps.draft(parsed.data));
   });
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
@@ -126,6 +150,7 @@ export function defaultApp() {
     users: new UserStore(config.usersFile),
     sessionSecret: config.sessionSecret,
     extract: extractCard,
+    draft: draftFollowUp,
     scansPerHour: config.scansPerHour,
     apkPath: config.apkPath,
   });

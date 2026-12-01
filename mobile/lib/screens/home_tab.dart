@@ -1,0 +1,466 @@
+import 'package:google_sign_in/google_sign_in.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../app_state.dart';
+import '../google_account.dart';
+import '../main.dart';
+import '../records.dart';
+import '../theme.dart';
+import '../ui.dart';
+import '../user_sheet.dart';
+import 'contact_screen.dart';
+import 'follow_up_screen.dart';
+import 'scan_screen.dart';
+
+typedef GoToTab = void Function(int tab, {String? filter, bool focusSearch});
+
+class HomeTab extends StatelessWidget {
+  const HomeTab({super.key, required this.onGo});
+  final GoToTab onGo;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScope.of(context);
+    final theme = Theme.of(context);
+    final due = s.dueFollowUps;
+    return RefreshIndicator(
+      onRefresh: s.reload,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+        children: [
+          Row(
+            children: [
+              GestureDetector(
+                onTap: () => showAccountSheet(context),
+                child: Initials(_initials(s.session.displayName), dark: true, size: 46),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(greeting(), style: theme.textTheme.bodySmall?.copyWith(fontSize: 13)),
+                    Text(s.session.displayName, style: theme.textTheme.titleLarge),
+                  ],
+                ),
+              ),
+              _RoundButton(
+                icon: Icons.notifications_none_rounded,
+                dot: due.isNotEmpty,
+                tooltip: 'Follow-ups due',
+                onTap: () => onGo(2),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Panel(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            onTap: () => onGo(1, focusSearch: true),
+            child: Row(
+              children: [
+                const Icon(Icons.auto_awesome_outlined, color: AppColors.primary, size: 20),
+                const SizedBox(width: 10),
+                Text('Search contacts, companies, notes…', style: theme.textTheme.bodyMedium?.copyWith(color: AppColors.muted)),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          _Hero(onScan: () => openPage(context, const ScanScreen()), onSheet: () => openMySheet(context)),
+          if (s.restoring)
+            const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()))
+          else if (!s.connected)
+            const Padding(padding: EdgeInsets.only(top: 16), child: ConnectGooglePanel())
+          else ...[
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                _Stat(value: '${s.contacts.length}', label: 'Connections', onTap: () => onGo(1)),
+                const SizedBox(width: 10),
+                _Stat(value: '${due.length}', label: 'Follow-ups due', color: AppColors.hot, onTap: () => onGo(2)),
+                const SizedBox(width: 10),
+                _Stat(value: '${s.savedThisWeek}', label: 'This week', color: AppColors.good, onTap: () => onGo(3)),
+              ],
+            ),
+            SectionHeader('Priority today', action: due.isEmpty ? null : 'See all', onAction: () => onGo(2)),
+            if (s.loading && s.contacts.isEmpty)
+              const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()))
+            else if (s.loadError != null && s.contacts.isEmpty)
+              Panel(child: Text("Couldn't load your cards: ${s.loadError}"))
+            else if (due.isEmpty)
+              Panel(
+                child: Text(
+                  s.contacts.isEmpty ? 'No cards yet. Tap Scan a card to add your first contact.' : 'All caught up. No follow-ups due.',
+                  style: theme.textTheme.bodyMedium?.copyWith(color: AppColors.muted),
+                ),
+              )
+            else
+              Panel(
+                padding: EdgeInsets.zero,
+                child: Column(
+                  children: [
+                    for (final (i, c) in due.take(3).indexed) ...[
+                      if (i > 0) const Divider(height: 1, indent: 16, endIndent: 16),
+                      _PriorityRow(contact: c),
+                    ],
+                  ],
+                ),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+String _initials(String name) {
+  final w = name.split(RegExp(r'\s+')).where((x) => x.isNotEmpty).toList();
+  if (w.isEmpty) return '?';
+  return (w.first[0] + (w.length > 1 ? w[1][0] : '')).toUpperCase();
+}
+
+class _RoundButton extends StatelessWidget {
+  const _RoundButton({required this.icon, required this.onTap, this.dot = false, this.tooltip});
+  final IconData icon;
+  final VoidCallback onTap;
+  final bool dot;
+  final String? tooltip;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip ?? '',
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: onTap,
+        child: Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            shape: BoxShape.circle,
+            border: Border.all(color: AppColors.border),
+          ),
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              Icon(icon, color: AppColors.navy),
+              if (dot)
+                Positioned(
+                  top: 10,
+                  right: 11,
+                  child: Container(
+                    width: 9,
+                    height: 9,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF59E0B),
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white, width: 1.5),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Hero extends StatelessWidget {
+  const _Hero({required this.onScan, required this.onSheet});
+  final VoidCallback onScan;
+  final VoidCallback onSheet;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(color: AppColors.navy, borderRadius: BorderRadius.circular(22)),
+      clipBehavior: Clip.antiAlias,
+      child: Stack(
+        children: [
+          Positioned(
+            right: -40,
+            top: -40,
+            child: Container(
+              width: 150,
+              height: 150,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(color: const Color(0xFF2A3A5E), width: 18),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('NOCARD',
+                    style: TextStyle(color: Color(0xFF93A8F5), fontWeight: FontWeight.w800, fontSize: 12, letterSpacing: 1.2)),
+                const SizedBox(height: 10),
+                const Text(
+                  'Turn every handshake into a lead.',
+                  style: TextStyle(color: Colors.white, fontSize: 27, fontWeight: FontWeight.w800, height: 1.2),
+                ),
+                const SizedBox(height: 10),
+                const Text(
+                  'Scan a card. NoCard saves it to your Google Sheet, tags it and drafts the follow-up.',
+                  style: TextStyle(color: Color(0xFFC5CDE0), fontSize: 14, height: 1.4),
+                ),
+                const SizedBox(height: 18),
+                Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: onScan,
+                        icon: const Icon(Icons.crop_free_rounded, size: 20),
+                        label: const Text('Scan a card'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: onSheet,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.white,
+                          side: const BorderSide(color: Color(0xFF4A5675)),
+                        ),
+                        icon: const Icon(Icons.table_chart_outlined, size: 20),
+                        label: const Text('My sheet'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Stat extends StatelessWidget {
+  const _Stat({required this.value, required this.label, this.color = AppColors.text, this.onTap});
+  final String value;
+  final String label;
+  final Color color;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: Panel(
+        onTap: onTap,
+        padding: const EdgeInsets.fromLTRB(14, 14, 10, 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(value, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: color)),
+            const SizedBox(height: 4),
+            Text(label, style: Theme.of(context).textTheme.bodySmall, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PriorityRow extends StatelessWidget {
+  const _PriorityRow({required this.contact});
+  final Contact contact;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = contact;
+    final sub = c.note ?? c.roleLine;
+    return InkWell(
+      onTap: () => openPage(context, ContactScreen(contact: c)),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
+        child: Row(
+          children: [
+            Initials(c.initials),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(c.title,
+                            style: Theme.of(context).textTheme.titleMedium, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      ),
+                      if (c.isHot) ...[const SizedBox(width: 8), const StatusBadge('Hot')],
+                    ],
+                  ),
+                  if (sub.isNotEmpty)
+                    Text(sub, style: Theme.of(context).textTheme.bodySmall, maxLines: 1, overflow: TextOverflow.ellipsis),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            IconButton.filled(
+              tooltip: 'Follow up',
+              style: IconButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              onPressed: () => openPage(context, FollowUpScreen(contact: c)),
+              icon: const Icon(Icons.send_rounded, color: Colors.white, size: 20),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Shown until the user connects their Google account (where cards are saved).
+class ConnectGooglePanel extends StatefulWidget {
+  const ConnectGooglePanel({super.key});
+
+  @override
+  State<ConnectGooglePanel> createState() => _ConnectGooglePanelState();
+}
+
+class _ConnectGooglePanelState extends State<ConnectGooglePanel> {
+  bool _busy = false;
+
+  Future<void> _connect() async {
+    final s = AppScope.read(context);
+    setState(() => _busy = true);
+    try {
+      final email = await s.connectGoogle();
+      if (mounted) snack(context, 'Connected $email. Cards are saved to "$sheetName" in your Google Drive.');
+    } on GoogleSignInException catch (e) {
+      if (e.code != GoogleSignInExceptionCode.canceled && mounted) {
+        showError(context, "Couldn't connect Google", e.description ?? e.code.name);
+      }
+    } on GoogleNotConnected catch (e) {
+      if (mounted) showError(context, "Couldn't connect Google", e.message);
+    } on GoogleApiException catch (e) {
+      if (mounted) showError(context, "Couldn't create your Google Sheet", e.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Panel(
+      color: AppColors.primarySoft,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.add_to_drive_outlined, color: AppColors.primary),
+              SizedBox(width: 8),
+              Text('Connect Google Drive', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+            ],
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'Your cards are saved to a "Card Scanner" sheet in your own Google Drive. '
+            'NoCard can only see the files it creates.',
+          ),
+          const SizedBox(height: 14),
+          FilledButton(
+            onPressed: _busy ? null : _connect,
+            child: _busy
+                ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5))
+                : const Text('Connect Google Drive'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+Future<void> openMySheet(BuildContext context) async {
+  final s = AppScope.read(context);
+  if (!s.connected) {
+    snack(context, 'Connect Google Drive first.');
+    return;
+  }
+  try {
+    final url = Uri.parse(await s.sheet.sheetUrl());
+    if (context.mounted) await openLink(context, url);
+  } catch (e) {
+    if (context.mounted) showError(context, "Couldn't open your sheet", e);
+  }
+}
+
+/// Account menu: sheet, Google connection, weekly goal, log out.
+Future<void> showAccountSheet(BuildContext context) {
+  final s = AppScope.read(context);
+  return showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    builder: (sheetContext) => SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ListTile(
+            leading: Initials(_initials(s.session.displayName), dark: true, size: 40),
+            title: Text(s.session.displayName, style: const TextStyle(fontWeight: FontWeight.w700)),
+            subtitle: Text(s.googleEmail == null ? 'Google Drive not connected' : 'Google: ${s.googleEmail}'),
+          ),
+          const Divider(),
+          if (s.connected)
+            ListTile(
+              leading: const Icon(Icons.table_chart_outlined),
+              title: const Text('Open my Google Sheet'),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                openMySheet(context);
+              },
+            ),
+          ListTile(
+            leading: const Icon(Icons.flag_outlined),
+            title: const Text('Weekly goal'),
+            trailing: Text('${s.weeklyGoal} contacts'),
+            onTap: () async {
+              Navigator.pop(sheetContext);
+              final v = await askText(context, title: 'New contacts per week', initial: '${s.weeklyGoal}');
+              final n = int.tryParse(v ?? '');
+              if (n != null && n > 0) await s.setWeeklyGoal(n);
+            },
+          ),
+          if (s.connected)
+            ListTile(
+              leading: const Icon(Icons.link_off),
+              title: const Text('Disconnect Google'),
+              onTap: () async {
+                Navigator.pop(sheetContext);
+                final ok = await showDialog<bool>(
+                  context: context,
+                  builder: (c) => AlertDialog(
+                    title: const Text('Disconnect Google?'),
+                    content: Text('Your sheet and photos stay in ${s.googleEmail}. You can connect again later.'),
+                    actions: [
+                      TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+                      TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Disconnect')),
+                    ],
+                  ),
+                );
+                if (ok == true) await s.disconnectGoogle();
+              },
+            ),
+          ListTile(
+            leading: const Icon(Icons.logout),
+            title: const Text('Log out'),
+            onTap: () {
+              Navigator.pop(sheetContext);
+              s.forgetGoogle();
+              goToLogin(context);
+            },
+          ),
+          const SizedBox(height: 8),
+        ],
+      ),
+    ),
+  );
+}

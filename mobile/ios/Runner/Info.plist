@@ -2,6 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Used to record a short voice note about the person you just met.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Turns your voice note into text.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Card Scanner uses the camera to photograph cards.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
@@ -13,7 +17,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Card Scanner</string>
+	<string>NoCard</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>

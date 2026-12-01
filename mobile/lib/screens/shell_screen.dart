@@ -1,0 +1,165 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../api.dart';
+import '../app_state.dart';
+import '../theme.dart';
+import '../ui.dart';
+import 'contacts_tab.dart';
+import 'followups_tab.dart';
+import 'home_tab.dart';
+import 'insights_tab.dart';
+import 'scan_screen.dart';
+
+/// The logged-in app: four tabs and the scan button in the middle of the bottom bar.
+class ShellScreen extends StatefulWidget {
+  const ShellScreen({super.key, required this.session, this.state, this.initialTab = 0});
+  final Session session;
+
+  /// Tests and previews pass a ready-made state (otherwise it is created and started here).
+  final AppState? state;
+  final int initialTab;
+
+  @override
+  State<ShellScreen> createState() => _ShellScreenState();
+}
+
+class _ShellScreenState extends State<ShellScreen> {
+  late final AppState _state = widget.state ?? AppState(widget.session);
+  late int _tab = widget.initialTab;
+  final _contactsKey = GlobalKey<ContactsTabState>();
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.state == null) _state.start();
+  }
+
+  @override
+  void dispose() {
+    if (widget.state == null) _state.dispose();
+    super.dispose();
+  }
+
+  void _go(int tab, {String? filter, bool focusSearch = false}) {
+    setState(() => _tab = tab);
+    if (tab == 1) _contactsKey.currentState?.show(filter: filter, focusSearch: focusSearch);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AppScope(
+      state: _state,
+      child: Builder(
+        builder: (context) => Scaffold(
+          body: SafeArea(
+            bottom: false,
+            child: IndexedStack(
+              index: _tab,
+              children: [
+                HomeTab(onGo: _go),
+                ContactsTab(key: _contactsKey),
+                const FollowUpsTab(),
+                InsightsTab(onGo: _go),
+              ],
+            ),
+          ),
+          bottomNavigationBar: _BottomBar(
+            current: _tab,
+            onTab: (i) => _go(i),
+            onScan: () async {
+              final result = await openPage<String>(context, const ScanScreen());
+              if (result == 'contacts') _go(1);
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BottomBar extends StatelessWidget {
+  const _BottomBar({required this.current, required this.onTab, required this.onScan});
+  final int current;
+  final ValueChanged<int> onTab;
+  final VoidCallback onScan;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget item(int i, IconData icon, IconData active, String label) {
+      final on = current == i;
+      final color = on ? AppColors.primary : AppColors.muted;
+      return Expanded(
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: () => onTab(i),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(on ? active : icon, color: color, size: 24),
+                const SizedBox(height: 3),
+                Text(label, style: TextStyle(fontSize: 11.5, color: color, fontWeight: on ? FontWeight.w700 : FontWeight.w500)),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+        child: SizedBox(
+          height: 84,
+          child: Stack(
+            clipBehavior: Clip.none,
+            alignment: Alignment.bottomCenter,
+            children: [
+              Container(
+                height: 70,
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(24),
+                  border: Border.all(color: AppColors.border),
+                  boxShadow: const [BoxShadow(color: Color(0x14000000), blurRadius: 16, offset: Offset(0, 4))],
+                ),
+                child: Row(
+                  children: [
+                    item(0, Icons.home_outlined, Icons.home_rounded, 'Home'),
+                    item(1, Icons.people_outline, Icons.people_rounded, 'Contacts'),
+                    const SizedBox(width: 72),
+                    item(2, Icons.chat_bubble_outline, Icons.chat_bubble_rounded, 'Follow-ups'),
+                    item(3, Icons.bar_chart_outlined, Icons.bar_chart_rounded, 'Insights'),
+                  ],
+                ),
+              ),
+              Positioned(
+                top: 0,
+                child: Semantics(
+                  button: true,
+                  label: 'Scan a card',
+                  child: GestureDetector(
+                    onTap: onScan,
+                    child: Container(
+                      width: 62,
+                      height: 62,
+                      decoration: BoxDecoration(
+                        color: AppColors.primary,
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: Colors.white, width: 4),
+                        boxShadow: const [BoxShadow(color: Color(0x553459E6), blurRadius: 18, offset: Offset(0, 6))],
+                      ),
+                      child: const Icon(Icons.crop_free_rounded, color: Colors.white, size: 28),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

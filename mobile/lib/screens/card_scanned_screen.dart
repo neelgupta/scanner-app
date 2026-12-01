@@ -1,0 +1,483 @@
+import 'dart:io';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../api.dart';
+import '../app_state.dart';
+import '../google_account.dart';
+import '../main.dart';
+import '../models.dart';
+import '../records.dart';
+import '../theme.dart';
+import '../ui.dart';
+import '../user_sheet.dart';
+import '../voice_note.dart';
+import 'follow_up_screen.dart';
+import 'scan_screen.dart';
+
+/// After a scan: what was read, quick tags and a conversation note, then save.
+/// Pops with 'next' (scan another) or 'done'.
+class CardScannedScreen extends StatefulWidget {
+  const CardScannedScreen({super.key, required this.fields, required this.frontPath, this.backPath});
+  final Map<String, dynamic> fields;
+  final String frontPath;
+  final String? backPath;
+
+  @override
+  State<CardScannedScreen> createState() => _CardScannedScreenState();
+}
+
+class _CardScannedScreenState extends State<CardScannedScreen> {
+  late Map<String, dynamic> _fields = Map.of(widget.fields);
+  late String? _backPath = widget.backPath;
+  final _tags = <String>{};
+  final _note = TextEditingController();
+  bool _saving = false;
+  bool _readingBack = false;
+
+  @override
+  void dispose() {
+    _note.dispose();
+    super.dispose();
+  }
+
+  String? _f(String key) {
+    final v = _fields[key];
+    if (v is List) return v.isEmpty ? null : v.first.toString();
+    final s = v?.toString().trim() ?? '';
+    return s.isEmpty ? null : s;
+  }
+
+  int get _captured => formFields.where((d) {
+        final v = _fields[d.key];
+        return v is List ? v.isNotEmpty : (v?.toString().trim().isNotEmpty ?? false);
+      }).length;
+
+  Future<void> _scanBack() async {
+    final path = await openPage<String>(context, const ScanScreen(backOnly: true));
+    if (path == null || !mounted) return;
+    final s = AppScope.read(context);
+    setState(() => _readingBack = true);
+    try {
+      final result = await Api.scanCard(s.session, widget.frontPath, backPath: path);
+      if (mounted) setState(() => (_fields = result.fields, _backPath = path));
+    } on SessionExpired catch (e) {
+      if (mounted) await goToLogin(context, message: e.message);
+    } on ApiException catch (e) {
+      // Keep the back photo even if reading it failed; the front details stay.
+      if (mounted) {
+        setState(() => _backPath = path);
+        snack(context, "Back photo added, but it couldn't be read: ${e.message}");
+      }
+    } finally {
+      if (mounted) setState(() => _readingBack = false);
+    }
+  }
+
+  Future<void> _save({required bool followUp}) async {
+    final s = AppScope.read(context);
+    if (!s.connected) {
+      await showError(context, "Can't save yet", 'Connect your Google Drive first (Home screen).');
+      return;
+    }
+    setState(() => _saving = true);
+    try {
+      final note = _note.text.trim();
+      final result = await s.saveCard(
+        _fields,
+        frontPath: widget.frontPath,
+        backPath: _backPath,
+        tags: _tags.toList(),
+        note: note.isEmpty ? null : note,
+      );
+      if (!mounted) return;
+      final message = result.warning ?? 'Saved ${recordTitleOf(result.record)} to your Google Sheet.';
+      if (followUp) {
+        snack(context, message);
+        final contact = Contact(result.record, 0);
+        // Replace the scan screens with the follow-up screen; Back then returns to the app.
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => AppScope(state: s, child: FollowUpScreen(contact: contact))),
+          (route) => route.isFirst,
+        );
+      } else {
+        snack(context, message);
+        Navigator.pop(context, 'next');
+      }
+    } on GoogleNotConnected catch (e) {
+      if (mounted) await showError(context, "Couldn't save", e.message);
+    } on GoogleApiException catch (e) {
+      if (mounted) await showError(context, "Couldn't save", e.message);
+    } catch (e) {
+      if (mounted) await showError(context, "Couldn't save", 'Something went wrong: $e');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<bool> _confirmDiscard() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Discard this card?'),
+        content: const Text("It hasn't been saved."),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Keep')),
+          TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Discard')),
+        ],
+      ),
+    );
+    return ok == true;
+  }
+
+  Future<void> _editDetails() async {
+    final updated = await showModalBottomSheet<Map<String, dynamic>>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => _EditDetailsSheet(fields: _fields),
+    );
+    if (updated != null) setState(() => _fields = updated);
+  }
+
+  Future<void> _addTag() async {
+    final s = AppScope.read(context);
+    final t = await askText(context, title: 'New tag', hint: 'e.g. Interested in solar');
+    if (t == null || t.isEmpty) return;
+    await s.addTag(t);
+    setState(() => _tags.add(t));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScope.of(context);
+    final theme = Theme.of(context);
+    final name = _f('name') ?? _f('business') ?? 'Unnamed card';
+    final role = [_f('designation'), if (_f('name') != null) _f('business')].whereType<String>().join(' · ');
+    final details = <(String, String)>[
+      if (_f('phones') != null) ('MOBILE', _f('phones')!),
+      if (_f('emails') != null) ('EMAIL', _f('emails')!),
+      if (_f('city') != null) ('CITY', _f('city')!),
+      if (_f('website') != null) ('WEBSITE', _f('website')!),
+    ];
+
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop || _saving) return;
+        if (await _confirmDiscard() && context.mounted) Navigator.pop(context);
+      },
+      child: Scaffold(
+        body: SafeArea(
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                child: Row(
+                  children: [
+                    IconButton(
+                      tooltip: 'Back',
+                      style: IconButton.styleFrom(
+                        backgroundColor: AppColors.surface,
+                        side: const BorderSide(color: AppColors.border),
+                        fixedSize: const Size(46, 46),
+                      ),
+                      onPressed: () async {
+                        if (await _confirmDiscard() && context.mounted) Navigator.pop(context);
+                      },
+                      icon: const Icon(Icons.chevron_left),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Card scanned', style: theme.textTheme.titleLarge),
+                          Text('$_captured fields captured · tag and save', style: theme.textTheme.bodySmall?.copyWith(fontSize: 13)),
+                        ],
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(color: AppColors.goodSoft, borderRadius: BorderRadius.circular(8)),
+                      child: const Row(
+                        children: [
+                          Icon(Icons.check, size: 15, color: AppColors.good),
+                          SizedBox(width: 4),
+                          Text('OCR', style: TextStyle(color: AppColors.good, fontWeight: FontWeight.w800, fontSize: 12.5)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+                  children: [
+                    Panel(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(10),
+                                child: Image.file(
+                                  File(widget.frontPath),
+                                  width: 96,
+                                  height: 62,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, _, _) => Container(
+                                    width: 96,
+                                    height: 62,
+                                    color: AppColors.navy,
+                                    child: const Icon(Icons.badge_outlined, color: Colors.white54),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(name, style: theme.textTheme.titleLarge),
+                                    if (role.isNotEmpty) Text(role, style: theme.textTheme.bodySmall?.copyWith(fontSize: 13.5)),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 14),
+                          Row(
+                            children: [
+                              const Expanded(child: _SideChip(label: 'Front added', done: true)),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: _readingBack
+                                    ? const _SideChip(label: 'Reading back…', done: false, busy: true)
+                                    : _backPath != null
+                                        ? const _SideChip(label: 'Back added', done: true)
+                                        : _SideChip(label: 'Scan back side', done: false, onTap: _scanBack),
+                              ),
+                            ],
+                          ),
+                          const Divider(height: 28),
+                          if (details.isEmpty)
+                            Text('No phone, email or website found.', style: theme.textTheme.bodySmall)
+                          else
+                            Wrap(
+                              runSpacing: 14,
+                              children: [
+                                for (final (label, value) in details)
+                                  FractionallySizedBox(
+                                    widthFactor: 0.5,
+                                    child: Padding(
+                                      padding: const EdgeInsets.only(right: 8),
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(label, style: theme.textTheme.labelSmall),
+                                          const SizedBox(height: 2),
+                                          Text(value,
+                                              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: TextButton.icon(
+                              onPressed: _editDetails,
+                              icon: const Icon(Icons.edit_outlined, size: 18),
+                              label: const Text('Edit details'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    Row(
+                      children: [
+                        Expanded(child: Text('Quick tags', style: theme.textTheme.titleMedium?.copyWith(fontSize: 17))),
+                        Text('Tap to apply', style: theme.textTheme.bodySmall),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final t in s.allTags)
+                          PillChip(
+                            t,
+                            selected: _tags.contains(t),
+                            hot: t == 'Hot lead',
+                            onTap: () => setState(() => _tags.contains(t) ? _tags.remove(t) : _tags.add(t)),
+                          ),
+                        PillChip('Add', selected: false, icon: Icons.add, onTap: _addTag),
+                      ],
+                    ),
+                    const SizedBox(height: 20),
+                    Text('Conversation note', style: theme.textTheme.titleMedium?.copyWith(fontSize: 17)),
+                    const SizedBox(height: 10),
+                    VoiceNoteField(controller: _note, hint: 'e.g. "Needs a quote for a 50 kW system next week."'),
+                    if (s.currentEvent != null) ...[
+                      const SizedBox(height: 12),
+                      Text('Saving to ${s.currentEvent}', style: theme.textTheme.bodySmall?.copyWith(fontSize: 13)),
+                    ],
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+                child: Row(
+                  children: [
+                    Expanded(
+                      flex: 4,
+                      child: OutlinedButton(
+                        onPressed: _saving || _readingBack ? null : () => _save(followUp: false),
+                        child: const Text('Scan next'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      flex: 6,
+                      child: FilledButton(
+                        onPressed: _saving || _readingBack ? null : () => _save(followUp: true),
+                        child: _saving
+                            ? const SizedBox(
+                                width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))
+                            : const Text('Save & follow up'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+String recordTitleOf(SavedRecord r) => Contact(r, 0).title;
+
+class _SideChip extends StatelessWidget {
+  const _SideChip({required this.label, required this.done, this.onTap, this.busy = false});
+  final String label;
+  final bool done;
+  final bool busy;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = done ? AppColors.good : AppColors.primary;
+    return Material(
+      color: done ? AppColors.goodSoft : AppColors.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: done ? BorderSide.none : const BorderSide(color: AppColors.primary, width: 1.2),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (busy)
+                const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+              else
+                Icon(done ? Icons.check : Icons.add, size: 17, color: fg),
+              const SizedBox(width: 6),
+              Text(label, style: TextStyle(color: fg, fontWeight: FontWeight.w700, fontSize: 14)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// All extracted fields, editable (phones/emails/social separated by ";").
+class _EditDetailsSheet extends StatefulWidget {
+  const _EditDetailsSheet({required this.fields});
+  final Map<String, dynamic> fields;
+
+  @override
+  State<_EditDetailsSheet> createState() => _EditDetailsSheetState();
+}
+
+class _EditDetailsSheetState extends State<_EditDetailsSheet> {
+  late final _c = {
+    for (final d in formFields)
+      d.key: TextEditingController(
+        text: switch (widget.fields[d.key]) {
+          final List l => l.join('; '),
+          final v => v?.toString() ?? '',
+        },
+      ),
+  };
+
+  @override
+  void dispose() {
+    for (final c in _c.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Map<String, dynamic> _collect() => {
+        for (final e in _c.entries)
+          e.key: listFields.contains(e.key)
+              ? e.value.text.split(RegExp(r'[;\n]')).map((x) => x.trim()).where((x) => x.isNotEmpty).toList()
+              : (e.value.text.trim().isEmpty ? null : e.value.text.trim()),
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      child: SizedBox(
+        height: MediaQuery.of(context).size.height * 0.85,
+        child: Column(
+          children: [
+            const Text('Edit details', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.all(20),
+                children: [
+                  for (final d in formFields) ...[
+                    TextField(
+                      controller: _c[d.key],
+                      maxLines: d.kind == FieldKind.multiline ? 3 : 1,
+                      keyboardType: listFields.contains(d.key) ? TextInputType.text : switch (d.kind) {
+                        FieldKind.phone => TextInputType.phone,
+                        FieldKind.email => TextInputType.emailAddress,
+                        FieldKind.url => TextInputType.url,
+                        _ => TextInputType.text,
+                      },
+                      decoration: InputDecoration(labelText: d.label),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+              child: FilledButton(onPressed: () => Navigator.pop(context, _collect()), child: const Text('Done')),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

@@ -24,7 +24,7 @@ const sheetName = 'Card Scanner';
 const photoFolderName = 'Card Scanner Photos';
 const _folderMime = 'application/vnd.google-apps.folder';
 const _sheetMime = 'application/vnd.google-apps.spreadsheet';
-final _lastCol = String.fromCharCode('A'.codeUnitAt(0) + columns.length - 1); // "S"
+final _lastCol = columnLetter(columns.length - 1); // "X"
 
 class SaveResult {
   SaveResult(this.record, this.warning);
@@ -46,6 +46,9 @@ class UserSheet {
 
   /// After a permission error, make fresh files instead of reusing ones found by name.
   bool _skipFind = false;
+
+  /// The sheet's header row as last read (column order for updates).
+  List<String>? _header;
   bool _skipFindFolder = false;
 
   GoogleApiException _step(String what, GoogleApiException e) =>
@@ -188,8 +191,31 @@ class UserSheet {
 
   Future<String> sheetUrl() async => 'https://docs.google.com/spreadsheets/d/${await sheetId()}/edit';
 
+  /// Older sheets have only the first 19 headers: add the new ones once. A header row the user has
+  /// changed in other ways is left alone (rows are read by header name, so it still works).
+  Future<List<String>> _ensureHeader(String id) async {
+    if (_header != null) return _header!;
+    final res = await _call(
+        'GET', 'https://sheets.googleapis.com/v4/spreadsheets/$id/values/${Uri.encodeComponent('A1:${_lastCol}1')}');
+    final rows = ((res as Map)['values'] as List? ?? []).cast<List>();
+    var header = rows.isEmpty ? <String>[] : rows.first.map((h) => '$h').toList();
+    final isPrefix = header.length < columns.length && [for (var i = 0; i < header.length; i++) header[i] == columns[i]].every((x) => x);
+    if (isPrefix) {
+      await _call(
+        'PUT',
+        'https://sheets.googleapis.com/v4/spreadsheets/$id/values/${Uri.encodeComponent('A1')}?valueInputOption=RAW',
+        json: {
+          'values': [columns],
+        },
+      );
+      header = [...columns];
+    }
+    return _header = header;
+  }
+
   Future<void> _append(SavedRecord record) async {
     final id = await sheetId();
+    await _ensureHeader(id);
     final range = Uri.encodeComponent('A1');
     await _call(
       'POST',
@@ -238,36 +264,54 @@ class UserSheet {
 
   // ---------- Public ----------
 
-  /// Uploads the photo (for the Card link), then adds the row. If the photo upload fails the row is
-  /// still saved and the warning says why. If the sheet or folder was deleted, it is recreated.
-  Future<SaveResult> save(Map<String, dynamic> fields, {List<int>? photo, String? photoName}) async {
-    String? link;
-    String? warning;
-    if (photo != null) {
-      try {
-        link = await _uploadPhoto(photo, photoName ?? 'card.jpg');
-      } on GoogleApiException catch (e) {
-        if (e.status == 404 || e.status == 403) {
-          _folderId = null; // folder deleted or not ours to write: make a new one and retry once
-          _skipFindFolder = true;
-          await _saveIds();
-          try {
-            link = await _uploadPhoto(photo, photoName ?? 'card.jpg');
-          } on GoogleApiException catch (e2) {
-            warning = 'Saved, but without the card photo: ${e2.message} (${e2.status})';
-          }
-        } else {
-          warning = 'Saved, but without the card photo: ${e.message} (${e.status})';
+  /// Uploads a photo; on a deleted/unwritable folder makes a new one and retries once.
+  /// Returns the link, or null with `warn` called with the reason.
+  Future<String?> _uploadWithRetry(List<int> jpeg, String name, void Function(String) warn) async {
+    try {
+      return await _uploadPhoto(jpeg, name);
+    } on GoogleApiException catch (e) {
+      if (e.status == 404 || e.status == 403) {
+        _folderId = null; // folder deleted or not ours to write: make a new one and retry once
+        _skipFindFolder = true;
+        await _saveIds();
+        try {
+          return await _uploadPhoto(jpeg, name);
+        } on GoogleApiException catch (e2) {
+          warn('${e2.message} (${e2.status})');
         }
+      } else {
+        warn('${e.message} (${e.status})');
       }
+      return null;
     }
-    final record = buildRecord(fields, link);
+  }
+
+  /// Uploads the photo(s) (for the Card / Card Back links), then adds the row. If a photo upload fails
+  /// the row is still saved and the warning says why. If the sheet or folder was deleted, it is recreated.
+  Future<SaveResult> save(
+    Map<String, dynamic> fields, {
+    List<int>? photo,
+    String? photoName,
+    List<int>? backPhoto,
+    String? event,
+    List<String> tags = const [],
+    String? note,
+  }) async {
+    String? warning;
+    void warn(String why) => warning ??= 'Saved, but without the card photo: $why';
+    final name = photoName ?? 'card.jpg';
+    final link = photo == null ? null : await _uploadWithRetry(photo, name, warn);
+    final backLink = backPhoto == null
+        ? null
+        : await _uploadWithRetry(backPhoto, name.replaceFirst(RegExp(r'\.jpg$'), ' (back).jpg'), warn);
+    final record = buildRecord(fields, link, backLink: backLink, event: event, tags: tags, note: note);
     try {
       await _append(record);
     } on GoogleApiException catch (e) {
       if (e.status != 404 && e.status != 403) throw _step('save to your Google Sheet', e);
       _sheetId = null; // sheet deleted or not ours to write: make a new one and retry once
       _skipFind = true;
+      _header = null;
       await _saveIds();
       try {
         await _append(record);
@@ -278,20 +322,43 @@ class UserSheet {
     return SaveResult(record, warning);
   }
 
+  /// Changes some cells of one saved card (e.g. Status, Tags), by header name.
+  Future<void> update(int row, Map<String, String?> changes) async {
+    final id = await sheetId();
+    final header = await _ensureHeader(id);
+    final data = [
+      for (final e in changes.entries)
+        if (header.contains(e.key))
+          {
+            'range': '${columnLetter(header.indexOf(e.key))}$row',
+            'values': [
+              [toCell(e.key, e.value)],
+            ],
+          },
+    ];
+    if (data.isEmpty) return;
+    try {
+      await _call('POST', 'https://sheets.googleapis.com/v4/spreadsheets/$id/values:batchUpdate',
+          json: {'valueInputOption': 'USER_ENTERED', 'data': data});
+    } on GoogleApiException catch (e) {
+      throw _step('update your Google Sheet', e);
+    }
+  }
+
   /// All saved cards, newest first.
-  Future<List<SavedRecord>> list() async {
+  Future<List<Contact>> list() async {
     final id = await sheetId();
     final all = Uri.encodeComponent('A:$_lastCol');
-    final cards = Uri.encodeComponent('$_lastCol:$_lastCol');
     final results = await Future.wait([
       _call('GET', 'https://sheets.googleapis.com/v4/spreadsheets/$id/values/$all'),
-      _call('GET', 'https://sheets.googleapis.com/v4/spreadsheets/$id/values/$cards?valueRenderOption=FORMULA'),
+      _call('GET', 'https://sheets.googleapis.com/v4/spreadsheets/$id/values/$all?valueRenderOption=FORMULA'),
     ]);
     final rows = ((results[0] as Map)['values'] as List? ?? []).cast<List>();
     final formulas = ((results[1] as Map)['values'] as List? ?? []).cast<List>();
     if (rows.isEmpty) return [];
     final headers = rows.first.map((h) => '$h').toList();
-    final out = <SavedRecord>[];
+    _header = headers;
+    final out = <Contact>[];
     for (var i = 1; i < rows.length; i++) {
       final values = rows[i];
       if (values.every((v) => '$v'.isEmpty)) continue;
@@ -299,9 +366,12 @@ class UserSheet {
       for (var j = 0; j < headers.length && j < values.length; j++) {
         if (columns.contains(headers[j])) rec[headers[j]] = '${values[j]}'.isEmpty ? null : '${values[j]}';
       }
-      final f = i < formulas.length && formulas[i].isNotEmpty ? '${formulas[i].first}' : null;
-      rec['Card'] = linkFromFormula(f) ?? rec['Card'];
-      out.add(rec);
+      for (final c in linkColumns.keys) {
+        final j = headers.indexOf(c);
+        final f = j >= 0 && i < formulas.length && j < formulas[i].length ? '${formulas[i][j]}' : null;
+        rec[c] = linkFromFormula(f) ?? rec[c];
+      }
+      out.add(Contact(rec, i + 1));
     }
     out.sort((a, b) => (b['Date'] ?? '').compareTo(a['Date'] ?? ''));
     return out;

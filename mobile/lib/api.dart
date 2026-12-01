@@ -113,12 +113,31 @@ class Api {
     return session;
   }
 
-  static Future<ScanResult> scanCard(Session session, String imagePath) async {
+  /// Reads a card. `backPath` is the optional photo of its other side.
+  static Future<ScanResult> scanCard(Session session, String imagePath, {String? backPath}) async {
     final req = http.MultipartRequest('POST', await _uri('/scan'))
       ..headers['Authorization'] = 'Bearer ${session.token}'
       ..files.add(await http.MultipartFile.fromPath('image', imagePath, filename: 'card.jpg'));
+    if (backPath != null) req.files.add(await http.MultipartFile.fromPath('back', backPath, filename: 'back.jpg'));
     final json = await _send(req, const Duration(seconds: 90)) as Map<String, dynamic>;
     return ScanResult(Map<String, dynamic>.from(json['fields'] as Map));
+  }
+
+  /// AI-written follow-up message. `channel` is "whatsapp" or "email".
+  static Future<Draft> draft(Session session, {required String channel, required Map<String, String?> contact,
+      String? note, List<String> tags = const []}) async {
+    final req = http.Request('POST', await _uri('/draft'))
+      ..headers['Authorization'] = 'Bearer ${session.token}'
+      ..headers['Content-Type'] = 'application/json'
+      ..body = jsonEncode({
+        'channel': channel,
+        'sender': {'name': session.displayName},
+        'contact': contact,
+        'note': note,
+        'tags': tags,
+      });
+    final json = await _send(req, const Duration(seconds: 60)) as Map;
+    return Draft(json['subject'] as String?, json['message'] as String? ?? '');
   }
 
   static Future<void> checkServer() async {

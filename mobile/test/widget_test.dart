@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:card_scanner/main.dart';
 import 'package:card_scanner/models.dart';
+import 'package:card_scanner/phone_contact.dart';
 import 'package:card_scanner/records.dart';
 import 'package:card_scanner/user_sheet.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -60,6 +61,20 @@ class FakeGoogle {
       if (!rows.containsKey(meta.group(1))) return http.Response('{"error":{"message":"not found"}}', 404);
       return http.Response(jsonEncode({'sheets': [{'properties': {'sheetId': 0}}]}), 200);
     }
+    final batch = RegExp(r'^/v4/spreadsheets/([^/]+)/values:batchUpdate$').firstMatch(u.path);
+    if (batch != null) {
+      final id = batch.group(1)!;
+      for (final d in (jsonDecode(req.body) as Map)['data'] as List) {
+        final cell = RegExp(r'^([A-Z]+)(\d+)$').firstMatch(d['range'] as String)!;
+        final col = cell.group(1)!.codeUnitAt(0) - 65;
+        final row = rows[id]![int.parse(cell.group(2)!) - 1];
+        while (row.length <= col) {
+          row.add('');
+        }
+        row[col] = (d['values'] as List)[0][0] as String;
+      }
+      return http.Response('{}', 200);
+    }
     final m = RegExp(r'^/v4/spreadsheets/([^/]+)/values/(.+)$').firstMatch(u.path);
     if (m != null) {
       final id = m.group(1)!;
@@ -79,7 +94,7 @@ class FakeGoogle {
       final formula = u.queryParameters['valueRenderOption'] == 'FORMULA';
       return http.Response(
         jsonEncode({
-          'values': formula ? [for (final r in rows[id]!) [r.last]] : [for (final r in rows[id]!) r.map(shown).toList()],
+          'values': formula ? [for (final r in rows[id]!) r] : [for (final r in rows[id]!) r.map(shown).toList()],
         }),
         200,
       );
@@ -146,7 +161,8 @@ void main() {
       final rows = g.rows[sheetIds.single]!;
       expect(rows.first, columns);
       expect(rows[1][1], "'Asha");
-      expect(rows[1].last, startsWith('=HYPERLINK("https://drive.google.com/'));
+      expect(rows[1][columns.indexOf('Card')], startsWith('=HYPERLINK("https://drive.google.com/'));
+      expect(rows[1][columns.indexOf('Status')], "'New");
       expect(rows, hasLength(3));
     });
 
@@ -166,6 +182,7 @@ void main() {
       expect(list.single['Name'], 'With photo');
       expect(list.single['Contact1'], '+911');
       expect(list.single['Card'], startsWith('https://drive.google.com/'));
+      expect(list.single.row, 2);
     });
 
     test('recreates a deleted sheet and a deleted photo folder', () async {
@@ -196,6 +213,80 @@ void main() {
       await sheetWith(g, refreshes: refreshes).save({'name': 'X'});
       expect(refreshes.take(2), [false, true]);
     });
+  });
+
+  group('new design data', () {
+    test('saves back photo, event, tags, status and note in their columns', () async {
+      final g = FakeGoogle();
+      await sheetWith(g).save({'name': 'Amit Sharma'},
+          photo: [1], backPhoto: [2], event: 'Solar Expo 2026', tags: ['Hot lead', 'Distributor'], note: 'Needs a 50 kW quote');
+      final row = g.rows.values.single[1];
+      String col(String c) => row[columns.indexOf(c)];
+      expect(col('Card Back'), startsWith('=HYPERLINK("https://drive.google.com/'));
+      expect(col('Card Back'), endsWith('"View back")'));
+      expect(col('Event'), "'Solar Expo 2026");
+      expect(col('Tags'), "'Hot lead, Distributor");
+      expect(col('Status'), "'Hot");
+      expect(col('Conversation Note'), "'Needs a 50 kW quote");
+    });
+
+    test('adds the new headers to a sheet made by the older app', () async {
+      final g = FakeGoogle();
+      g.files['old'] = {'name': sheetName, 'mimeType': 'application/vnd.google-apps.spreadsheet'};
+      g.rows['old'] = [columns.take(19).toList()];
+      await sheetWith(g).save({'name': 'X'});
+      expect(g.rows['old']!.first, columns);
+    });
+
+    test('updates one contact by row and header name', () async {
+      final g = FakeGoogle();
+      final sheet = sheetWith(g);
+      await sheet.save({'name': 'One'});
+      await sheet.save({'name': 'Two'});
+      final two = (await sheet.list()).firstWhere((c) => c.title == 'Two');
+      await sheet.update(two.row, {'Status': 'Followed up', 'Tags': 'Distributor'});
+      final again = (await sheet.list()).firstWhere((c) => c.title == 'Two');
+      expect(again.status, 'Followed up');
+      expect(again.tags, ['Distributor']);
+      expect((await sheet.list()).firstWhere((c) => c.title == 'One').status, 'New');
+    });
+
+    test('contact helpers', () {
+      final c = Contact(
+        buildRecord({'name': 'Amit Sharma', 'designation': 'Director', 'business': 'Sunrise Energy', 'phones': ['+911']},
+            null, tags: ['Cold'], now: DateTime(2026, 12, 1, 10)),
+        2,
+      );
+      expect(c.initials, 'AS');
+      expect(c.roleLine, 'Director · Sunrise Energy');
+      expect(c.status, 'Cold');
+      expect(c.isFollowUpDue, false);
+      expect(c.date, DateTime(2026, 12, 1, 10));
+      expect(c.matches('sunrise'), true);
+      expect(statusFromTags(['Hot lead']), 'Hot');
+      expect(columnLetter(23), 'X');
+      expect(columnLetter(26), 'AA');
+    });
+  });
+
+  test('phone contact is filled from the card', () {
+    final c = Contact(
+      buildRecord({
+        'name': 'Amit Kumar Sharma', 'designation': 'Director', 'business': 'Sunrise Energy',
+        'phones': ['+919876500021', '+911412345678'], 'emails': ['amit@sunrise.in'], 'website': 'sunrise.in',
+        'address': 'Malviya Nagar', 'city': 'Jaipur', 'state': 'Rajasthan', 'zip_code': '302017', 'country': 'India',
+      }, null, event: 'Solar Expo 2026', tags: ['Hot lead'], note: 'Needs a quote'),
+      2,
+    );
+    final p = toPhoneContact(c);
+    expect([p.name?.first, p.name?.last], ['Amit Kumar', 'Sharma']);
+    expect(p.organizations.single.name, 'Sunrise Energy');
+    expect(p.organizations.single.jobTitle, 'Director');
+    expect(p.phones.map((x) => x.number), ['+919876500021', '+911412345678']);
+    expect(p.emails.single.address, 'amit@sunrise.in');
+    expect(p.websites.single.url, 'https://sunrise.in');
+    expect(p.addresses.single.city, 'Jaipur');
+    expect(p.notes.single.note, 'Met at Solar Expo 2026\nNeeds a quote\nTags: Hot lead');
   });
 
   test('form fields match the backend schema keys', () {

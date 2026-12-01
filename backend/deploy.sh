@@ -25,9 +25,12 @@ die() { echo "✗ $*" >&2; exit 1; }
 [[ -s users.json ]] || die "No users yet. Run: npm run users -- add <username>"
 
 env_value() { grep -E "^$1=" .env | tail -1 | cut -d= -f2- || true; }
-GEMINI_API_KEY="$(env_value GEMINI_API_KEY)"; [[ -n "$GEMINI_API_KEY" ]] || die "GEMINI_API_KEY is empty in .env"
+AZ_DI_ENDPOINT="$(env_value AZURE_DOCINTEL_ENDPOINT)"; AZ_DI_KEY="$(env_value AZURE_DOCINTEL_KEY)"
+AZ_AI_ENDPOINT="$(env_value AZURE_OPENAI_ENDPOINT)"; AZ_AI_KEY="$(env_value AZURE_OPENAI_KEY)"
+AZ_AI_DEPLOYMENT="$(env_value AZURE_OPENAI_DEPLOYMENT)"
+[[ -n "$AZ_DI_ENDPOINT" && -n "$AZ_DI_KEY" && -n "$AZ_AI_ENDPOINT" && -n "$AZ_AI_KEY" && -n "$AZ_AI_DEPLOYMENT" ]] \
+  || die "Fill in all AZURE_* settings in .env (see .env.example)"
 SESSION_SECRET="$(env_value SESSION_SECRET)"; [[ -n "$SESSION_SECRET" ]] || die "SESSION_SECRET is empty in .env"
-GEMINI_MODEL="$(env_value GEMINI_MODEL)"
 SCANS_PER_HOUR="$(env_value SCANS_PER_HOUR)"
 
 echo "Project: $PROJECT   Region: $REGION   Service: $SERVICE"
@@ -53,7 +56,8 @@ put_secret() { # name, file-or-dash
 }
 
 echo "→ Storing keys and the user list in Secret Manager…"
-printf '%s' "$GEMINI_API_KEY" | put_secret card-scanner-gemini-key -
+printf '%s' "$AZ_DI_KEY" | put_secret card-scanner-azure-docintel-key -
+printf '%s' "$AZ_AI_KEY" | put_secret card-scanner-azure-openai-key -
 printf '%s' "$SESSION_SECRET" | put_secret card-scanner-session-secret -
 put_secret card-scanner-users users.json
 
@@ -62,11 +66,14 @@ put_secret card-scanner-users users.json
   --role=roles/run.builder --condition=None --quiet >/dev/null 2>&1 || true
 
 ENV_VARS="USERS_FILE=/secrets/users/users.json"
-[[ -n "$GEMINI_MODEL" ]] && ENV_VARS+=",GEMINI_MODEL=${GEMINI_MODEL//,/;}"
 [[ -n "$SCANS_PER_HOUR" ]] && ENV_VARS+=",SCANS_PER_HOUR=$SCANS_PER_HOUR"
+for v in AZURE_DOCINTEL_MODEL AZURE_DOCINTEL_API_VERSION AZURE_OPENAI_API_VERSION; do
+  val="$(env_value $v)"; [[ -n "$val" ]] && ENV_VARS+=",$v=$val"
+done
 
-SECRETS="GEMINI_API_KEY=card-scanner-gemini-key:latest,SESSION_SECRET=card-scanner-session-secret:latest"
-SECRETS+=",/secrets/users/users.json=card-scanner-users:latest"
+SECRETS="SESSION_SECRET=card-scanner-session-secret:latest,/secrets/users/users.json=card-scanner-users:latest"
+ENV_VARS+=",AZURE_DOCINTEL_ENDPOINT=$AZ_DI_ENDPOINT,AZURE_OPENAI_ENDPOINT=$AZ_AI_ENDPOINT,AZURE_OPENAI_DEPLOYMENT=$AZ_AI_DEPLOYMENT"
+SECRETS+=",AZURE_DOCINTEL_KEY=card-scanner-azure-docintel-key:latest,AZURE_OPENAI_KEY=card-scanner-azure-openai-key:latest"
 
 echo "→ Building and deploying (3–5 minutes)…"
 # One instance keeps the per-user scan limit and login-attempt limit exact; plenty for a small team.

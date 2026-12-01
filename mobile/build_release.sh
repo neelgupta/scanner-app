@@ -15,7 +15,9 @@ export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
 
 die() { echo "✗ $*" >&2; exit 1; }
 
-BACKEND_URL="${BACKEND_URL:-$(cat ../release-backend-url.txt 2>/dev/null || true)}"
+# Address order: BACKEND_URL env, then PUBLIC_URL in backend/.env (fixed Cloudflare tunnel), then Cloud Run's.
+ENV_PUBLIC_URL="$(grep -E '^PUBLIC_URL=' ../backend/.env 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '[:space:]' || true)"
+BACKEND_URL="${BACKEND_URL:-${ENV_PUBLIC_URL:-$(cat ../release-backend-url.txt 2>/dev/null || true)}}"
 [[ "$BACKEND_URL" == http* ]] || die "No server address. Run backend/deploy.sh first, or set BACKEND_URL=https://…"
 WEB_CLIENT_ID="${GOOGLE_WEB_CLIENT_ID:-$(tr -d '[:space:]' < google-web-client-id.txt 2>/dev/null || true)}"
 [[ "$WEB_CLIENT_ID" == *.apps.googleusercontent.com ]] \

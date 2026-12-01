@@ -8,5 +8,10 @@ if (!file) {
   console.error("Usage: npm run extract -- path/to/card.jpg");
   process.exit(1);
 }
-const fields = await extractCard(await normalizeImage(await fs.readFile(file)));
-console.log(JSON.stringify(fields, null, 2));
+try {
+  const fields = await extractCard(await normalizeImage(await fs.readFile(file)));
+  console.log(JSON.stringify(fields, null, 2));
+} catch (e) {
+  console.error(`✗ ${e instanceof Error ? e.message : e}`);
+  process.exit(1);
+}

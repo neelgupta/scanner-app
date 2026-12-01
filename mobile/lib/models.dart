@@ -34,3 +34,10 @@ class ScanResult {
   ScanResult(this.fields);
   final Map<String, dynamic> fields;
 }
+
+/// A follow-up message drafted by the server's AI.
+class Draft {
+  Draft(this.subject, this.message);
+  final String? subject;
+  final String message;
+}

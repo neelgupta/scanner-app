@@ -1,7 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
-import 'home_screen.dart';
+import '../theme.dart';
+import 'shell_screen.dart';
 import 'settings_screen.dart';
 
 /// Username + password given by the admin. There is no sign-up.
@@ -42,7 +43,7 @@ class _LoginScreenState extends State<LoginScreen> {
     try {
       final session = await Api.login(_username.text, _password.text);
       if (!mounted) return;
-      Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => HomeScreen(session: session)));
+      Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => ShellScreen(session: session)));
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } finally {
@@ -54,32 +55,39 @@ class _LoginScreenState extends State<LoginScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Card Scanner'),
-        actions: [
-          if (!ServerConfig.isBuiltIn)
-            IconButton(
-              tooltip: 'Server settings',
-              icon: const Icon(Icons.settings_outlined),
-              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen())),
-            ),
-        ],
-      ),
       body: SafeArea(
         child: ListView(
-          padding: const EdgeInsets.all(24),
+          padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
           children: [
+            if (!ServerConfig.isBuiltIn)
+              Align(
+                alignment: Alignment.centerRight,
+                child: IconButton(
+                  tooltip: 'Server settings',
+                  icon: const Icon(Icons.settings_outlined),
+                  onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen())),
+                ),
+              ),
             const SizedBox(height: 24),
-            Icon(Icons.contact_mail_outlined, size: 56, color: theme.colorScheme.primary),
-            const SizedBox(height: 12),
-            Text('Log in', textAlign: TextAlign.center, style: theme.textTheme.headlineSmall),
-            const SizedBox(height: 4),
-            Text(
-              'Use the username and password you were given.',
-              textAlign: TextAlign.center,
-              style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            Container(
+              padding: const EdgeInsets.all(22),
+              decoration: BoxDecoration(color: AppColors.navy, borderRadius: BorderRadius.circular(22)),
+              child: const Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('NOCARD',
+                      style: TextStyle(color: Color(0xFF93A8F5), fontWeight: FontWeight.w800, fontSize: 12, letterSpacing: 1.2)),
+                  SizedBox(height: 10),
+                  Text('Turn every handshake into a lead.',
+                      style: TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.w800, height: 1.2)),
+                ],
+              ),
             ),
             const SizedBox(height: 28),
+            Text('Log in', style: theme.textTheme.headlineSmall),
+            const SizedBox(height: 4),
+            Text('Use the username and password you were given.', style: theme.textTheme.bodySmall?.copyWith(fontSize: 14)),
+            const SizedBox(height: 20),
             TextField(
               controller: _username,
               autocorrect: false,
@@ -88,7 +96,7 @@ class _LoginScreenState extends State<LoginScreen> {
               autofillHints: const [AutofillHints.username],
               decoration: const InputDecoration(labelText: 'Username', prefixIcon: Icon(Icons.person_outline)),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
             TextField(
               controller: _password,
               obscureText: !_showPassword,
@@ -108,22 +116,18 @@ class _LoginScreenState extends State<LoginScreen> {
               ),
             ),
             if (_error != null) ...[
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
               Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
             ],
-            const SizedBox(height: 24),
+            const SizedBox(height: 22),
             FilledButton(
               onPressed: _busy ? null : _login,
               child: _busy
-                  ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5))
+                  ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))
                   : const Text('Log in'),
             ),
             const SizedBox(height: 16),
-            Text(
-              "Don't have an account? Ask your admin.",
-              textAlign: TextAlign.center,
-              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-            ),
+            Text("Don't have an account? Ask your admin.", textAlign: TextAlign.center, style: theme.textTheme.bodySmall),
           ],
         ),
       ),
