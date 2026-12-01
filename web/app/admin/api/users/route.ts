@@ -9,10 +9,15 @@ const NewUserIn = z.object({
   password: z.string().min(8).max(200).optional(),
 });
 
-/** All users (no password hashes), sorted by username. */
+/** All users (no password hashes), sorted by username, with when each was last active in the app. */
 export const GET = route((req) => {
   requireAdmin(req);
-  return json({ users: deps.users.list().sort((a, b) => a.username.localeCompare(b.username)) });
+  const stats = deps.stats.snapshot().users;
+  const users = deps.users
+    .list()
+    .sort((a, b) => a.username.localeCompare(b.username))
+    .map((u) => ({ ...u, lastSeen: stats[u.username]?.lastSeen ?? null }));
+  return json({ users });
 });
 
 /** Creates an app user; returns the password once (generated unless given). Admins are only made by `npm run seed`. */

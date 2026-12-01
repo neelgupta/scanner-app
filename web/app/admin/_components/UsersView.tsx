@@ -1,11 +1,36 @@
 "use client";
 
 /** Users page: add, reset password, rename and remove app users. */
-import { type FormEvent, useCallback, useEffect, useState } from "react";
-import { type User, Expired, api, fmtDate, useAdmin } from "./client";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { type User, Expired, api, fmtDate, timeAgo, useAdmin } from "./client";
 import { Dialog, type DialogSpec } from "./Dialog";
 
 type Credentials = { title: string; username: string; password: string };
+
+const FILTERS = [
+  { key: "all", label: "All" },
+  { key: "active", label: "Active (7 days)" },
+  { key: "inactive", label: "Inactive" },
+  { key: "never", label: "Never logged in" },
+] as const;
+type FilterKey = (typeof FILTERS)[number]["key"];
+
+const SORTS = [
+  { key: "name", label: "Name (A–Z)" },
+  { key: "recent", label: "Last active" },
+  { key: "newest", label: "Newest first" },
+] as const;
+type SortKey = (typeof SORTS)[number]["key"];
+
+const WEEK_MS = 7 * 86400_000;
+
+/** Which activity group an app user is in (admins aren't app users, so they only show under "All"). */
+function activity(u: User, now: number): FilterKey | null {
+  if (u.admin) return null;
+  if (!u.lastSeen) return "never";
+  return now - new Date(u.lastSeen).getTime() <= WEEK_MS ? "active" : "inactive";
+}
 
 export default function UsersView() {
   const { me, onExpired } = useAdmin();
@@ -34,6 +59,68 @@ export default function UsersView() {
   useEffect(() => {
     load();
   }, [load]);
+
+  // Search, filter and sort live in the address (?q=&filter=&sort=), so a view can be bookmarked or refreshed.
+  const router = useRouter();
+  const pathname = usePathname();
+  const params = useSearchParams();
+  const q = params.get("q") ?? "";
+  const filter = (FILTERS.some((f) => f.key === params.get("filter")) ? params.get("filter") : "all") as FilterKey;
+  const sort = (SORTS.some((x) => x.key === params.get("sort")) ? params.get("sort") : "name") as SortKey;
+  const [search, setSearch] = useState(q);
+  useEffect(() => setSearch(q), [q]);
+
+  const setParams = useCallback(
+    (changes: Record<string, string>) => {
+      const next = new URLSearchParams(params.toString());
+      for (const [k, v] of Object.entries(changes)) {
+        if (!v || (k === "filter" && v === "all") || (k === "sort" && v === "name")) next.delete(k);
+        else next.set(k, v);
+      }
+      const qs = next.toString();
+      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    },
+    [params, pathname, router],
+  );
+
+  // Typing updates the list at once; the address follows shortly after.
+  useEffect(() => {
+    if (search === q) return;
+    const t = setTimeout(() => setParams({ q: search.trim() }), 250);
+    return () => clearTimeout(t);
+  }, [search, q, setParams]);
+
+  const now = Date.now();
+  const counts = useMemo(() => {
+    const c: Record<FilterKey, number> = { all: users?.length ?? 0, active: 0, inactive: 0, never: 0 };
+    for (const u of users ?? []) {
+      const a = activity(u, now);
+      if (a) c[a]++;
+    }
+    return c;
+  }, [users, now]);
+
+  const visible = useMemo(() => {
+    const needle = search.trim().toLowerCase();
+    const list = (users ?? []).filter(
+      (u) =>
+        (filter === "all" || activity(u, now) === filter) &&
+        (!needle || u.username.toLowerCase().includes(needle) || (u.name ?? "").toLowerCase().includes(needle)),
+    );
+    return list.sort((a, b) =>
+      sort === "recent"
+        ? (b.lastSeen ?? "").localeCompare(a.lastSeen ?? "")
+        : sort === "newest"
+          ? b.created.localeCompare(a.created)
+          : (a.name || a.username).localeCompare(b.name || b.username),
+    );
+  }, [users, search, filter, sort, now]);
+
+  const filtered = search.trim() !== "" || filter !== "all";
+  const clearFilters = () => {
+    setSearch("");
+    setParams({ q: "", filter: "all" });
+  };
 
   const path = (u: User) => `/admin/api/users/${encodeURIComponent(u.username)}`;
 
@@ -112,18 +199,78 @@ export default function UsersView() {
 
       {error && <p className="error">{error}</p>}
 
+      <div className="toolbar">
+        <label className="search">
+          <span className="sr-only">Search users</span>
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+            <path
+              fill="currentColor"
+              d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"
+            />
+          </svg>
+          <input
+            type="search"
+            placeholder="Search by username or name"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={(e) => e.key === "Escape" && setSearch("")}
+          />
+        </label>
+        <label className="sort">
+          <span>Sort</span>
+          <select value={sort} onChange={(e) => setParams({ sort: e.target.value })}>
+            {SORTS.map((x) => (
+              <option key={x.key} value={x.key}>
+                {x.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div className="chips" role="group" aria-label="Filter users">
+        {FILTERS.map((f) => (
+          <button
+            key={f.key}
+            className={filter === f.key ? "chip on" : "chip"}
+            aria-pressed={filter === f.key}
+            onClick={() => setParams({ filter: f.key })}
+          >
+            {f.label} <span className="chip-count">{counts[f.key]}</span>
+          </button>
+        ))}
+      </div>
+
       <div className="card list">
-        <table>
+        {users && filtered && (
+          <p className="result-line">
+            Showing {visible.length} of {users.length}
+            <button className="link" onClick={clearFilters}>
+              Clear
+            </button>
+          </p>
+        )}
+        <table className="users">
           <thead>
             <tr>
               <th>User</th>
               <th>Role</th>
+              <th>Last active</th>
               <th>Created</th>
               <th />
             </tr>
           </thead>
           <tbody>
-            {users?.map((u) => {
+            {users && visible.length === 0 && (
+              <tr>
+                <td colSpan={5} className="empty-row">
+                  No users match.{" "}
+                  <button className="link" onClick={clearFilters}>
+                    Clear search and filters
+                  </button>
+                </td>
+              </tr>
+            )}
+            {visible.map((u) => {
               const isMe = u.username === me.username;
               return (
                 <tr key={u.username}>
@@ -137,6 +284,7 @@ export default function UsersView() {
                   <td>
                     <span className={u.admin ? "badge admin" : "badge"}>{u.admin ? "ADMIN" : "USER"}</span>
                   </td>
+                  <td>{u.admin ? "—" : timeAgo(u.lastSeen ?? null)}</td>
                   <td>{fmtDate(u.created)}</td>
                   <td>
                     <div className="actions">

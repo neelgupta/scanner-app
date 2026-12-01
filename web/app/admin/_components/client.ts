@@ -3,7 +3,7 @@
 /** Shared by the admin pages: the API helper, the login token (this browser tab only) and the signed-in admin. */
 import { createContext, useContext } from "react";
 
-export type User = { username: string; name?: string; created: string; admin: boolean };
+export type User = { username: string; name?: string; created: string; admin: boolean; lastSeen?: string | null };
 export type Me = { username: string; name: string | null; admin: boolean };
 
 const TOKEN_KEY = "nocard.admin.token";

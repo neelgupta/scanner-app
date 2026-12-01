@@ -181,3 +181,6 @@ systemctl --user stop card-scanner       # stop it
 systemctl --user start card-scanner      # start it again
 systemctl --user status card-scanner     # is it running?
 journalctl --user -u card-scanner -f     # watch its log (scans, errors); Ctrl+C to exit
+
+npm run build && systemctl --user restart card-scanner
+npm run dev

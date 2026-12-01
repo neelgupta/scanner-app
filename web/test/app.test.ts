@@ -234,7 +234,9 @@ describe("admin panel", () => {
     expect((await api("post", "/users", t).send({ username: "ravi" })).status).toBe(400); // duplicate
     expect((await api("post", "/users", t).send({ username: "neha", password: "short" })).status).toBe(400);
 
+    deps.stats.record("ravi", "seen");
     const list = (await api("get", "/users", t)).body.users;
+    expect(list.find((u: { username: string }) => u.username === "ravi").lastSeen).toBeTruthy();
     expect(list.map((u: { username: string }) => u.username)).toEqual(["asha", "ravi"]);
     expect(JSON.stringify(list)).not.toContain("hash");
 

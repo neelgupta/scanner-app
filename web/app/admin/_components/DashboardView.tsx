@@ -100,7 +100,7 @@ export default function DashboardView() {
         {users.length === 0 ? (
           <p className="muted pad">No app users yet. Add one on the Users page.</p>
         ) : (
-          <table>
+          <table className="activity">
             <thead>
               <tr>
                 <th>User</th>
