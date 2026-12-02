@@ -67,6 +67,8 @@ export type Payment = {
   paidAt?: string;
   /** GST invoice number, given when the payment is confirmed (e.g. NC/26-27/0001). */
   invoiceNo?: string;
+  /** The Razorpay key ID that made the link (links from other keys are never reused). */
+  providerKey?: string;
 };
 
 export type Settings = { freeScans: number };
@@ -174,6 +176,7 @@ function toPayment(r: Row): Payment {
   if (r.paid_at != null) p.paidAt = iso(r.paid_at);
   if (r.gst_percent != null) p.gstPercent = Number(r.gst_percent);
   if (r.invoice_no != null) p.invoiceNo = r.invoice_no;
+  if (r.provider_key != null) p.providerKey = r.provider_key;
   return p;
 }
 
@@ -370,8 +373,8 @@ export class BillingStore {
 
   async addPayment(p: Omit<Payment, "id" | "created" | "status">, now = new Date()): Promise<Payment> {
     const [r] = await this.db.query(
-      `insert into payments (id, username, plan_id, plan_name, amount, gst, gst_percent, total, status, provider, link_id, link_url, created)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, 'created', $9, $10, $11, $12) returning *`,
+      `insert into payments (id, username, plan_id, plan_name, amount, gst, gst_percent, total, status, provider, link_id, link_url, created, provider_key)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, 'created', $9, $10, $11, $12, $13) returning *`,
       [
         `pay_${randomBytes(8).toString("hex")}`,
         p.username,
@@ -385,6 +388,7 @@ export class BillingStore {
         p.linkId ?? null,
         p.linkUrl ?? null,
         now.toISOString(),
+        p.providerKey ?? null,
       ],
     );
     return toPayment(r);

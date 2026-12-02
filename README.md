@@ -209,3 +209,7 @@ journalctl --user -u card-scanner -f     # watch its log (scans, errors); Ctrl+C
 
 npm run build && systemctl --user restart card-scanner
 npm run dev
+
+
+
+BACKEND_URL=https://scanner.sourcecube.io ./build_release.sh

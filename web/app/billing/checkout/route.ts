@@ -15,10 +15,12 @@ export const POST = route(async (req) => {
   if (!plan?.active) throw new HttpError(404, "This plan isn't available any more. Pull down to refresh.");
   if (!deps.payments.configured()) throw new HttpError(503, "Online payment isn't set up yet. Contact support to buy a plan.");
 
-  // Tapping Buy again shortly after reuses the same link instead of making another.
+  // Tapping Buy again shortly after reuses the same link instead of making another,
+  // but only one made with the current Razorpay key (after a key change, a new link is made).
   const { amount, gst, total } = priceWithGst(plan.price, plan.gstPercent);
   const recent = (await deps.billing.payments(user.username)).find(
     (p) =>
+      p.providerKey === deps.payments.keyId &&
       p.planId === plan.id &&
       p.status === "created" &&
       p.total === total &&
@@ -36,6 +38,7 @@ export const POST = route(async (req) => {
     gstPercent: plan.gstPercent,
     total,
     provider: "razorpay",
+    providerKey: deps.payments.keyId,
   });
   let link;
   try {
