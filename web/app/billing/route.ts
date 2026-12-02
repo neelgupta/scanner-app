@@ -11,7 +11,10 @@ export const GET = route(async (req) => {
   const user = await requireUser(req);
   await syncPending(user.username);
   const now = Date.now();
-  const open = (await pendingPayments(user.username)).find((p) => p.linkUrl && now - Date.parse(p.created) < LINK_MINUTES * 60_000);
+  // A link still open from earlier, made with the current Razorpay key (older keys' links aren't offered).
+  const open = (await pendingPayments(user.username)).find(
+    (p) => p.linkUrl && p.providerKey === deps.payments.keyId && now - Date.parse(p.created) < LINK_MINUTES * 60_000,
+  );
   return json({
     plan: await deps.billing.status(user.username),
     plans: (await deps.billing.plans()).filter((p) => p.active).map(planView),

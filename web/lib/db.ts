@@ -159,6 +159,10 @@ export const MIGRATIONS: string[] = [
   create index ai_usage_at on ai_usage (at);
   create index ai_usage_user on ai_usage (username, at);
   `,
+  // 4: which Razorpay key (account) made each payment link, so links from old keys are never reused.
+  `
+  alter table payments add column provider_key text;
+  `,
 ];
 
 /** Applies the migrations that haven't run yet. Safe if two servers start at once (advisory lock). */

@@ -29,6 +29,8 @@ export const LINK_MINUTES = 60;
  */
 export async function syncPayment(p: Payment, now = new Date()): Promise<void> {
   if (p.status !== "created" || !p.linkId || !deps.payments.configured()) return;
+  // A link made with another Razorpay key can't be checked with this one.
+  if (p.providerKey && p.providerKey !== deps.payments.keyId) return;
   try {
     const link = await deps.payments.fetchLink(p.linkId);
     if (link.status === "paid" && link.amountPaid >= p.total) {

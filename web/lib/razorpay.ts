@@ -21,6 +21,8 @@ export type LinkState = { status: "created" | "partially_paid" | "paid" | "expir
 
 export type PaymentProvider = {
   configured: () => boolean;
+  /** The key ID in use (which Razorpay account makes the links). */
+  keyId: string;
   createLink: (req: LinkRequest) => Promise<{ id: string; url: string }>;
   fetchLink: (id: string) => Promise<LinkState>;
   /** Checks the signature on the redirect back from Razorpay. */
@@ -51,6 +53,7 @@ export function razorpay(keyId: string, keySecret: string): PaymentProvider {
 
   return {
     configured: () => !!(keyId && keySecret),
+    keyId,
 
     async createLink(r) {
       const d = await call("POST", "/payment_links", {
