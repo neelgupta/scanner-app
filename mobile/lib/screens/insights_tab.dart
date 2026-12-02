@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:material_ui/material_ui.dart';
 
 import '../app_state.dart';
@@ -25,7 +23,6 @@ class InsightsTab extends StatelessWidget {
     final hot = s.contacts.where((c) => c.isHot && c.isFollowUpDue).length;
     final followedUp = s.contacts.where((c) => c.status == 'Followed up' || c.status == 'Quoted').length;
     final due = s.dueFollowUps;
-    final toGo = s.weeklyGoal - week.length;
 
     return RefreshIndicator(
       onRefresh: s.reload,
@@ -39,35 +36,6 @@ class InsightsTab extends StatelessWidget {
           if (!s.connected && !s.restoring)
             const ConnectGooglePanel()
           else ...[
-            Panel(
-              onTap: () async {
-                final v = await askText(context, title: 'New contacts per week', initial: '${s.weeklyGoal}');
-                final n = int.tryParse(v ?? '');
-                if (n != null && n > 0) await s.setWeeklyGoal(n);
-              },
-              padding: const EdgeInsets.all(20),
-              child: Row(
-                children: [
-                  _Ring(value: week.length, goal: s.weeklyGoal),
-                  const SizedBox(width: 18),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text('WEEKLY GOAL',
-                            style: TextStyle(color: AppColors.primary, fontWeight: FontWeight.w800, fontSize: 12, letterSpacing: 0.8)),
-                        const SizedBox(height: 4),
-                        Text(toGo > 0 ? '$toGo to go' : 'Goal reached', style: theme.textTheme.titleLarge),
-                        const SizedBox(height: 4),
-                        Text('New connections this week. Tap to change the goal.',
-                            style: theme.textTheme.bodySmall?.copyWith(fontSize: 13)),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
             Row(
               children: [
                 _Tile(value: hot, label: 'Hot leads', color: AppColors.hot, onTap: () => onGo(1, filter: 'hot')),
@@ -188,55 +156,4 @@ class _Tile extends StatelessWidget {
       ),
     );
   }
-}
-
-class _Ring extends StatelessWidget {
-  const _Ring({required this.value, required this.goal});
-  final int value;
-  final int goal;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: 84,
-      height: 84,
-      child: CustomPaint(
-        painter: _RingPainter(goal == 0 ? 0 : math.min(1, value / goal)),
-        child: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text('$value', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
-              Text('of $goal', style: const TextStyle(fontSize: 10.5, color: AppColors.muted)),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _RingPainter extends CustomPainter {
-  _RingPainter(this.progress);
-  final double progress;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    const stroke = 8.0;
-    final rect = Rect.fromLTWH(stroke / 2, stroke / 2, size.width - stroke, size.height - stroke);
-    final base = Paint()
-      ..color = AppColors.primarySoft
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = stroke;
-    final fg = Paint()
-      ..color = AppColors.primary
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round
-      ..strokeWidth = stroke;
-    canvas.drawArc(rect, 0, math.pi * 2, false, base);
-    canvas.drawArc(rect, -math.pi / 2, math.pi * 2 * progress, false, fg);
-  }
-
-  @override
-  bool shouldRepaint(_RingPainter old) => old.progress != progress;
 }

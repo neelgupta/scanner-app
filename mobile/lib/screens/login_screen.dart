@@ -2,10 +2,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
 import '../theme.dart';
+import 'register_screen.dart';
 import 'shell_screen.dart';
 import 'settings_screen.dart';
 
-/// Username + password given by the admin. There is no sign-up.
+/// Log in with the email used to sign up (or a username given by the admin), or create an account.
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key, this.message});
   final String? message;
@@ -36,7 +37,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _login() async {
     if (_username.text.trim().isEmpty || _password.text.isEmpty) {
-      setState(() => _error = 'Enter your username and password.');
+      setState(() => _error = 'Enter your email and password.');
       return;
     }
     setState(() => (_busy = true, _error = null));
@@ -86,15 +87,17 @@ class _LoginScreenState extends State<LoginScreen> {
             const SizedBox(height: 28),
             Text('Log in', style: theme.textTheme.headlineSmall),
             const SizedBox(height: 4),
-            Text('Use the username and password you were given.', style: theme.textTheme.bodySmall?.copyWith(fontSize: 14)),
+            Text('Use the email you signed up with, or the username you were given.',
+                style: theme.textTheme.bodySmall?.copyWith(fontSize: 14)),
             const SizedBox(height: 20),
             TextField(
               controller: _username,
               autocorrect: false,
               enableSuggestions: false,
               textInputAction: TextInputAction.next,
-              autofillHints: const [AutofillHints.username],
-              decoration: const InputDecoration(labelText: 'Username', prefixIcon: Icon(Icons.person_outline)),
+              keyboardType: TextInputType.emailAddress,
+              autofillHints: const [AutofillHints.username, AutofillHints.email],
+              decoration: const InputDecoration(labelText: 'Email or username', prefixIcon: Icon(Icons.person_outline)),
             ),
             const SizedBox(height: 14),
             TextField(
@@ -126,8 +129,22 @@ class _LoginScreenState extends State<LoginScreen> {
                   ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))
                   : const Text('Log in'),
             ),
-            const SizedBox(height: 16),
-            Text("Don't have an account? Ask your admin.", textAlign: TextAlign.center, style: theme.textTheme.bodySmall),
+            const SizedBox(height: 20),
+            Row(
+              children: [
+                const Expanded(child: Divider()),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Text('New to NoCard?', style: theme.textTheme.bodySmall),
+                ),
+                const Expanded(child: Divider()),
+              ],
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton(
+              onPressed: _busy ? null : () => Navigator.push(context, MaterialPageRoute(builder: (_) => const RegisterScreen())),
+              child: const Text('Create an account (free scans included)'),
+            ),
           ],
         ),
       ),

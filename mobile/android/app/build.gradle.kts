@@ -55,6 +55,11 @@ android {
         release {
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
+        // Development builds (dev.sh / flutter run) use the release key too, so Google sign-in works
+        // (it's registered to this key's SHA-1) and they install over the release app without uninstalling.
+        debug {
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+        }
     }
 }
 

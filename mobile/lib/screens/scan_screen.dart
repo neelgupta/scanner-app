@@ -9,6 +9,7 @@ import '../main.dart';
 import '../theme.dart';
 import '../ui.dart';
 import 'card_scanned_screen.dart';
+import 'plans_screen.dart';
 
 /// Quick scan: in-app camera with a card frame. Takes the front (and the back when "Front + back" is on),
 /// reads the card on the server, then opens the Card scanned screen.
@@ -143,6 +144,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver, Si
     setState(() => (_busy = true, _busyText = back == null ? 'Reading card…' : 'Reading both sides…'));
     try {
       final result = await Api.scanCard(s.session, front, backPath: back);
+      s.setPlan(result.plan);
       if (!mounted) return;
       setState(() => _busy = false);
       await _camera?.pausePreview();
@@ -160,6 +162,9 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver, Si
     } on SessionExpired catch (e) {
       if (mounted) await goToLogin(context, message: e.message);
       return;
+    } on PaymentRequired catch (e) {
+      // No scans left: show the plans; after buying, they can take the photo again here.
+      if (mounted) await openPage<void>(context, PlansScreen(message: e.message));
     } on ApiException catch (e) {
       if (mounted) await showError(context, "Couldn't read the card", e.message);
     } finally {

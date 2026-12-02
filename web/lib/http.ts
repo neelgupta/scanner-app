@@ -2,17 +2,27 @@
  * Shared pieces for the API route handlers in app/: dependencies, errors, auth and rate limits.
  * Errors always come back as JSON { detail: "…" }, which is what the mobile app shows to the user.
  */
+import { BillingStore } from "./billing";
 import { config } from "./config";
+import { type Db, postgres } from "./db";
 import { draftFollowUp } from "./draft";
 import { ExtractionError, extractCard } from "./extract";
+import { type PaymentProvider, razorpay } from "./razorpay";
 import { readSessionInfo } from "./session";
 import { StatsStore } from "./stats";
 import { type UserRecord, UserStore } from "./users";
 
+/** One connection pool per server (kept across Next.js dev reloads so they don't pile up). */
+const g = globalThis as { __cardScannerDb?: Db };
+const db = (g.__cardScannerDb ??= postgres(config.databaseUrl));
+
 /** What the routes use. Tests swap these for fakes. */
 export const deps = {
-  users: new UserStore(config.usersFile),
-  stats: new StatsStore(config.statsFile),
+  users: new UserStore(db),
+  stats: new StatsStore(db),
+  billing: new BillingStore(db),
+  payments: razorpay(config.razorpay.keyId, config.razorpay.keySecret) as PaymentProvider,
+  publicUrl: config.publicUrl,
   sessionSecret: config.sessionSecret,
   extract: extractCard as (front: Buffer, back?: Buffer) => ReturnType<typeof extractCard>,
   draft: draftFollowUp as typeof draftFollowUp,
@@ -77,6 +87,7 @@ export const limits = {
   scan: rateLimiter(() => deps.scansPerHour, 60 * 60 * 1000),
   login: rateLimiter(() => 10, 15 * 60 * 1000), // per username: slows password guessing
   draft: rateLimiter(() => 120, 60 * 60 * 1000),
+  register: rateLimiter(() => 5, 60 * 60 * 1000), // per address: slows fake sign-ups for free scans
 };
 
 export function resetLimits() {
@@ -84,31 +95,32 @@ export function resetLimits() {
 }
 
 /** The logged-in user from "Authorization: Bearer <token>", or a 401. */
-export function requireUser(req: Request): UserRecord {
+export async function requireUser(req: Request): Promise<UserRecord> {
   const token = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
   const session = token && deps.sessionSecret ? readSessionInfo(token, deps.sessionSecret) : null;
-  const user = session ? deps.users.find(session.username) : undefined;
+  const user = session ? await deps.users.find(session.username) : undefined;
   // A password reset signs out every login made before it.
   const stale = user?.passwordChanged && session && session.issuedAt < Date.parse(user.passwordChanged);
   if (!session || !user || stale) throw new HttpError(401, "Your login has expired or the account was removed. Please log in again.");
-  if (!user.admin) deps.stats.record(user.username, "seen");
+  if (!user.admin) await deps.stats.record(user.username, "seen");
   return user;
 }
 
-export function requireAdmin(req: Request): UserRecord {
-  const user = requireUser(req);
+export async function requireAdmin(req: Request): Promise<UserRecord> {
+  const user = await requireUser(req);
   if (!user.admin) throw new HttpError(403, "Only admins can do this.");
   return user;
 }
 
-/** users.json is read-only on Cloud Run (a mounted secret): explain instead of failing with EROFS. */
-export async function writingUsers<T>(fn: () => T | Promise<T>): Promise<T> {
-  try {
-    return await fn();
-  } catch (e) {
-    const code = (e as NodeJS.ErrnoException).code;
-    if (code === "EROFS" || code === "EACCES" || code === "EPERM")
-      throw new HttpError(409, "The user list is read-only on this server. Manage users with npm run users on the computer, then push.");
-    throw e;
-  }
+/** The caller's address (behind Tailscale/Cloudflare it's in X-Forwarded-For). */
+export function clientIp(req: Request): string {
+  return (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || req.headers.get("x-real-ip") || "unknown";
+}
+
+/** This server's public address, for links that come back to it (payment return). */
+export function publicOrigin(req: Request): string {
+  if (deps.publicUrl) return deps.publicUrl;
+  const host = req.headers.get("x-forwarded-host") ?? req.headers.get("host");
+  const proto = req.headers.get("x-forwarded-proto") ?? new URL(req.url).protocol.replace(":", "");
+  return host ? `${proto}://${host}` : new URL(req.url).origin;
 }

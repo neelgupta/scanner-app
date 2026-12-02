@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { HttpError, deps, json, readJson, requireAdmin, route, writingUsers } from "@/lib/http";
+import { HttpError, deps, json, readJson, requireAdmin, route } from "@/lib/http";
 
 type Ctx = { params: Promise<{ username: string }> };
 
@@ -7,12 +7,12 @@ const ResetIn = z.object({ password: z.string().min(8).max(200).optional() });
 
 /** New password (generated unless given). Signs the user out of every phone. */
 export const POST = route(async (req, ctx: Ctx) => {
-  const me = requireAdmin(req);
-  const user = deps.users.find(decodeURIComponent((await ctx.params).username));
+  const me = await requireAdmin(req);
+  const user = await deps.users.find(decodeURIComponent((await ctx.params).username));
   if (!user) throw new HttpError(404, "No such user.");
   const parsed = ResetIn.safeParse(await readJson(req));
   if (!parsed.success) throw new HttpError(400, "A password must be at least 8 characters.");
-  const pw = await writingUsers(() => deps.users.setPassword(user.username, { password: parsed.data.password, create: false }));
+  const pw = await deps.users.setPassword(user.username, { password: parsed.data.password, create: false });
   console.log(`admin ${me.username} reset the password of ${user.username}`);
   return json({ username: user.username, password: pw });
 });

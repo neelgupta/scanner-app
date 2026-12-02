@@ -24,10 +24,10 @@ function datesBetween(from: string, to: string): string[] {
  * Everything the dashboard shows for a date range (?from=YYYY-MM-DD&to=YYYY-MM-DD, default the last 14 days):
  * totals, one entry per day, per-user activity and server status.
  */
-export const GET = route((req) => {
-  requireAdmin(req);
-  const stats = deps.stats.snapshot();
-  const appUsers = deps.users.list().filter((u) => !u.admin);
+export const GET = route(async (req) => {
+  await requireAdmin(req);
+  const [stats, allUsers] = await Promise.all([deps.stats.snapshot(), deps.users.list()]);
+  const appUsers = allUsers.filter((u) => !u.admin);
   const now = new Date();
   const today = dayKey(now);
   const earliest = dayKey(new Date(now.getTime() - (MAX_DAYS - 1) * 86400_000));

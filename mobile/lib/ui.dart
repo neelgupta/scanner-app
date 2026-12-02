@@ -40,6 +40,9 @@ String greeting([DateTime? now]) {
 const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 String shortDate(DateTime d) => '${_months[d.month - 1]} ${d.day}';
 
+/// "2 Dec 2027"
+String longDate(DateTime d) => '${d.day} ${_months[d.month - 1]} ${d.year}';
+
 /// Digits for wa.me links: "+91 98765 43210" → "919876543210".
 String whatsappNumber(String phone) => phone.replaceAll(RegExp(r'[^0-9]'), '');
 

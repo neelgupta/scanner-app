@@ -1,10 +1,11 @@
 "use client";
 
-/** Users page: add, reset password, rename and remove app users. */
+/** Users page: add, reset password, rename and remove app users; see their plan and give or end one. */
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
-import { type User, Expired, api, fmtDate, timeAgo, useAdmin } from "./client";
+import { type AdminPlan, type PlanStatus, type User, Expired, api, fmtDate, rupees, timeAgo, useAdmin } from "./client";
 import { Dialog, type DialogSpec } from "./Dialog";
+import { type MenuItem, RowMenu } from "./RowMenu";
 
 type Credentials = { title: string; username: string; password: string };
 
@@ -13,6 +14,10 @@ const FILTERS = [
   { key: "active", label: "Active (7 days)" },
   { key: "inactive", label: "Inactive" },
   { key: "never", label: "Never logged in" },
+  { key: "paid", label: "On a plan" },
+  { key: "free", label: "Free scans" },
+  { key: "noscans", label: "Out of scans" },
+  { key: "overlimit", label: "Over fair use" },
 ] as const;
 type FilterKey = (typeof FILTERS)[number]["key"];
 
@@ -31,6 +36,15 @@ function activity(u: User, now: number): FilterKey | null {
   if (!u.lastSeen) return "never";
   return now - new Date(u.lastSeen).getTime() <= WEEK_MS ? "active" : "inactive";
 }
+
+/** Which plan group an app user is in. */
+function planGroup(u: User): FilterKey | null {
+  if (u.admin || !u.plan) return null;
+  return u.plan.state === "active" ? "paid" : u.plan.state === "free" ? "free" : "noscans";
+}
+
+const inFilter = (u: User, f: FilterKey, now: number) =>
+  f === "all" || activity(u, now) === f || planGroup(u) === f || (f === "overlimit" && !!u.plan?.limitReached);
 
 export default function UsersView() {
   const { me, onExpired } = useAdmin();
@@ -92,10 +106,13 @@ export default function UsersView() {
 
   const now = Date.now();
   const counts = useMemo(() => {
-    const c: Record<FilterKey, number> = { all: users?.length ?? 0, active: 0, inactive: 0, never: 0 };
+    const c: Record<FilterKey, number> = { all: users?.length ?? 0, active: 0, inactive: 0, never: 0, paid: 0, free: 0, noscans: 0, overlimit: 0 };
     for (const u of users ?? []) {
       const a = activity(u, now);
       if (a) c[a]++;
+      const p = planGroup(u);
+      if (p) c[p]++;
+      if (u.plan?.limitReached) c.overlimit++;
     }
     return c;
   }, [users, now]);
@@ -104,8 +121,11 @@ export default function UsersView() {
     const needle = search.trim().toLowerCase();
     const list = (users ?? []).filter(
       (u) =>
-        (filter === "all" || activity(u, now) === filter) &&
-        (!needle || u.username.toLowerCase().includes(needle) || (u.name ?? "").toLowerCase().includes(needle)),
+        inFilter(u, filter, now) &&
+        (!needle ||
+          u.username.toLowerCase().includes(needle) ||
+          (u.name ?? "").toLowerCase().includes(needle) ||
+          (u.phone ?? "").includes(needle)),
     );
     return list.sort((a, b) =>
       sort === "recent"
@@ -167,6 +187,48 @@ export default function UsersView() {
       },
     });
 
+  const givePlan = async (u: User) => {
+    let plans: AdminPlan[] = [];
+    await act(async () => {
+      plans = (await api<{ plans: AdminPlan[] }>("GET", "/admin/api/billing")).plans;
+    });
+    if (!plans.length) return setError("Add a plan on the Plans page first.");
+    const running = u.plan?.state === "active";
+    setDialog({
+      title: `Give ${u.username} a plan`,
+      message: running
+        ? "They already have a plan. The new one is added on top: its days start when the current one ends, and its scans are added."
+        : "It starts now, without online payment (for example, if they paid by bank transfer). It isn't listed under Payments.",
+      confirmLabel: "Give plan",
+      select: {
+        label: "Plan",
+        options: plans.map((p) => ({
+          value: p.id,
+          label: `${p.name}: ${rupees(p.total)} incl. GST, ${p.durationDays} days${p.active ? "" : " (hidden)"}`,
+        })),
+      },
+      onConfirm: async (planId) => {
+        await act(async () => {
+          await api("POST", `${path(u)}/plan`, { planId });
+          await load();
+        });
+      },
+    });
+  };
+  const endPlan = (u: User) =>
+    setDialog({
+      title: `End ${u.username}'s plan?`,
+      message: "Their plan stops now and they can't scan until they buy one again (unless they have free scans left). This doesn't refund a payment; do that in Razorpay.",
+      confirmLabel: "End plan",
+      danger: true,
+      onConfirm: async () => {
+        await act(async () => {
+          await api("DELETE", `${path(u)}/plan`);
+          await load();
+        });
+      },
+    });
+
   const admins = users?.filter((u) => u.admin).length ?? 0;
 
   return (
@@ -210,7 +272,7 @@ export default function UsersView() {
           </svg>
           <input
             type="search"
-            placeholder="Search by username or name"
+            placeholder="Search by username, name or phone"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             onKeyDown={(e) => e.key === "Escape" && setSearch("")}
@@ -254,6 +316,7 @@ export default function UsersView() {
             <tr>
               <th>User</th>
               <th>Role</th>
+              <th>Plan</th>
               <th>Last active</th>
               <th>Created</th>
               <th />
@@ -262,7 +325,7 @@ export default function UsersView() {
           <tbody>
             {users && visible.length === 0 && (
               <tr>
-                <td colSpan={5} className="empty-row">
+                <td colSpan={6} className="empty-row">
                   No users match.{" "}
                   <button className="link" onClick={clearFilters}>
                     Clear search and filters
@@ -280,22 +343,27 @@ export default function UsersView() {
                       {isMe && <span className="you">(you)</span>}
                     </div>
                     {u.name && <div className="name">{u.name}</div>}
+                    {u.phone && <div className="name">{u.phone}</div>}
                   </td>
                   <td>
                     <span className={u.admin ? "badge admin" : "badge"}>{u.admin ? "ADMIN" : "USER"}</span>
                   </td>
+                  <td>{u.plan ? <PlanCell plan={u.plan} /> : "—"}</td>
                   <td>{u.admin ? "—" : timeAgo(u.lastSeen ?? null)}</td>
                   <td>{fmtDate(u.created)}</td>
-                  <td>
-                    <div className="actions">
-                      <button onClick={() => resetPassword(u)}>Reset password</button>
-                      <button onClick={() => rename(u)}>Rename</button>
-                      {!isMe && !u.admin && (
-                        <button className="danger" onClick={() => remove(u)}>
-                          Remove
-                        </button>
-                      )}
-                    </div>
+                  <td className="menu-cell">
+                    <RowMenu
+                      label={`Actions for ${u.username}`}
+                      items={[
+                        ...(!u.admin ? [{ label: "Give plan", onSelect: () => givePlan(u) }] : []),
+                        ...(u.plan?.planName && u.plan.expiresAt && Date.parse(u.plan.expiresAt) > now
+                          ? [{ label: "End plan", onSelect: () => endPlan(u) }]
+                          : []),
+                        { label: "Reset password", onSelect: () => resetPassword(u) },
+                        { label: "Rename", onSelect: () => rename(u) },
+                        ...(!isMe && !u.admin ? [{ label: "Remove user", onSelect: () => remove(u), danger: true }] : []),
+                      ] satisfies MenuItem[]}
+                    />
                   </td>
                 </tr>
               );
@@ -306,6 +374,60 @@ export default function UsersView() {
       <p className="muted small">Removing a user or resetting their password signs them out of the app immediately.</p>
       {dialog && <Dialog spec={dialog} onClose={() => setDialog(null)} />}
     </section>
+  );
+}
+
+/**
+ * "Single · 234 of 2,000 used · till 2 Dec 2027" (flagged once past the fair-use limit), "Free · 3 of 10 left",
+ * or why they can't scan.
+ */
+function PlanCell({ plan }: { plan: PlanStatus }) {
+  const left = plan.scansLeft;
+  const n = (x: number) => x.toLocaleString("en-IN");
+  if (plan.state === "active") {
+    const limit = plan.scanLimit;
+    const pct = limit ? Math.min(100, Math.round((plan.scansUsed / limit) * 100)) : 0;
+    return (
+      <div className="plan-cell">
+        <strong>{plan.planName}</strong>
+        {plan.limitReached && (
+          <span className="badge warn" title="Past the plan's fair-use scan limit. They can still scan.">
+            OVER FAIR USE
+          </span>
+        )}
+        <div className="sub">
+          {limit === null ? `${n(plan.scansUsed)} scans · no limit` : `${n(plan.scansUsed)} of ${n(limit)} used`} · till {fmtDate(plan.expiresAt!)}
+        </div>
+        {limit !== null && (
+          <div className={plan.limitReached ? "meter low" : "meter"}>
+            <span style={{ width: `${pct}%` }} />
+          </div>
+        )}
+      </div>
+    );
+  }
+  const pct = left === null || !plan.scanLimit ? 100 : Math.round((left / plan.scanLimit) * 100);
+  const meter =
+    left !== null && plan.scanLimit ? (
+      <div className={pct <= 10 ? "meter low" : "meter"}>
+        <span style={{ width: `${pct}%` }} />
+      </div>
+    ) : null;
+  if (plan.state === "free")
+    return (
+      <div className="plan-cell">
+        <strong>Free</strong>
+        <div className="sub">
+          {left} of {plan.freeScans} left
+        </div>
+        {meter}
+      </div>
+    );
+  return (
+    <div className="plan-cell none">
+      <strong>{plan.reason === "expired" ? "Plan ended" : "Free scans used"}</strong>
+      <div className="sub">{plan.reason === "expired" ? `on ${fmtDate(plan.expiresAt!)}` : "Needs a plan to scan"}</div>
+    </div>
   );
 }
 

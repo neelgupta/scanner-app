@@ -1,5 +1,5 @@
 /// Everything the screens share: the login, the Google connection, the saved contacts,
-/// events ("Saving to"), custom tags and the weekly goal.
+/// events ("Saving to") and custom tags.
 library;
 
 import 'dart:convert';
@@ -22,6 +22,17 @@ class AppState extends ChangeNotifier {
   final GoogleAccount google = GoogleAccount.instance;
 
   String get user => session.username;
+
+  // ---------- Plan (free scans or a bought plan; kept on the server) ----------
+
+  /// Null until the server has answered (or when offline): scanning is then allowed and the server decides.
+  PlanStatus? plan;
+
+  void setPlan(PlanStatus? p) {
+    if (p == null) return;
+    plan = p;
+    notifyListeners();
+  }
 
   // ---------- Google ----------
 
@@ -213,12 +224,11 @@ class AppState extends ChangeNotifier {
     if (c != null && c.isFollowUpDue) await updateContact(c, {'Status': 'Followed up'});
   }
 
-  // ---------- Events, tags, goal (kept on this phone, per user) ----------
+  // ---------- Events and tags (kept on this phone, per user) ----------
 
   List<String> events = [];
   String? currentEvent;
   List<String> customTags = [];
-  int weeklyGoal = 50;
   MyCardInfo? myCard;
 
   List<String> get allTags => [...defaultTags, ...customTags.where((t) => !defaultTags.contains(t))];
@@ -230,7 +240,6 @@ class AppState extends ChangeNotifier {
     events = p.getStringList(_k('events')) ?? [];
     currentEvent = p.getString(_k('event.current'));
     customTags = p.getStringList(_k('tags')) ?? [];
-    weeklyGoal = p.getInt(_k('goal')) ?? 50;
     try {
       final raw = p.getString(_k('mycard'));
       myCard = raw == null ? null : MyCardInfo.fromJson(Map<String, dynamic>.from(jsonDecode(raw) as Map));
@@ -267,13 +276,6 @@ class AppState extends ChangeNotifier {
     myCard = card;
     final p = await SharedPreferences.getInstance();
     await p.setString(_k('mycard'), jsonEncode(card.toJson()));
-    notifyListeners();
-  }
-
-  Future<void> setWeeklyGoal(int goal) async {
-    weeklyGoal = goal.clamp(1, 1000);
-    final p = await SharedPreferences.getInstance();
-    await p.setInt(_k('goal'), weeklyGoal);
     notifyListeners();
   }
 }

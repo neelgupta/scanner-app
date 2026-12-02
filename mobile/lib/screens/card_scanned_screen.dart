@@ -60,9 +60,16 @@ class _CardScannedScreenState extends State<CardScannedScreen> {
     setState(() => _readingBack = true);
     try {
       final result = await Api.scanCard(s.session, widget.frontPath, backPath: path);
+      s.setPlan(result.plan);
       if (mounted) setState(() => (_fields = result.fields, _backPath = path));
     } on SessionExpired catch (e) {
       if (mounted) await goToLogin(context, message: e.message);
+    } on PaymentRequired catch (e) {
+      // Keep the back photo; reading it needs a scan, and there are none left.
+      if (mounted) {
+        setState(() => _backPath = path);
+        snack(context, "Back photo added. ${e.message}");
+      }
     } on ApiException catch (e) {
       // Keep the back photo even if reading it failed; the front details stay.
       if (mounted) {

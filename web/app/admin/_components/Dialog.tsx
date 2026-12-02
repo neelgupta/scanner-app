@@ -10,18 +10,21 @@ export type DialogSpec = {
   danger?: boolean;
   /** Optional text field (rename, custom password). */
   input?: { label: string; initial?: string; placeholder?: string; type?: "text" | "password-optional" };
+  /** Optional drop-down (choose a plan); its value is passed to onConfirm. */
+  select?: { label: string; options: { value: string; label: string }[] };
   /** Return an error message to keep the dialog open, or nothing to close it. */
   onConfirm: (value: string) => Promise<string | void> | string | void;
 };
 
 export function Dialog({ spec, onClose }: { spec: DialogSpec; onClose: () => void }) {
-  const [value, setValue] = useState(spec.input?.initial ?? "");
+  const [value, setValue] = useState(spec.input?.initial ?? spec.select?.options[0]?.value ?? "");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const firstField = useRef<HTMLInputElement & HTMLButtonElement>(null);
+  const selectField = useRef<HTMLSelectElement>(null);
 
   useEffect(() => {
-    firstField.current?.focus();
+    (firstField.current ?? selectField.current)?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !busy) onClose();
     };
@@ -60,9 +63,21 @@ export function Dialog({ spec, onClose }: { spec: DialogSpec; onClose: () => voi
             />
           </label>
         )}
+        {spec.select && (
+          <label>
+            {spec.select.label}
+            <select className="field" ref={selectField} value={value} onChange={(e) => setValue(e.target.value)}>
+              {spec.select.options.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         {error && <p className="error">{error}</p>}
         <div className="dialog-actions">
-          <button type="button" onClick={onClose} disabled={busy} ref={spec.input ? undefined : firstField}>
+          <button type="button" onClick={onClose} disabled={busy} ref={spec.input || spec.select ? undefined : firstField}>
             Cancel
           </button>
           <button type="submit" className={spec.danger ? "danger-fill" : "primary"} disabled={busy}>

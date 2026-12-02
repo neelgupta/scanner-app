@@ -8,10 +8,15 @@ export const config = {
   port: Number(process.env.PORT ?? 8000),
   /** Secret used to sign login sessions. Changing it logs everyone out. */
   sessionSecret: process.env.SESSION_SECRET ?? "",
-  /** App user accounts (created with `npm run users`). On Cloud Run: a mounted secret. */
-  usersFile: fromBackend(process.env.USERS_FILE ?? "users.json"),
-  /** Usage counts for the admin dashboard (git-ignored). */
-  statsFile: fromBackend(process.env.STATS_FILE ?? "stats.json"),
+  /** PostgreSQL: users, plans, payments, scan allowances and usage counts (see lib/db.ts). */
+  databaseUrl: process.env.DATABASE_URL?.trim() ?? "",
+  /** Razorpay API keys, for buying plans in the app. Without them, only the admin can give plans. */
+  razorpay: {
+    keyId: process.env.RAZORPAY_KEY_ID?.trim() ?? "",
+    keySecret: process.env.RAZORPAY_KEY_SECRET?.trim() ?? "",
+  },
+  /** The server's public address (Razorpay sends buyers back to it). Taken from the request when empty. */
+  publicUrl: process.env.PUBLIC_URL?.trim().replace(/\/+$/, "") ?? "",
   /** Scans allowed per user per hour (protects the AI quota). */
   scansPerHour: Number(process.env.SCANS_PER_HOUR ?? 60),
   /** Gemini: fallback card reader while Azure isn't configured. */

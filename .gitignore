@@ -27,3 +27,6 @@ web/next-env.d.ts
 *.tsbuildinfo
 web/stats.json
 web/stats.json.tmp
+# Plans, scan allowances and payments
+web/billing.json
+web/billing.json.tmp

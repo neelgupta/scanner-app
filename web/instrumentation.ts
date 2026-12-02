@@ -2,6 +2,6 @@
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
     const { printBanner } = await import("./lib/banner");
-    printBanner();
+    await printBanner();
   }
 }
