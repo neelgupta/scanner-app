@@ -189,13 +189,14 @@ export JAVA_HOME="$HOME/development/jdk-21"
 export ANDROID_HOME="$HOME/Android/Sdk"
 ```
 
-### Card reading (Azure, with Gemini as a fallback)
+### Card reading (Azure, OpenAI or Gemini)
 
-The server uses Azure when all five AZURE_* settings are filled in, and Google Gemini (`GEMINI_API_KEY`) otherwise. `EXTRACTOR=azure` or `EXTRACTOR=gemini` forces one. With Azure, each scan makes two calls:
-1. Azure AI Document Intelligence (`prebuilt-read`) reads the text from the photo.
-2. An Azure OpenAI deployment sorts that text into the fields.
+The server picks the first one that is set up (`EXTRACTOR=azure`, `EXTRACTOR=openai` or `EXTRACTOR=gemini` forces one):
+1. **Azure Document Intelligence + OpenAI:** `AZURE_DOCINTEL_ENDPOINT`, `AZURE_DOCINTEL_KEY` and `OPENAI_API_KEY`. Document Intelligence (`prebuilt-read`) reads the text, then OpenAI sorts it into the fields.
+2. **OpenAI alone:** `OPENAI_API_KEY` (a normal key from platform.openai.com). The photo goes straight to `OPENAI_MODEL` (default `gpt-4.1-mini`), with no separate OCR.
+3. **Google Gemini:** `GEMINI_API_KEY`.
 
-Settings in `web/.env`: `AZURE_DOCINTEL_ENDPOINT`, `AZURE_DOCINTEL_KEY`, `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_KEY`, `AZURE_OPENAI_DEPLOYMENT`. See `.env.example` for where to find each one. The startup message lists any that are missing.
+Follow-up drafts are written by OpenAI (or Gemini when that's the reader). The startup message says which reader is in use.
 
 To test on one photo: `npm run extract -- path/to/card.jpg`.
 

@@ -1,3 +1,7 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:ui' show ImageFilter;
+
 import 'package:camera/camera.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
@@ -23,16 +27,19 @@ class ScanScreen extends StatefulWidget {
   State<ScanScreen> createState() => _ScanScreenState();
 }
 
-class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver, SingleTickerProviderStateMixin {
+class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
   CameraController? _camera;
   String? _cameraError;
   bool _flash = false;
+  // Which camera: the back one by default; the choice is remembered.
+  CameraLensDirection _lens = CameraLensDirection.back;
+  bool _hasFrontCamera = false;
   bool _frontBack = false;
   String? _frontPath; // set while waiting for the back side
   bool _busy = false;
-  String _busyText = 'Reading card…';
-  late final AnimationController _line =
-      AnimationController(vsync: this, duration: const Duration(milliseconds: 1800))..repeat(reverse: true);
+  // The photos being read, shown on the "scanning" screen.
+  String? _readingFront;
+  String? _readingBack;
 
   bool get _waitingForBack => _frontPath != null;
 
@@ -41,15 +48,18 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver, Si
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     SharedPreferences.getInstance().then((p) {
-      if (mounted) setState(() => _frontBack = p.getBool('scan.frontBack') ?? false);
+      if (!mounted) return;
+      setState(() {
+        _frontBack = p.getBool('scan.frontBack') ?? false;
+        if (p.getBool('scan.frontCamera') ?? false) _lens = CameraLensDirection.front;
+      });
+      _startCamera();
     });
-    _startCamera();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _line.dispose();
     _camera?.dispose();
     super.dispose();
   }
@@ -70,14 +80,16 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver, Si
     try {
       final cams = await availableCameras();
       if (cams.isEmpty) throw CameraException('none', 'No camera found on this phone.');
-      final back = cams.firstWhere((c) => c.lensDirection == CameraLensDirection.back, orElse: () => cams.first);
-      final controller = CameraController(back, ResolutionPreset.veryHigh, enableAudio: false);
+      _hasFrontCamera = cams.any((c) => c.lensDirection == CameraLensDirection.front);
+      final chosen = cams.firstWhere((c) => c.lensDirection == _lens, orElse: () => cams.first);
+      _lens = chosen.lensDirection;
+      final controller = CameraController(chosen, ResolutionPreset.veryHigh, enableAudio: false);
       await controller.initialize();
       if (!mounted) {
         await controller.dispose();
         return;
       }
-      if (_flash) await controller.setFlashMode(FlashMode.torch);
+      if (_flash && _lens == CameraLensDirection.back) await controller.setFlashMode(FlashMode.torch);
       setState(() => (_camera = controller, _cameraError = null));
     } on CameraException catch (e) {
       if (mounted) {
@@ -86,6 +98,20 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver, Si
             : (e.description ?? "Couldn't start the camera. Choose a photo instead."));
       }
     }
+  }
+
+  /// Back ↔ front camera.
+  Future<void> _switchCamera() async {
+    if (_busy) return;
+    final old = _camera;
+    setState(() {
+      _camera = null;
+      _flash = false;
+      _lens = _lens == CameraLensDirection.back ? CameraLensDirection.front : CameraLensDirection.back;
+    });
+    await old?.dispose();
+    (await SharedPreferences.getInstance()).setBool('scan.frontCamera', _lens == CameraLensDirection.front);
+    await _startCamera();
   }
 
   Future<void> _toggleFlash() async {
@@ -141,7 +167,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver, Si
 
   Future<void> _read(String front, String? back) async {
     final s = AppScope.read(context);
-    setState(() => (_busy = true, _busyText = back == null ? 'Reading card…' : 'Reading both sides…'));
+    setState(() => (_busy = true, _readingFront = front, _readingBack = back));
     try {
       final result = await Api.scanCard(s.session, front, backPath: back);
       s.setPlan(result.plan);
@@ -251,11 +277,23 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver, Si
                           ],
                         ),
                       ),
-                      _DarkCircle(
-                        icon: _flash ? Icons.flash_on : Icons.flash_off,
-                        tooltip: _flash ? 'Flash off' : 'Flash on',
-                        onTap: _toggleFlash,
-                      ),
+                      if (_hasFrontCamera) ...[
+                        _DarkCircle(
+                          icon: Icons.cameraswitch_outlined,
+                          tooltip: _lens == CameraLensDirection.back ? 'Use front camera' : 'Use back camera',
+                          onTap: _switchCamera,
+                        ),
+                        const SizedBox(width: 8),
+                      ],
+                      // Front cameras have no flash.
+                      if (_lens == CameraLensDirection.back)
+                        _DarkCircle(
+                          icon: _flash ? Icons.flash_on : Icons.flash_off,
+                          tooltip: _flash ? 'Flash off' : 'Flash on',
+                          onTap: _toggleFlash,
+                        )
+                      else
+                        const SizedBox(width: 46),
                     ],
                   ),
                 ),
@@ -396,22 +434,8 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver, Si
                 ),
               ],
             ),
-            if (_busy)
-              Positioned.fill(
-                child: ColoredBox(
-                  color: const Color(0xCC0B1120),
-                  child: Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const CircularProgressIndicator(color: Colors.white),
-                        const SizedBox(height: 16),
-                        Text(_busyText, style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600)),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
+            if (_busy && _readingFront != null)
+              Positioned.fill(child: _ReadingOverlay(front: _readingFront!, back: _readingBack)),
           ],
         ),
       ),
@@ -441,33 +465,143 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver, Si
     }
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 28),
-      child: LayoutBuilder(
-        builder: (context, box) {
-          return Stack(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          ClipRRect(borderRadius: BorderRadius.circular(18), child: inner),
+          const IgnorePointer(child: CustomPaint(painter: _CornersPainter())),
+        ],
+      ),
+    );
+  }
+}
+
+/// Shown while the server reads the card: the photo blurred behind, the card itself in front with a scan beam
+/// sweeping over it, and what's happening underneath.
+class _ReadingOverlay extends StatefulWidget {
+  const _ReadingOverlay({required this.front, this.back});
+  final String front;
+  final String? back;
+
+  @override
+  State<_ReadingOverlay> createState() => _ReadingOverlayState();
+}
+
+class _ReadingOverlayState extends State<_ReadingOverlay> with SingleTickerProviderStateMixin {
+  late final AnimationController _sweep = AnimationController(vsync: this, duration: const Duration(milliseconds: 1600))..repeat();
+  static const _steps = ['Reading the text…', 'Finding name and company…', 'Sorting phones and email…', 'Almost done…'];
+  int _step = 0;
+  late final Timer _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(milliseconds: 1800), (_) {
+      if (mounted && _step < _steps.length - 1) setState(() => _step++);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer.cancel();
+    _sweep.dispose();
+    super.dispose();
+  }
+
+  Widget _card(String path) => AspectRatio(
+        aspectRatio: 1.6,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(16),
+          child: Stack(
             fit: StackFit.expand,
             children: [
-              ClipRRect(borderRadius: BorderRadius.circular(18), child: inner),
-              const IgnorePointer(child: CustomPaint(painter: _CornersPainter())),
-              if (cam != null)
-                AnimatedBuilder(
-                  animation: _line,
-                  builder: (context, _) => Positioned(
-                    left: 12,
-                    right: 12,
-                    top: 20 + (box.maxHeight - 40) * _line.value,
-                    child: Container(
-                      height: 2,
-                      decoration: const BoxDecoration(
-                        color: AppColors.primary,
-                        boxShadow: [BoxShadow(color: Color(0xAA3459E6), blurRadius: 10, spreadRadius: 1)],
+              Image.file(File(path), fit: BoxFit.cover),
+              // The scan beam: a bright band with a soft glow, sweeping top to bottom.
+              AnimatedBuilder(
+                animation: _sweep,
+                builder: (context, _) => FractionallySizedBox(
+                  alignment: Alignment(0, -1.4 + 2.8 * Curves.easeInOut.transform(_sweep.value)),
+                  heightFactor: 0.28,
+                  widthFactor: 1,
+                  child: const DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Color(0x003459E6), Color(0x553459E6), Color(0xCC7C9BFF), Color(0x003459E6)],
+                        stops: [0, 0.6, 0.8, 1],
                       ),
                     ),
                   ),
                 ),
+              ),
             ],
-          );
-        },
-      ),
+          ),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final back = widget.back;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        // Background: the same photo, blurred and darkened.
+        ImageFiltered(
+          imageFilter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+          child: Image.file(File(widget.front), fit: BoxFit.cover),
+        ),
+        const ColoredBox(color: Color(0xB30B1120)),
+        SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 36),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (back == null)
+                  _card(widget.front)
+                else
+                  // Front and back, slightly fanned.
+                  SizedBox(
+                    height: 260,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        Transform.translate(
+                          offset: const Offset(18, 34),
+                          child: Transform.rotate(angle: 0.06, child: Opacity(opacity: 0.85, child: _card(back))),
+                        ),
+                        Transform.translate(
+                          offset: const Offset(-10, -30),
+                          child: Transform.rotate(angle: -0.04, child: _card(widget.front)),
+                        ),
+                      ],
+                    ),
+                  ),
+                const SizedBox(height: 32),
+                Text(
+                  back == null ? 'Scanning card' : 'Scanning both sides',
+                  style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 8),
+                AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 300),
+                  child: Text(
+                    _steps[_step],
+                    key: ValueKey(_step),
+                    style: const TextStyle(color: Color(0xFFB9C6F7), fontSize: 15),
+                  ),
+                ),
+                const SizedBox(height: 22),
+                const SizedBox(
+                  width: 160,
+                  child: LinearProgressIndicator(minHeight: 3, color: Color(0xFF7C9BFF), backgroundColor: Color(0x33FFFFFF)),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

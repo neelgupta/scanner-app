@@ -1,3 +1,4 @@
+import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../app_state.dart';
@@ -30,7 +31,7 @@ class FollowUpsTab extends StatelessWidget {
             style: theme.textTheme.bodySmall?.copyWith(fontSize: 14),
           ),
           if (s.scheduled.isNotEmpty) ...[
-            SectionHeader('Scheduled', icon: Icons.schedule),
+            SectionHeader('Scheduled', icon: Icons.schedule, iconColor: followUpTone.strong),
             for (final f in s.scheduled) ...[_ScheduledRow(item: f), const SizedBox(height: 10)],
             const SectionHeader('To follow up'),
           ] else
@@ -89,8 +90,9 @@ class _DueRow extends StatelessWidget {
                 if (waiting != null)
                   Text(
                     waiting == 0 ? 'Met today' : 'Waiting $waiting ${waiting == 1 ? 'day' : 'days'}',
+                    // Fresh: green; a few days: amber; a week or more: red.
                     style: TextStyle(
-                      color: waiting >= 3 ? AppColors.hot : AppColors.primary,
+                      color: waiting >= 7 ? redTone.strong : (waiting >= 3 ? amberTone.strong : greenTone.strong),
                       fontWeight: FontWeight.w600,
                       fontSize: 12.5,
                     ),
@@ -101,11 +103,11 @@ class _DueRow extends StatelessWidget {
           IconButton.filled(
             tooltip: 'Follow up',
             style: IconButton.styleFrom(
-              backgroundColor: AppColors.primary,
+              backgroundColor: followUpTone.strong,
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
             ),
             onPressed: () => openPage(context, FollowUpScreen(contact: c)),
-            icon: const Icon(Icons.send_rounded, color: Colors.white, size: 20),
+            icon: const Icon(Icons.schedule_send_rounded, color: Colors.white, size: 20),
           ),
         ],
       ),
@@ -144,8 +146,9 @@ class _ScheduledRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final due = item.isDue;
+    final channel = item.channel == 'email' ? emailTone : whatsappTone;
     return Panel(
-      color: due ? AppColors.primarySoft : null,
+      color: due ? amberTone.soft : null,
       child: Row(
         children: [
           Initials(Contact({'Name': item.title}, 0).initials),
@@ -156,9 +159,21 @@ class _ScheduledRow extends StatelessWidget {
               children: [
                 Text(item.title, style: theme.textTheme.titleMedium, maxLines: 1, overflow: TextOverflow.ellipsis),
                 Text(item.message, style: theme.textTheme.bodySmall?.copyWith(fontSize: 13), maxLines: 1, overflow: TextOverflow.ellipsis),
-                Text(
-                  '${item.channel == 'email' ? 'Email' : 'WhatsApp'} · ${due ? 'Ready to send' : timeLabel(item.at)}',
-                  style: TextStyle(color: due ? AppColors.hot : AppColors.primary, fontWeight: FontWeight.w600, fontSize: 12.5),
+                Row(
+                  children: [
+                    item.channel == 'email'
+                        ? Icon(Icons.mail_rounded, size: 14, color: channel.strong)
+                        : FaIcon(FontAwesomeIcons.whatsapp, size: 14, color: channel.strong),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        '${item.channel == 'email' ? 'Email' : 'WhatsApp'} · ${due ? 'Ready to send' : timeLabel(item.at)}',
+                        style: TextStyle(color: due ? amberTone.strong : channel.strong, fontWeight: FontWeight.w600, fontSize: 12.5),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -173,7 +188,7 @@ class _ScheduledRow extends StatelessWidget {
           IconButton.filled(
             tooltip: 'Send now',
             style: IconButton.styleFrom(
-              backgroundColor: AppColors.primary,
+              backgroundColor: channel.strong,
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
             ),
             onPressed: () => _send(context),

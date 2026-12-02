@@ -161,11 +161,22 @@ class _CardScannedScreenState extends State<CardScannedScreen> {
     final theme = Theme.of(context);
     final name = _f('name') ?? _f('business') ?? 'Unnamed card';
     final role = [_f('designation'), if (_f('name') != null) _f('business')].whereType<String>().join(' · ');
+    // Everything the scan found (name, title and business are in the heading).
+    String? all(String key) {
+      final v = _fields[key];
+      if (v is List) return v.isEmpty ? null : v.join('\n');
+      return _f(key);
+    }
+
+    final address = [_f('address'), _f('city'), _f('state'), _f('zip_code'), _f('country')].whereType<String>().join(', ');
     final details = <(String, String)>[
-      if (_f('phones') != null) ('MOBILE', _f('phones')!),
-      if (_f('emails') != null) ('EMAIL', _f('emails')!),
-      if (_f('city') != null) ('CITY', _f('city')!),
+      if (all('phones') != null) ('PHONE', all('phones')!),
+      if (all('emails') != null) ('EMAIL', all('emails')!),
       if (_f('website') != null) ('WEBSITE', _f('website')!),
+      if (address.isNotEmpty) ('ADDRESS', address),
+      if (_f('category') != null) ('CATEGORY', _f('category')!),
+      if (all('social_media') != null) ('SOCIAL', all('social_media')!),
+      if (_f('notes') != null) ('NOTES', _f('notes')!),
     ];
 
     return PopScope(
@@ -226,76 +237,37 @@ class _CardScannedScreenState extends State<CardScannedScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Row(
-                            children: [
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(10),
-                                child: Image.file(
-                                  File(widget.frontPath),
-                                  width: 96,
-                                  height: 62,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (_, _, _) => Container(
-                                    width: 96,
-                                    height: 62,
-                                    color: AppColors.navy,
-                                    child: const Icon(Icons.badge_outlined, color: Colors.white54),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 14),
-                              Expanded(
+                          Text(name, style: theme.textTheme.titleLarge),
+                          if (role.isNotEmpty) Text(role, style: theme.textTheme.bodySmall?.copyWith(fontSize: 13.5)),
+                          const SizedBox(height: 14),
+                          _Photos(
+                            photos: [
+                              (widget.frontPath, 'Front'),
+                              if (_backPath != null) (_backPath!, 'Back'),
+                            ],
+                          ),
+                          if (_backPath == null) ...[
+                            const SizedBox(height: 10),
+                            _readingBack
+                                ? const _SideChip(label: 'Reading back…', done: false, busy: true)
+                                : _SideChip(label: 'Scan back side', done: false, onTap: _scanBack),
+                          ],
+                          const Divider(height: 28),
+                          if (details.isEmpty)
+                            Text('No phone, email or address found.', style: theme.textTheme.bodySmall)
+                          else
+                            for (final (label, value) in details)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 12),
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text(name, style: theme.textTheme.titleLarge),
-                                    if (role.isNotEmpty) Text(role, style: theme.textTheme.bodySmall?.copyWith(fontSize: 13.5)),
+                                    Text(label, style: theme.textTheme.labelSmall),
+                                    const SizedBox(height: 2),
+                                    Text(value, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
                                   ],
                                 ),
                               ),
-                            ],
-                          ),
-                          const SizedBox(height: 14),
-                          Row(
-                            children: [
-                              const Expanded(child: _SideChip(label: 'Front added', done: true)),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: _readingBack
-                                    ? const _SideChip(label: 'Reading back…', done: false, busy: true)
-                                    : _backPath != null
-                                        ? const _SideChip(label: 'Back added', done: true)
-                                        : _SideChip(label: 'Scan back side', done: false, onTap: _scanBack),
-                              ),
-                            ],
-                          ),
-                          const Divider(height: 28),
-                          if (details.isEmpty)
-                            Text('No phone, email or website found.', style: theme.textTheme.bodySmall)
-                          else
-                            Wrap(
-                              runSpacing: 14,
-                              children: [
-                                for (final (label, value) in details)
-                                  FractionallySizedBox(
-                                    widthFactor: 0.5,
-                                    child: Padding(
-                                      padding: const EdgeInsets.only(right: 8),
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Text(label, style: theme.textTheme.labelSmall),
-                                          const SizedBox(height: 2),
-                                          Text(value,
-                                              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
                           Align(
                             alignment: Alignment.centerRight,
                             child: TextButton.icon(
@@ -323,7 +295,7 @@ class _CardScannedScreenState extends State<CardScannedScreen> {
                           PillChip(
                             t,
                             selected: _tags.contains(t),
-                            hot: t == 'Hot lead',
+                            tone: tagTone(t),
                             onTap: () => setState(() => _tags.contains(t) ? _tags.remove(t) : _tags.add(t)),
                           ),
                         PillChip('Add', selected: false, icon: Icons.add, onTap: _addTag),
@@ -375,6 +347,187 @@ class _CardScannedScreenState extends State<CardScannedScreen> {
 
 String recordTitleOf(SavedRecord r) => Contact(r, 0).title;
 
+const _photoAspect = 1.6;
+
+/// A card photo with its side ("Front" / "Back"); tap to see it full screen.
+class _Photo extends StatelessWidget {
+  const _Photo({required this.path, required this.label, required this.onOpen});
+  final String path;
+  final String label;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    return AspectRatio(
+      aspectRatio: _photoAspect,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: Material(
+          color: AppColors.navy,
+          child: InkWell(
+            onTap: onOpen,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                Image.file(
+                  File(path),
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, _, _) => const Icon(Icons.badge_outlined, color: Colors.white54),
+                ),
+                Positioned(
+                  left: 8,
+                  bottom: 8,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.6), borderRadius: BorderRadius.circular(8)),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.check, size: 14, color: Colors.white),
+                        const SizedBox(width: 4),
+                        Text(label, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12.5)),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The photos taken (front, and back once scanned): swipe between them; tap one for full screen.
+class _Photos extends StatefulWidget {
+  const _Photos({required this.photos});
+
+  /// (file path, "Front" / "Back")
+  final List<(String, String)> photos;
+
+  @override
+  State<_Photos> createState() => _PhotosState();
+}
+
+class _PhotosState extends State<_Photos> {
+  final _pages = PageController();
+  int _index = 0;
+
+  @override
+  void didUpdateWidget(_Photos old) {
+    super.didUpdateWidget(old);
+    // The back was just added: show it.
+    if (widget.photos.length > old.photos.length && _pages.hasClients) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _pages.animateToPage(widget.photos.length - 1, duration: const Duration(milliseconds: 300), curve: Curves.easeOut),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _pages.dispose();
+    super.dispose();
+  }
+
+  void _open(int index) => Navigator.of(
+    context,
+  ).push(MaterialPageRoute<void>(builder: (_) => _PhotoViewer(photos: widget.photos, initial: index)));
+
+  @override
+  Widget build(BuildContext context) {
+    final photos = widget.photos;
+    final index = _index.clamp(0, photos.length - 1);
+    return Column(
+      children: [
+        AspectRatio(
+          aspectRatio: _photoAspect,
+          child: PageView.builder(
+            controller: _pages,
+            itemCount: photos.length,
+            onPageChanged: (i) => setState(() => _index = i),
+            itemBuilder: (context, i) => Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2),
+              child: _Photo(path: photos[i].$1, label: photos[i].$2, onOpen: () => _open(i)),
+            ),
+          ),
+        ),
+        if (photos.length > 1) ...[
+          const SizedBox(height: 10),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              for (var i = 0; i < photos.length; i++)
+                GestureDetector(
+                  onTap: () => _pages.animateToPage(i, duration: const Duration(milliseconds: 250), curve: Curves.easeOut),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 200),
+                    margin: const EdgeInsets.symmetric(horizontal: 4),
+                    width: i == index ? 22 : 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: i == index ? AppColors.primary : AppColors.border,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
+                ),
+              const SizedBox(width: 8),
+              Text(
+                '${photos[index].$2} · swipe for ${photos[(index + 1) % photos.length].$2.toLowerCase()}',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// Full screen: swipe between the photos, pinch to zoom.
+class _PhotoViewer extends StatefulWidget {
+  const _PhotoViewer({required this.photos, required this.initial});
+  final List<(String, String)> photos;
+  final int initial;
+
+  @override
+  State<_PhotoViewer> createState() => _PhotoViewerState();
+}
+
+class _PhotoViewerState extends State<_PhotoViewer> {
+  late final _pages = PageController(initialPage: widget.initial);
+  late int _index = widget.initial;
+
+  @override
+  void dispose() {
+    _pages.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final many = widget.photos.length > 1;
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
+        title: Text('${widget.photos[_index].$2} of card${many ? '  (${_index + 1}/${widget.photos.length})' : ''}'),
+      ),
+      body: PageView.builder(
+        controller: _pages,
+        itemCount: widget.photos.length,
+        onPageChanged: (i) => setState(() => _index = i),
+        itemBuilder: (context, i) => InteractiveViewer(
+          maxScale: 5,
+          child: Center(child: Image.file(File(widget.photos[i].$1), fit: BoxFit.contain)),
+        ),
+      ),
+    );
+  }
+}
+
 class _SideChip extends StatelessWidget {
   const _SideChip({required this.label, required this.done, this.onTap, this.busy = false});
   final String label;
@@ -398,6 +551,7 @@ class _SideChip extends StatelessWidget {
           padding: const EdgeInsets.symmetric(vertical: 12),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               if (busy)
                 const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))

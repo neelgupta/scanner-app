@@ -1,3 +1,4 @@
+import { withAiContext } from "@/lib/aiUsage";
 import { chargeScan } from "@/lib/checkout";
 import { HttpError, deps, json, limits, requireUser, route } from "@/lib/http";
 import { InvalidImageError, normalizeImage } from "@/lib/imaging";
@@ -35,7 +36,7 @@ export const POST = route(async (req) => {
     if (!limits.scan(user.username)) throw new HttpError(429, "Scan limit reached for this hour. Try again later.");
     const [jpeg, backJpeg] = await Promise.all([normalize(front), back instanceof File ? normalize(back) : undefined]);
     try {
-      fields = await deps.extract(jpeg, backJpeg);
+      fields = await withAiContext(user.username, "scan", () => deps.extract(jpeg, backJpeg));
     } catch (e) {
       await deps.stats.record(user.username, "scanError");
       throw e;

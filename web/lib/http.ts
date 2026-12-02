@@ -2,6 +2,7 @@
  * Shared pieces for the API route handlers in app/: dependencies, errors, auth and rate limits.
  * Errors always come back as JSON { detail: "…" }, which is what the mobile app shows to the user.
  */
+import { AiUsageStore, setAiUsageSink } from "./aiUsage";
 import { BillingStore } from "./billing";
 import { config } from "./config";
 import { type Db, postgres } from "./db";
@@ -21,6 +22,7 @@ export const deps = {
   users: new UserStore(db),
   stats: new StatsStore(db),
   billing: new BillingStore(db),
+  aiUsage: new AiUsageStore(db),
   payments: razorpay(config.razorpay.keyId, config.razorpay.keySecret) as PaymentProvider,
   publicUrl: config.publicUrl,
   sessionSecret: config.sessionSecret,
@@ -29,6 +31,9 @@ export const deps = {
   scansPerHour: config.scansPerHour,
   apkPath: config.apkPath,
 };
+
+// Every AI call is written to the ai_usage table (through deps, so tests or a swap of the store still work).
+setAiUsageSink((row) => deps.aiUsage.record(row));
 
 export class HttpError extends Error {
   constructor(

@@ -17,11 +17,13 @@ export async function printBanner() {
   if (!config.sessionSecret) console.log("⚠  SESSION_SECRET is not set. Nobody can log in until you set it.");
   const reader = cardReader();
   if (reader === "azure") {
-    console.log(`Card reading: Azure (Document Intelligence ${config.azure.docIntel.model} + OpenAI deployment "${config.azure.openai.deployment}")`);
+    console.log(`Card reading: Azure Document Intelligence (${config.azure.docIntel.model}) + OpenAI (${config.openai.model})`);
+  } else if (reader === "openai") {
+    console.log(`Card reading: OpenAI (${config.openai.model})`);
   } else if (reader === "gemini") {
-    console.log(`Card reading: Google Gemini (${config.geminiModels.join(", ")}); fill in the AZURE_* settings to switch to Azure`);
+    console.log(`Card reading: Google Gemini (${config.geminiModels.join(", ")}); set OPENAI_API_KEY to switch to OpenAI`);
   } else {
-    console.log("⚠  No AI set up: fill in the AZURE_* settings (or GEMINI_API_KEY) in .env. Scanning will fail until then.");
+    console.log("⚠  No AI set up: set OPENAI_API_KEY (or GEMINI_API_KEY) in .env. Scanning will fail until then.");
   }
   try {
     const [users, plans, settings] = await Promise.all([deps.users.list(), deps.billing.plans(), deps.billing.settings()]);

@@ -138,6 +138,27 @@ export const MIGRATIONS: string[] = [
   insert into invoice_counters (fy, last)
     select split_part(invoice_no, '/', 2), count(*) from payments where invoice_no is not null group by 1;
   `,
+  // 3: every AI call (OCR, OpenAI, Gemini): who, what for, which model, how much, how long, cost. See lib/aiUsage.ts.
+  `
+  create table ai_usage (
+    id bigserial primary key,
+    at timestamptz not null default now(),
+    username text,                                       -- null when not from a logged-in request
+    purpose text not null,                               -- 'scan' or 'draft'
+    provider text not null,                              -- 'azure-ocr', 'openai', 'gemini'
+    model text not null,
+    pages integer not null default 0,                    -- OCR pages
+    images integer not null default 0,                   -- photos sent to the model
+    input_tokens integer not null default 0,
+    output_tokens integer not null default 0,
+    duration_ms integer not null,
+    ok boolean not null,
+    error text,
+    cost_usd double precision                            -- estimate from the price list; null if unknown
+  );
+  create index ai_usage_at on ai_usage (at);
+  create index ai_usage_user on ai_usage (username, at);
+  `,
 ];
 
 /** Applies the migrations that haven't run yet. Safe if two servers start at once (advisory lock). */

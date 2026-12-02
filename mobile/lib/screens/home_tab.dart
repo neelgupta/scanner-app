@@ -61,7 +61,7 @@ class HomeTab extends StatelessWidget {
             onTap: () => onGo(1, focusSearch: true),
             child: Row(
               children: [
-                const Icon(Icons.auto_awesome_outlined, color: AppColors.primary, size: 20),
+                Icon(Icons.auto_awesome_outlined, color: aiTone.strong, size: 20),
                 const SizedBox(width: 10),
                 Text(
                   'Search contacts, companies, notes…',
@@ -84,11 +84,29 @@ class HomeTab extends StatelessWidget {
             const SizedBox(height: 16),
             Row(
               children: [
-                _Stat(value: '${s.contacts.length}', label: 'Connections', onTap: () => onGo(1)),
+                _Stat(
+                  value: '${s.contacts.length}',
+                  label: 'Connections',
+                  icon: Icons.people_alt_rounded,
+                  tone: blueTone,
+                  onTap: () => onGo(1),
+                ),
                 const SizedBox(width: 10),
-                _Stat(value: '${due.length}', label: 'Follow-ups due', color: AppColors.hot, onTap: () => onGo(2)),
+                _Stat(
+                  value: '${due.length}',
+                  label: 'Follow-ups due',
+                  icon: Icons.schedule_rounded,
+                  tone: amberTone,
+                  onTap: () => onGo(2),
+                ),
                 const SizedBox(width: 10),
-                _Stat(value: '${s.savedThisWeek}', label: 'This week', color: AppColors.good, onTap: () => onGo(3)),
+                _Stat(
+                  value: '${s.savedThisWeek}',
+                  label: 'This week',
+                  icon: Icons.trending_up_rounded,
+                  tone: greenTone,
+                  onTap: () => onGo(3),
+                ),
               ],
             ),
             SectionHeader('Priority today', action: due.isEmpty ? null : 'See all', onAction: () => onGo(2)),
@@ -324,10 +342,11 @@ class _Hero extends StatelessWidget {
 }
 
 class _Stat extends StatelessWidget {
-  const _Stat({required this.value, required this.label, this.color = AppColors.text, this.onTap});
+  const _Stat({required this.value, required this.label, required this.icon, required this.tone, this.onTap});
   final String value;
   final String label;
-  final Color color;
+  final IconData icon;
+  final Tone tone;
   final VoidCallback? onTap;
 
   @override
@@ -335,13 +354,16 @@ class _Stat extends StatelessWidget {
     return Expanded(
       child: Panel(
         onTap: onTap,
+        color: tone.soft,
         padding: const EdgeInsets.fromLTRB(14, 14, 10, 14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            Icon(icon, size: 20, color: tone.strong),
+            const SizedBox(height: 6),
             Text(
               value,
-              style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: color),
+              style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: tone.strong),
             ),
             const SizedBox(height: 4),
             Text(label, style: Theme.of(context).textTheme.bodySmall, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -399,11 +421,11 @@ class _PriorityRow extends StatelessWidget {
             IconButton.filled(
               tooltip: 'Follow up',
               style: IconButton.styleFrom(
-                backgroundColor: AppColors.primary,
+                backgroundColor: followUpTone.strong,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
               ),
               onPressed: () => openPage(context, FollowUpScreen(contact: c)),
-              icon: const Icon(Icons.send_rounded, color: Colors.white, size: 20),
+              icon: const Icon(Icons.schedule_send_rounded, color: Colors.white, size: 20),
             ),
           ],
         ),

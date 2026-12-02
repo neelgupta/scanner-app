@@ -114,9 +114,27 @@ class ContactsTabState extends State<ContactsTab> {
             child: Row(
               children: [
                 _FilterChip('All', on: _filter == 'all', onTap: () => setState(() => _filter = 'all')),
-                _FilterChip('Hot leads', on: _filter == 'hot', onTap: () => setState(() => _filter = 'hot')),
-                _FilterChip('Follow-up due', on: _filter == 'due', onTap: () => setState(() => _filter = 'due')),
-                _FilterChip(tagFilter ?? 'Tags', on: tagFilter != null, onTap: () => _pickTag(s)),
+                _FilterChip(
+                  'Hot leads',
+                  on: _filter == 'hot',
+                  tone: redTone,
+                  icon: Icons.local_fire_department_rounded,
+                  onTap: () => setState(() => _filter = 'hot'),
+                ),
+                _FilterChip(
+                  'Follow-up due',
+                  on: _filter == 'due',
+                  tone: amberTone,
+                  icon: Icons.schedule_rounded,
+                  onTap: () => setState(() => _filter = 'due'),
+                ),
+                _FilterChip(
+                  tagFilter ?? 'Tags',
+                  on: tagFilter != null,
+                  tone: tagFilter == null ? followUpTone : tagTone(tagFilter),
+                  icon: Icons.sell_outlined,
+                  onTap: () => _pickTag(s),
+                ),
               ],
             ),
           ),
@@ -143,28 +161,41 @@ class ContactsTabState extends State<ContactsTab> {
 }
 
 class _FilterChip extends StatelessWidget {
-  const _FilterChip(this.label, {required this.on, required this.onTap});
+  const _FilterChip(this.label, {required this.on, required this.onTap, this.tone, this.icon});
   final String label;
   final bool on;
   final VoidCallback onTap;
+
+  /// The filter's colour (its icon, and the whole chip when selected). "All" stays dark.
+  final Tone? tone;
+  final IconData? icon;
 
   @override
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.only(right: 8),
       child: Material(
-        color: on ? AppColors.navy : AppColors.surface,
+        color: on ? (tone?.strong ?? AppColors.navy) : AppColors.surface,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
-          side: BorderSide(color: on ? AppColors.navy : AppColors.border),
+          side: BorderSide(color: on ? (tone?.strong ?? AppColors.navy) : AppColors.border),
         ),
         child: InkWell(
           borderRadius: BorderRadius.circular(12),
           onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            child: Text(label,
-                style: TextStyle(color: on ? Colors.white : AppColors.text, fontWeight: FontWeight.w600, fontSize: 14)),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (icon != null) ...[
+                  Icon(icon, size: 16, color: on ? Colors.white : (tone?.strong ?? AppColors.text)),
+                  const SizedBox(width: 5),
+                ],
+                Text(label,
+                    style: TextStyle(color: on ? Colors.white : AppColors.text, fontWeight: FontWeight.w600, fontSize: 14)),
+              ],
+            ),
           ),
         ),
       ),
@@ -182,7 +213,6 @@ class ContactCard extends StatelessWidget {
     final c = contact;
     final theme = Theme.of(context);
     final footer = [
-      c.status,
       if (c.event != null) c.event,
       if (c.date != null) shortDate(c.date!),
     ].join(' · ');
@@ -219,8 +249,25 @@ class ContactCard extends StatelessWidget {
                   Text('"${c.note}"', style: theme.textTheme.bodyMedium, maxLines: 2, overflow: TextOverflow.ellipsis),
                 ],
                 const SizedBox(height: 6),
-                Text(footer,
-                    style: const TextStyle(color: AppColors.primary, fontWeight: FontWeight.w600, fontSize: 12.5)),
+                // Tags in their colours, then where and when they were met.
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    for (final t in c.tags.take(3))
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.circle, size: 8, color: tagTone(t).strong),
+                          const SizedBox(width: 4),
+                          Text(t, style: TextStyle(color: tagTone(t).strong, fontWeight: FontWeight.w600, fontSize: 12.5)),
+                        ],
+                      ),
+                    if (footer.isNotEmpty)
+                      Text(footer, style: const TextStyle(color: AppColors.muted, fontWeight: FontWeight.w600, fontSize: 12.5)),
+                  ],
+                ),
               ],
             ),
           ),

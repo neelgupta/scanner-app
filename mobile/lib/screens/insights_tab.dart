@@ -38,14 +38,20 @@ class InsightsTab extends StatelessWidget {
           else ...[
             Row(
               children: [
-                _Tile(value: hot, label: 'Hot leads', color: AppColors.hot, onTap: () => onGo(1, filter: 'hot')),
+                _Tile(
+                  value: hot,
+                  label: 'Hot leads',
+                  icon: Icons.local_fire_department_rounded,
+                  tone: redTone,
+                  onTap: () => onGo(1, filter: 'hot'),
+                ),
                 const SizedBox(width: 10),
-                _Tile(value: followedUp, label: 'Followed up', color: AppColors.good),
+                _Tile(value: followedUp, label: 'Followed up', icon: Icons.check_circle_rounded, tone: greenTone),
                 const SizedBox(width: 10),
-                _Tile(value: due.length, label: 'Waiting', onTap: () => onGo(2)),
+                _Tile(value: due.length, label: 'Waiting', icon: Icons.hourglass_top_rounded, tone: amberTone, onTap: () => onGo(2)),
               ],
             ),
-            const SectionHeader('Next best actions', icon: Icons.auto_awesome_outlined),
+            SectionHeader('Next best actions', icon: Icons.auto_awesome_outlined, iconColor: aiTone.strong),
             _Actions(actions: _nextActions(s, week, due, onGo, context)),
           ],
         ],
@@ -113,7 +119,7 @@ class _Actions extends StatelessWidget {
                       height: 24,
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
-                        color: i == 0 ? AppColors.primary : AppColors.navy,
+                        color: _actionTones[i % _actionTones.length].strong,
                         borderRadius: BorderRadius.circular(6),
                       ),
                       child: Text('${i + 1}',
@@ -132,11 +138,14 @@ class _Actions extends StatelessWidget {
   }
 }
 
+const _actionTones = [followUpTone, blueTone, greenTone, amberTone];
+
 class _Tile extends StatelessWidget {
-  const _Tile({required this.value, required this.label, this.color = AppColors.text, this.onTap});
+  const _Tile({required this.value, required this.label, required this.icon, required this.tone, this.onTap});
   final int value;
   final String label;
-  final Color color;
+  final IconData icon;
+  final Tone tone;
   final VoidCallback? onTap;
 
   @override
@@ -144,11 +153,14 @@ class _Tile extends StatelessWidget {
     return Expanded(
       child: Panel(
         onTap: onTap,
+        color: tone.soft,
         padding: const EdgeInsets.fromLTRB(14, 14, 10, 14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('$value', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: color)),
+            Icon(icon, size: 20, color: tone.strong),
+            const SizedBox(height: 6),
+            Text('$value', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: tone.strong)),
             const SizedBox(height: 4),
             Text(label, style: Theme.of(context).textTheme.bodySmall, maxLines: 1, overflow: TextOverflow.ellipsis),
           ],

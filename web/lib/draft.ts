@@ -1,9 +1,9 @@
-/** AI-drafted follow-up message (WhatsApp or email) for a contact, written by Azure OpenAI. */
+/** AI-drafted follow-up message (WhatsApp or email) for a contact, written by whichever AI reads cards. */
 import { z } from "zod";
-import { chatJson } from "./azureExtract";
 import { ExtractionError } from "./extractCommon";
 import { requireReader } from "./extract";
 import { geminiJson, toGeminiSchema } from "./geminiExtract";
+import { openaiJson } from "./openaiExtract";
 
 const short = (max: number) => z.string().trim().max(max).nullish();
 
@@ -42,10 +42,11 @@ where their business card was scanned). Write as the sender, in first person, in
   nice meeting you, happy to help, suggest a short call.`;
 
 export async function draftFollowUp(input: DraftIn): Promise<Draft> {
+  // Azure only reads text off photos; drafts come from OpenAI there too.
   const text =
-    requireReader() === "azure"
-      ? await chatJson(SYSTEM, JSON.stringify(input), "follow_up", DRAFT_SCHEMA)
-      : await geminiJson([{ text: JSON.stringify(input) }], GEMINI_DRAFT_SCHEMA, SYSTEM);
+    requireReader() === "gemini"
+      ? await geminiJson([{ text: JSON.stringify(input) }], GEMINI_DRAFT_SCHEMA, SYSTEM)
+      : await openaiJson(SYSTEM, JSON.stringify(input), "follow_up", DRAFT_SCHEMA);
   try {
     const d = Draft.parse(JSON.parse(text ?? ""));
     return { subject: input.channel === "email" ? d.subject : null, message: d.message.trim() };

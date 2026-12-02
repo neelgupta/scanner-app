@@ -94,8 +94,10 @@ export const GET = route(async (req) => {
     server: {
       reader:
         reader === "azure"
-          ? "Azure (Document Intelligence + OpenAI)"
-          : reader === "gemini"
+          ? `Azure Document Intelligence + OpenAI (${config.openai.model})`
+          : reader === "openai"
+            ? `OpenAI (${config.openai.model})`
+            : reader === "gemini"
             ? `Google Gemini (${config.geminiModels[0]})`
             : "Not set up",
       readerOk: reader !== "none",
