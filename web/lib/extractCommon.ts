@@ -10,12 +10,16 @@ export class ExtractionError extends Error {
   }
 }
 
-/** How to fill the fields. Sent to Azure OpenAI with the OCR text. */
+/** How to fill the fields. Sent to the AI with every card. */
 export const CARD_RULES = `Rules:
 - Only fill a field when the card shows it. Use null (or an empty list) rather than guessing,
   except category: infer the type of business from the card (e.g. Real Estate, Jewellery, Textiles,
   IT Services, Doctor, Restaurant, Wedding Invitation) even if it isn't written as such.
+- business = the company or brand name as shown (including a letter that is part of the logo), never a slogan
+  or tagline such as "Since 2017" or "Smart Technologies Supporting You!". A side printed in Hindi or another
+  language often spells the brand name: use it to confirm.
 - Split the address: street/area in address; city, state, country and zip_code in their own fields.
+  Copy the zip code exactly as printed, even if it looks wrong.
   Fill country only if printed or clearly implied (e.g. an Indian state or +91 number means India).
 - Phone numbers in E.164 (e.g. +919876543210) when the country is clear; otherwise as printed.
   List every number on the card in phones, main/mobile number first.
@@ -23,7 +27,12 @@ export const CARD_RULES = `Rules:
   (transliterate names).
 - For an invitation: name = the hosts, business = the event (e.g. "Wedding of Riya & Aman"),
   and put the event date, time and venue in notes.
-- Use notes for anything else useful that has no field.`;
+- category = the type of business in 1-4 words, judged from what it sells or does (e.g. "CCTV & Security Systems"),
+  not a slogan.
+- social_media = only social profiles or handles (LinkedIn, Instagram, Facebook, X, YouTube...). Never emails,
+  phone numbers or websites.
+- notes = anything useful that has no field, in one or two short sentences: e.g. the main products or services.
+  Don't repeat what is already in another field (address, phones, slogan).`;
 
 /** Lenient parse: missing fields become null / [] instead of failing the scan. */
 export function parseCard(json: string | undefined | null): CardData {

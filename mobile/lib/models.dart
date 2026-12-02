@@ -1,5 +1,7 @@
 // Mirrors web/lib/schema.ts.
 
+import 'api.dart' show PlanStatus;
+
 enum FieldKind { text, multiline, phone, email, url }
 
 class FieldDef {
@@ -31,8 +33,11 @@ const formFields = [
 ];
 
 class ScanResult {
-  ScanResult(this.fields);
+  ScanResult(this.fields, {this.plan});
   final Map<String, dynamic> fields;
+
+  /// Scans left after this one.
+  final PlanStatus? plan;
 }
 
 /// A follow-up message drafted by the server's AI.

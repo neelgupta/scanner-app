@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:material_ui/material_ui.dart';
 
 import '../app_state.dart';
@@ -25,7 +23,6 @@ class InsightsTab extends StatelessWidget {
     final hot = s.contacts.where((c) => c.isHot && c.isFollowUpDue).length;
     final followedUp = s.contacts.where((c) => c.status == 'Followed up' || c.status == 'Quoted').length;
     final due = s.dueFollowUps;
-    final toGo = s.weeklyGoal - week.length;
 
     return RefreshIndicator(
       onRefresh: s.reload,
@@ -39,45 +36,22 @@ class InsightsTab extends StatelessWidget {
           if (!s.connected && !s.restoring)
             const ConnectGooglePanel()
           else ...[
-            Panel(
-              onTap: () async {
-                final v = await askText(context, title: 'New contacts per week', initial: '${s.weeklyGoal}');
-                final n = int.tryParse(v ?? '');
-                if (n != null && n > 0) await s.setWeeklyGoal(n);
-              },
-              padding: const EdgeInsets.all(20),
-              child: Row(
-                children: [
-                  _Ring(value: week.length, goal: s.weeklyGoal),
-                  const SizedBox(width: 18),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text('WEEKLY GOAL',
-                            style: TextStyle(color: AppColors.primary, fontWeight: FontWeight.w800, fontSize: 12, letterSpacing: 0.8)),
-                        const SizedBox(height: 4),
-                        Text(toGo > 0 ? '$toGo to go' : 'Goal reached', style: theme.textTheme.titleLarge),
-                        const SizedBox(height: 4),
-                        Text('New connections this week. Tap to change the goal.',
-                            style: theme.textTheme.bodySmall?.copyWith(fontSize: 13)),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
             Row(
               children: [
-                _Tile(value: hot, label: 'Hot leads', color: AppColors.hot, onTap: () => onGo(1, filter: 'hot')),
+                _Tile(
+                  value: hot,
+                  label: 'Hot leads',
+                  icon: Icons.local_fire_department_rounded,
+                  tone: redTone,
+                  onTap: () => onGo(1, filter: 'hot'),
+                ),
                 const SizedBox(width: 10),
-                _Tile(value: followedUp, label: 'Followed up', color: AppColors.good),
+                _Tile(value: followedUp, label: 'Followed up', icon: Icons.check_circle_rounded, tone: greenTone),
                 const SizedBox(width: 10),
-                _Tile(value: due.length, label: 'Waiting', onTap: () => onGo(2)),
+                _Tile(value: due.length, label: 'Waiting', icon: Icons.hourglass_top_rounded, tone: amberTone, onTap: () => onGo(2)),
               ],
             ),
-            const SectionHeader('Next best actions', icon: Icons.auto_awesome_outlined),
+            SectionHeader('Next best actions', icon: Icons.auto_awesome_outlined, iconColor: aiTone.strong),
             _Actions(actions: _nextActions(s, week, due, onGo, context)),
           ],
         ],
@@ -145,7 +119,7 @@ class _Actions extends StatelessWidget {
                       height: 24,
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
-                        color: i == 0 ? AppColors.primary : AppColors.navy,
+                        color: _actionTones[i % _actionTones.length].strong,
                         borderRadius: BorderRadius.circular(6),
                       ),
                       child: Text('${i + 1}',
@@ -164,11 +138,14 @@ class _Actions extends StatelessWidget {
   }
 }
 
+const _actionTones = [followUpTone, blueTone, greenTone, amberTone];
+
 class _Tile extends StatelessWidget {
-  const _Tile({required this.value, required this.label, this.color = AppColors.text, this.onTap});
+  const _Tile({required this.value, required this.label, required this.icon, required this.tone, this.onTap});
   final int value;
   final String label;
-  final Color color;
+  final IconData icon;
+  final Tone tone;
   final VoidCallback? onTap;
 
   @override
@@ -176,11 +153,14 @@ class _Tile extends StatelessWidget {
     return Expanded(
       child: Panel(
         onTap: onTap,
+        color: tone.soft,
         padding: const EdgeInsets.fromLTRB(14, 14, 10, 14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('$value', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: color)),
+            Icon(icon, size: 20, color: tone.strong),
+            const SizedBox(height: 6),
+            Text('$value', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: tone.strong)),
             const SizedBox(height: 4),
             Text(label, style: Theme.of(context).textTheme.bodySmall, maxLines: 1, overflow: TextOverflow.ellipsis),
           ],
@@ -188,55 +168,4 @@ class _Tile extends StatelessWidget {
       ),
     );
   }
-}
-
-class _Ring extends StatelessWidget {
-  const _Ring({required this.value, required this.goal});
-  final int value;
-  final int goal;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: 84,
-      height: 84,
-      child: CustomPaint(
-        painter: _RingPainter(goal == 0 ? 0 : math.min(1, value / goal)),
-        child: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text('$value', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
-              Text('of $goal', style: const TextStyle(fontSize: 10.5, color: AppColors.muted)),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _RingPainter extends CustomPainter {
-  _RingPainter(this.progress);
-  final double progress;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    const stroke = 8.0;
-    final rect = Rect.fromLTWH(stroke / 2, stroke / 2, size.width - stroke, size.height - stroke);
-    final base = Paint()
-      ..color = AppColors.primarySoft
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = stroke;
-    final fg = Paint()
-      ..color = AppColors.primary
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round
-      ..strokeWidth = stroke;
-    canvas.drawArc(rect, 0, math.pi * 2, false, base);
-    canvas.drawArc(rect, -math.pi / 2, math.pi * 2 * progress, false, fg);
-  }
-
-  @override
-  bool shouldRepaint(_RingPainter old) => old.progress != progress;
 }

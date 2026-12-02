@@ -7,12 +7,11 @@ import '../app_state.dart';
 import '../main.dart';
 import '../scheduler.dart';
 import '../theme.dart';
-import '../ui.dart';
 import 'contacts_tab.dart';
 import 'followups_tab.dart';
 import 'home_tab.dart';
 import 'insights_tab.dart';
-import 'scan_screen.dart';
+import 'plans_screen.dart';
 
 /// The logged-in app: four tabs and the scan button in the middle of the bottom bar.
 class ShellScreen extends StatefulWidget {
@@ -69,7 +68,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
     if (_checking) return;
     _checking = true;
     try {
-      await Api.checkSession(widget.session);
+      _state.setPlan(await Api.checkSession(widget.session));
     } on SessionExpired catch (e) {
       if (!mounted) return;
       _state.forgetGoogle();
@@ -108,7 +107,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
             current: _tab,
             onTab: (i) => _go(i),
             onScan: () async {
-              final result = await openPage<String>(context, const ScanScreen());
+              final result = await openScanner(context);
               if (result == 'contacts') _go(1);
             },
           ),

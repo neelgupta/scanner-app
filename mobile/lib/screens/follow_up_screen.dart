@@ -11,8 +11,11 @@ import '../ui.dart';
 /// Follow up with one contact: an AI draft (from the note and tags) sent through WhatsApp or email.
 /// The phone's WhatsApp / mail app opens with the message ready; the user taps Send there.
 class FollowUpScreen extends StatefulWidget {
-  const FollowUpScreen({super.key, required this.contact});
+  const FollowUpScreen({super.key, required this.contact, this.channel});
   final Contact contact;
+
+  /// 'whatsapp' or 'email' to start on that channel (from the contact page's buttons).
+  final String? channel;
 
   @override
   State<FollowUpScreen> createState() => _FollowUpScreenState();
@@ -20,7 +23,7 @@ class FollowUpScreen extends StatefulWidget {
 
 class _FollowUpScreenState extends State<FollowUpScreen> {
   late Contact _contact = widget.contact;
-  late String _channel = _contact.phone == null && _contact.email != null ? 'email' : 'whatsapp';
+  late String _channel = widget.channel ?? (_contact.phone == null && _contact.email != null ? 'email' : 'whatsapp');
   final _message = TextEditingController();
   final _subject = TextEditingController();
   bool _drafting = false;
@@ -168,7 +171,10 @@ class _FollowUpScreenState extends State<FollowUpScreen> {
     );
     if (sent != true || !mounted) return;
     try {
-      _contact = await AppScope.read(context).updateContact(_contact, {'Status': 'Followed up'});
+      // Update the contact as saved in the sheet: the one passed in may carry the contact page's unsaved edits.
+      final s = AppScope.read(context);
+      final stored = s.contacts.where((c) => c.row == _contact.row && c.row > 0).firstOrNull ?? _contact;
+      _contact = await s.updateContact(stored, {'Status': 'Followed up'});
       if (mounted) {
         snack(context, '${_contact.title} marked as followed up.');
         Navigator.pop(context);

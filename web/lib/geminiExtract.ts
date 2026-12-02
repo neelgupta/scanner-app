@@ -4,6 +4,7 @@
  */
 import { ApiError, GoogleGenAI, type Part } from "@google/genai";
 import { z } from "zod";
+import { recordAi } from "./aiUsage";
 import { config } from "./config";
 import { CARD_RULES, ExtractionError, parseCard } from "./extractCommon";
 import { CardData } from "./schema";
@@ -71,10 +72,12 @@ export async function geminiJson(parts: Part[], schema: unknown, system?: string
   let lastError: unknown;
   let lastModel = config.geminiModels[0];
 
+  const images = parts.filter((p) => p.inlineData).length;
   for (const model of config.geminiModels) {
     const remaining = TOTAL_BUDGET_MS - (Date.now() - started);
     if (remaining < 5_000) break;
     lastModel = model;
+    const attemptStarted = Date.now();
     try {
       response = await ai.models.generateContent({
         model,
@@ -86,9 +89,21 @@ export async function geminiJson(parts: Part[], schema: unknown, system?: string
           httpOptions: { timeout: Math.min(ATTEMPT_TIMEOUT_MS, remaining), retryOptions: { attempts: 1 } },
         },
       });
+      const usage = response.usageMetadata;
+      recordAi({
+        provider: "gemini",
+        model: response.modelVersion ?? model,
+        images,
+        inputTokens: usage?.promptTokenCount ?? 0,
+        // Thinking tokens are billed as output.
+        outputTokens: (usage?.candidatesTokenCount ?? 0) + (usage?.thoughtsTokenCount ?? 0),
+        durationMs: Date.now() - attemptStarted,
+        ok: true,
+      });
       break;
     } catch (e) {
       lastError = e;
+      recordAi({ provider: "gemini", model, images, durationMs: Date.now() - attemptStarted, ok: false, error: (e as Error).message });
       const status = e instanceof ApiError ? e.status : "timeout/network";
       console.warn(`Gemini model ${model} failed (${status})${isTransient(e) ? ", trying next model" : ""}`);
       if (!isTransient(e)) throw toExtractionError(e, model);

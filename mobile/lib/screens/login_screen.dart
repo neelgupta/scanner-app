@@ -1,11 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
-import '../theme.dart';
+import 'auth_layout.dart';
+import 'register_screen.dart';
 import 'shell_screen.dart';
 import 'settings_screen.dart';
 
-/// Username + password given by the admin. There is no sign-up.
+/// Log in with a username (from signing up, or given by the admin), or create an account.
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key, this.message});
   final String? message;
@@ -53,84 +54,83 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Scaffold(
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
-          children: [
-            if (!ServerConfig.isBuiltIn)
-              Align(
-                alignment: Alignment.centerRight,
-                child: IconButton(
-                  tooltip: 'Server settings',
-                  icon: const Icon(Icons.settings_outlined),
-                  onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen())),
-                ),
-              ),
-            const SizedBox(height: 24),
-            Container(
-              padding: const EdgeInsets.all(22),
-              decoration: BoxDecoration(color: AppColors.navy, borderRadius: BorderRadius.circular(22)),
-              child: const Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('NOCARD',
-                      style: TextStyle(color: Color(0xFF93A8F5), fontWeight: FontWeight.w800, fontSize: 12, letterSpacing: 1.2)),
-                  SizedBox(height: 10),
-                  Text('Turn every handshake into a lead.',
-                      style: TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.w800, height: 1.2)),
-                ],
-              ),
+    return AuthLayout(
+      title: 'Welcome back',
+      subtitle: 'Log in with your username and password.',
+      pills: const [
+        HeaderPill(Icons.document_scanner_outlined, 'Scan cards'),
+        HeaderPill(Icons.auto_awesome_outlined, 'AI follow-ups'),
+        HeaderPill(Icons.table_chart_outlined, 'Google Sheets'),
+      ],
+      topRight: ServerConfig.isBuiltIn
+          ? null
+          : HeaderButton(
+              icon: Icons.settings_outlined,
+              tooltip: 'Server settings',
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen())),
             ),
-            const SizedBox(height: 28),
-            Text('Log in', style: theme.textTheme.headlineSmall),
-            const SizedBox(height: 4),
-            Text('Use the username and password you were given.', style: theme.textTheme.bodySmall?.copyWith(fontSize: 14)),
-            const SizedBox(height: 20),
-            TextField(
-              controller: _username,
-              autocorrect: false,
-              enableSuggestions: false,
-              textInputAction: TextInputAction.next,
-              autofillHints: const [AutofillHints.username],
-              decoration: const InputDecoration(labelText: 'Username', prefixIcon: Icon(Icons.person_outline)),
-            ),
-            const SizedBox(height: 14),
-            TextField(
-              controller: _password,
-              obscureText: !_showPassword,
-              autocorrect: false,
-              enableSuggestions: false,
-              textInputAction: TextInputAction.done,
-              autofillHints: const [AutofillHints.password],
-              onSubmitted: (_) => _busy ? null : _login(),
-              decoration: InputDecoration(
-                labelText: 'Password',
-                prefixIcon: const Icon(Icons.lock_outline),
-                suffixIcon: IconButton(
-                  tooltip: _showPassword ? 'Hide password' : 'Show password',
-                  icon: Icon(_showPassword ? Icons.visibility_off : Icons.visibility),
-                  onPressed: () => setState(() => _showPassword = !_showPassword),
-                ),
+      children: [
+        AutofillGroup(
+          child: Column(
+            children: [
+              TextField(
+                controller: _username,
+                autocorrect: false,
+                enableSuggestions: false,
+                textInputAction: TextInputAction.next,
+                autofillHints: const [AutofillHints.username],
+                decoration: const InputDecoration(labelText: 'Username', prefixIcon: Icon(Icons.alternate_email)),
               ),
-            ),
-            if (_error != null) ...[
               const SizedBox(height: 14),
-              Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
+              TextField(
+                controller: _password,
+                obscureText: !_showPassword,
+                autocorrect: false,
+                enableSuggestions: false,
+                textInputAction: TextInputAction.done,
+                autofillHints: const [AutofillHints.password],
+                onSubmitted: (_) => _busy ? null : _login(),
+                decoration: InputDecoration(
+                  labelText: 'Password',
+                  prefixIcon: const Icon(Icons.lock_outline),
+                  suffixIcon: IconButton(
+                    tooltip: _showPassword ? 'Hide password' : 'Show password',
+                    icon: Icon(_showPassword ? Icons.visibility_off : Icons.visibility),
+                    onPressed: () => setState(() => _showPassword = !_showPassword),
+                  ),
+                ),
+              ),
             ],
-            const SizedBox(height: 22),
-            FilledButton(
-              onPressed: _busy ? null : _login,
-              child: _busy
-                  ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))
-                  : const Text('Log in'),
+          ),
+        ),
+        if (_error != null) AuthError(_error!),
+        const SizedBox(height: 22),
+        FilledButton(
+          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(54)),
+          onPressed: _busy ? null : _login,
+          child: _busy
+              ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))
+              : const Text('Log in'),
+        ),
+        const SizedBox(height: 22),
+        Row(
+          children: [
+            const Expanded(child: Divider()),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Text('New to NoCard?', style: Theme.of(context).textTheme.bodySmall),
             ),
-            const SizedBox(height: 16),
-            Text("Don't have an account? Ask your admin.", textAlign: TextAlign.center, style: theme.textTheme.bodySmall),
+            const Expanded(child: Divider()),
           ],
         ),
-      ),
+        const SizedBox(height: 14),
+        OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+          onPressed: _busy ? null : () => Navigator.push(context, MaterialPageRoute(builder: (_) => const RegisterScreen())),
+          icon: const Icon(Icons.person_add_alt_1_outlined),
+          label: const Text('Create a free account'),
+        ),
+      ],
     );
   }
 }

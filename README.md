@@ -9,7 +9,7 @@ web/      Next.js app: admin panel (web) + API for the phone app (login, card re
 
 ## How it works
 
-- **The admin creates accounts** in the admin panel (`/admin`) or with `npm run users`. There's no sign-up. Users log in with the username and password you give them.
+- **Accounts:** users sign up in the app (10 free scans), or the admin creates them in the admin panel (`/admin`) or with `npm run users`.
 - **Each user connects their own Google account in the app**, once. The app then creates a **Card Scanner** sheet (tab **Cards**) and a **Card Scanner Photos** folder in *their* Drive, and writes to them directly from the phone.
 - **Limited Drive access.** The app uses Google's `drive.file` permission, so it can only see files it created, not the rest of the user's Drive.
 - **The server only reads cards.** It checks the login, sends the photo to Azure (or Gemini) and returns the fields. It never sees or stores anyone's sheet, photos or Google sign-in.
@@ -42,7 +42,6 @@ web/
     health/ app.apk/        status check and the Android app download
   lib/                      shared server code: users, sessions, card reading (Azure/Gemini), drafts, config
   scripts/                  command-line tools: users, extract, online
-  test/                     vitest tests (call the route handlers directly)
   instrumentation.ts        prints the startup message (which AI is in use, missing settings, users)
 ```
 
@@ -56,15 +55,15 @@ npm start                   # production server on port 8000 (or: npm run dev wh
 
 The paths the phone app uses (`/login`, `/me`, `/scan`, `/draft`, `/card`, `/app.apk`, `/health`) are unchanged.
 
-**Public address:** Tailscale Funnel forwards `https://card-scanner.tail3994d8.ts.net` to port 8000 (see `PUBLIC_URL` in `.env`). Alternatively, `npm run online` starts the server plus a Cloudflare tunnel: a temporary trycloudflare.com address, or a fixed one with `CLOUDFLARE_TUNNEL_TOKEN` + `PUBLIC_URL`.
+**Public address:** none during development: the server runs locally and the phone reaches it over USB or the same Wi-Fi (see *Running on a phone over USB*). `PUBLIC_URL` in `.env` is left empty. For going live: Tailscale Funnel (`https://card-scanner.tail3994d8.ts.net`, needs Tailscale installed and `tailscale funnel --bg 8000`) and set `PUBLIC_URL` to it. Alternatively, `npm run online` starts the server plus a Cloudflare tunnel: a temporary trycloudflare.com address, or a fixed one with `CLOUDFLARE_TUNNEL_TOKEN` + `PUBLIC_URL`.
 
 **On this computer** the server runs as a background service (`~/.config/systemd/user/card-scanner.service`, runs `next start -p 8000`). After changing code: `npm run build && systemctl --user restart card-scanner`.
 
 ### Admin panel
 
-Open `https://card-scanner.tail3994d8.ts.net/admin` (or `http://localhost:8000/admin`) and log in with the **admin** account. The sidebar has two pages:
+Open `http://localhost:8000/admin` (from another computer on the Wi-Fi: `http://192.168.1.60:8000/admin`) and log in with the **admin** account. The sidebar has two pages:
 
-- **Dashboard** (`/admin`): pick a date range (today, last 7 / 14 / 30 / 90 days, or a custom range up to 120 days back; it's kept in the address, e.g. `/admin?range=30d`). It shows app users, active users, scans and scans that couldn't be read, AI drafts, the busiest day, scans per day, per-user activity, and server status. **Export CSV** downloads the daily totals or the per-user activity for the chosen range (opens in Excel or Google Sheets). The server keeps **counts only** in `web/stats.json`, which is git-ignored; card details never leave each user's Google Sheet.
+- **Dashboard** (`/admin`): pick a date range (today, last 7 / 14 / 30 / 90 days, or a custom range up to 120 days back; it's kept in the address, e.g. `/admin?range=30d`). It shows app users, active users, scans and scans that couldn't be read, AI drafts, the busiest day, scans per day, per-user activity, and server status. **Export CSV** downloads the daily totals or the per-user activity for the chosen range (opens in Excel or Google Sheets). The server keeps **counts only** (in PostgreSQL); card details never leave each user's Google Sheet.
 - **Users** (`/admin/users`), where you can:
 - add a user (the password is generated and shown once, or set your own)
 - reset a password (this signs that user out on every phone)
@@ -87,10 +86,9 @@ npm run users -- add asha --name "Asha Patel"   # prints a generated password. G
 npm run users -- reset-password asha             # add --password "…" to choose it
 npm run users -- remove asha                    # locks them out immediately
 npm run users -- list
-npm run users -- push                           # after any change, when running on Cloud Run
 ```
 
-Passwords are stored only as scrypt hashes in `web/users.json`, which is git-ignored. A login lasts 30 days. Each user can do 60 scans per hour (`SCANS_PER_HOUR`).
+Passwords are stored only as scrypt hashes, in PostgreSQL (see *Data*). A login lasts 30 days. Each user can do 60 scans per hour (`SCANS_PER_HOUR`).
 
 ## 2. Google sign-in setup (one-time, Google Cloud Console)
 
@@ -107,6 +105,8 @@ Use project `saas-workshop-493407`:
 5. **Google Auth Platform → Audience.** While the app is in **Testing**, only the Google accounts listed under **Test users** (up to 100) can connect their Drive, so add each user's Google email there. To allow any Google account, click **Publish app**. With only `drive.file`, publishing needs no Google review.
 
 ## 3. Deploy to Google Cloud Run (permanent address)
+
+> **Out of date:** this still uploads `users.json`, but the server now keeps its data in PostgreSQL. Before deploying to Cloud Run, set up a hosted PostgreSQL (e.g. Cloud SQL) and pass its `DATABASE_URL` to the service.
 
 One-time setup:
 1. Link a billing account to the project. The free tier covers normal use.
@@ -145,17 +145,41 @@ To test against a local server instead, run `BACKEND_URL=http://<this-pc-ip>:800
    - **Home:** today's priorities.
    - **Contacts:** search and filter by Hot leads, Follow-up due or a tag.
    - **Follow-ups:** everyone not yet followed up.
-   - **Insights:** the weekly goal and suggested next actions.
+   - **Insights:** this week's hot leads, follow-ups and suggested next actions.
 
-   Tap a contact to call them, message them, change their status or tags, or edit the note. The account menu (tap your initials on Home) has **Open my Google Sheet**, **Weekly goal**, **Disconnect Google** and **Log out**.
+   Tap a contact to call them, message them, change their status or tags, or edit the note. The account menu (tap your initials on Home) has **My plan**, **Purchase history**, **My card**, **Open my Google Sheet**, **Disconnect Google** and **Log out**.
+
+## Data (PostgreSQL)
+
+Users, plans, payments, each user's scan allowance and the dashboard's usage counts are in PostgreSQL, at `DATABASE_URL` in `web/.env` (e.g. `postgres://postgres:password@localhost:5432/no-card`). Scanned cards are **not** stored on the server: they go to each user's own Google Sheet.
+
+- **Tables are created automatically** the first time the server (or a script) connects. Later schema changes go at the end of `MIGRATIONS` in `web/lib/db.ts` and apply on the next start.
+- **Tables:** `users`, `plans`, `accounts` (free scans used + current plan), `payments`, `settings`, `usage_users`, `usage_days`. Money is in paise (₹1 = 100).
+- **Moving from the old JSON files:** `npm run db:import` copies `users.json`, `billing.json` and `stats.json` into the database. It's safe to run again (it never overwrites rows already there).
+- **Back up** regularly, since this is payment data: `pg_dump "$DATABASE_URL" > nocard-$(date +%F).sql`
 
 ## Development
 
 ```bash
-cd web && npm test && npm run typecheck
-cd mobile && flutter analyze && flutter test
-cd mobile && flutter test test_preview --update-goldens   # renders the main screens to test_preview/out/*.png
+cd web && npm run typecheck        # there are no automated tests: test each feature by hand on the web and the phone
+cd mobile && flutter analyze
 ```
+
+### Running on a phone over USB (no APK to download)
+
+1. On the phone: **Settings → About phone → Version**, tap **Build number** 7 times. Then **Additional settings → Developer options → USB debugging** on. (realme/OPPO: also turn on **Disable permission monitoring** if installs fail.)
+2. Plug it in with USB mode **File transfer**, unlock it and tap **Allow** on the USB debugging prompt (tick **Always allow from this computer**).
+3. Start the server (`cd web && npm run dev`), then:
+
+```bash
+cd mobile && ./dev.sh             # installs and opens the app; r = hot reload, R = restart, q = quit
+cd mobile && ./dev.sh --release   # the real release build, installed over USB
+cd mobile && ./dev.sh --wifi      # talks to the server over Wi-Fi, so it keeps working unplugged
+```
+
+By default the app reaches this computer's server through the USB cable (`adb reverse`), so it needs no Wi-Fi or tunnel, but only connects while plugged in. With `--wifi` it uses this computer's Wi-Fi address instead (phone on the same Wi-Fi; rebuild if the address changes). To point it elsewhere: `BACKEND_URL=https://… ./dev.sh`.
+
+Builds from `dev.sh` are signed with the release key, so Google sign-in works and they install over the app from `build_release.sh` (data is kept).
 
 Flutter, Java 21, cloudflared and the Google Cloud CLI are installed in `~/development`. To use them in new terminals, add this to `~/.bashrc`:
 
@@ -165,13 +189,14 @@ export JAVA_HOME="$HOME/development/jdk-21"
 export ANDROID_HOME="$HOME/Android/Sdk"
 ```
 
-### Card reading (Azure, with Gemini as a fallback)
+### Card reading (Azure, OpenAI or Gemini)
 
-The server uses Azure when all five AZURE_* settings are filled in, and Google Gemini (`GEMINI_API_KEY`) otherwise. `EXTRACTOR=azure` or `EXTRACTOR=gemini` forces one. With Azure, each scan makes two calls:
-1. Azure AI Document Intelligence (`prebuilt-read`) reads the text from the photo.
-2. An Azure OpenAI deployment sorts that text into the fields.
+The server picks the first one that is set up (`EXTRACTOR=azure`, `EXTRACTOR=openai` or `EXTRACTOR=gemini` forces one):
+1. **Azure Document Intelligence + OpenAI:** `AZURE_DOCINTEL_ENDPOINT`, `AZURE_DOCINTEL_KEY` and `OPENAI_API_KEY`. Document Intelligence (`prebuilt-read`) reads the text, then OpenAI sorts it into the fields.
+2. **OpenAI alone:** `OPENAI_API_KEY` (a normal key from platform.openai.com). The photo goes straight to `OPENAI_MODEL` (default `gpt-4.1-mini`), with no separate OCR.
+3. **Google Gemini:** `GEMINI_API_KEY`.
 
-Settings in `web/.env`: `AZURE_DOCINTEL_ENDPOINT`, `AZURE_DOCINTEL_KEY`, `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_KEY`, `AZURE_OPENAI_DEPLOYMENT`. See `.env.example` for where to find each one. The startup message lists any that are missing.
+Follow-up drafts are written by OpenAI (or Gemini when that's the reader). The startup message says which reader is in use.
 
 To test on one photo: `npm run extract -- path/to/card.jpg`.
 

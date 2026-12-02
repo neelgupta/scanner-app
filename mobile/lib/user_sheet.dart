@@ -3,6 +3,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -230,6 +231,33 @@ class UserSheet {
   }
 
   // ---------- Photos ----------
+
+  final _photoCache = <String, Uint8List>{};
+
+  /// A card photo saved to Drive (by its link in the sheet), downloaded with the user's Google login.
+  /// Kept in memory, so opening the same contact again is instant.
+  Future<Uint8List> photo(String link) async {
+    final cached = _photoCache[link];
+    if (cached != null) return cached;
+    final id = RegExp(r'/d/([\w-]+)').firstMatch(link)?.group(1) ?? Uri.tryParse(link)?.queryParameters['id'];
+    if (id == null) throw GoogleApiException("This photo link isn't a Google Drive file.");
+    for (var attempt = 0; attempt < 2; attempt++) {
+      final token = await tokens(forceRefresh: attempt > 0);
+      final http.Response res;
+      try {
+        res = await _http
+            .get(Uri.parse('https://www.googleapis.com/drive/v3/files/$id?alt=media'), headers: {'Authorization': 'Bearer $token'})
+            .timeout(const Duration(seconds: 60));
+      } on Exception {
+        throw GoogleApiException("Couldn't reach Google. Check the phone's internet connection.");
+      }
+      if (res.statusCode == 401 && attempt == 0) continue;
+      if (res.statusCode == 404) throw GoogleApiException('This photo is no longer in Google Drive.', 404);
+      if (res.statusCode >= 400) throw GoogleApiException("Couldn't load the photo (${res.statusCode}).", res.statusCode);
+      return _photoCache[link] = res.bodyBytes;
+    }
+    throw GoogleApiException('Google sign-in expired. Reconnect Google Drive.', 401);
+  }
 
   Future<String> _photoFolder() async {
     await _loadIds();

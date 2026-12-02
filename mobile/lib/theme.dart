@@ -113,11 +113,11 @@ class Initials extends StatelessWidget {
       width: size,
       height: size,
       alignment: Alignment.center,
-      decoration: BoxDecoration(color: dark ? AppColors.navy : AppColors.primarySoft, shape: BoxShape.circle),
+      decoration: BoxDecoration(color: dark ? AppColors.navy : personTone(text).soft, shape: BoxShape.circle),
       child: Text(
         text,
         style: TextStyle(
-          color: dark ? Colors.white : AppColors.navy,
+          color: dark ? Colors.white : personTone(text).strong,
           fontWeight: FontWeight.w700,
           fontSize: size * 0.34,
         ),
@@ -127,18 +127,88 @@ class Initials extends StatelessWidget {
 }
 
 /// Small coloured status label (HOT, WARM, QUOTED…).
+/// A colour pair: a light background and a strong colour for text, icons and borders.
+class Tone {
+  const Tone(this.soft, this.strong);
+  final Color soft;
+  final Color strong;
+}
+
+const _red = Tone(Color(0xFFFDE8E8), Color(0xFFDC2626));
+const _amber = Tone(Color(0xFFFEF3C7), Color(0xFFB45309));
+const _green = Tone(AppColors.goodSoft, AppColors.good);
+const _purple = Tone(Color(0xFFF1E8FD), Color(0xFF7C3AED));
+const _slate = Tone(Color(0xFFEEF0F3), Color(0xFF64748B));
+const _blue = Tone(AppColors.primarySoft, AppColors.primary);
+const _teal = Tone(Color(0xFFDDF4F1), Color(0xFF0F766E));
+const _indigo = Tone(Color(0xFFE8EAFD), Color(0xFF4338CA));
+
+// Actions, in the colours people associate with them (used on the contact page, lists and follow-ups).
+const callTone = Tone(Color(0xFFDCFCE7), Color(0xFF16A34A)); // phone green
+const whatsappTone = Tone(Color(0xFFD9FBE6), Color(0xFF25D366)); // WhatsApp green
+const emailTone = Tone(Color(0xFFFDE8E7), Color(0xFFEA4335)); // mail red
+const followUpTone = Tone(Color(0xFFF1E8FD), Color(0xFF7C3AED)); // purple
+const aiTone = Tone(Color(0xFFF3E8FF), Color(0xFF9333EA)); // AI sparkle violet
+const blueTone = _blue;
+const greenTone = _green;
+const amberTone = _amber;
+const redTone = _red;
+
+/// A colour for a person's initials circle, always the same for the same name.
+Tone personTone(String text) =>
+    _personTones[text.toUpperCase().codeUnits.fold<int>(7, (h, c) => (h * 31 + c) & 0x7fffffff) % _personTones.length];
+
+const _personTones = [
+  Tone(Color(0xFFDBEAFE), Color(0xFF1D4ED8)), // blue
+  Tone(Color(0xFFDCFCE7), Color(0xFF15803D)), // green
+  Tone(Color(0xFFFFEDD5), Color(0xFFC2410C)), // orange
+  Tone(Color(0xFFF3E8FF), Color(0xFF7E22CE)), // purple
+  Tone(Color(0xFFFCE7F3), Color(0xFFBE185D)), // pink
+  Tone(Color(0xFFCCFBF1), Color(0xFF0F766E)), // teal
+  Tone(Color(0xFFFEF3C7), Color(0xFFA16207)), // amber
+  Tone(Color(0xFFE0E7FF), Color(0xFF4338CA)), // indigo
+];
+
+/// Each lead status has its own colour, used wherever it appears.
+Tone statusTone(String status) => switch (status) {
+  'New' => _blue,
+  'Hot' => _red,
+  'Warm' => _amber,
+  'Followed up' => _green,
+  'Quoted' => _purple,
+  'Cold' => _slate,
+  _ => _blue,
+};
+
+/// The built-in tags have colours that match their meaning; tags the user adds get one from a palette
+/// (always the same one for the same tag).
+Tone tagTone(String tag) => switch (tag) {
+  'Hot lead' => _red,
+  'Interested' => _green,
+  'Needs quote' => _purple,
+  'Commercial' => _teal,
+  'Distributor' => _indigo,
+  'Cold' => _slate,
+  _ => _customTones[tag.toLowerCase().codeUnits.fold<int>(0, (h, c) => (h * 31 + c) & 0x7fffffff) % _customTones.length],
+};
+
+const _customTones = [
+  Tone(Color(0xFFFCE7F3), Color(0xFFBE185D)), // pink
+  Tone(Color(0xFFE0F2FE), Color(0xFF0369A1)), // sky
+  Tone(Color(0xFFFFEDD5), Color(0xFFC2410C)), // orange
+  Tone(Color(0xFFECFCCB), Color(0xFF4D7C0F)), // lime
+  Tone(Color(0xFFF3E8FF), Color(0xFF9333EA)), // violet
+  Tone(Color(0xFFCCFBF1), Color(0xFF0F766E)), // teal
+];
+
 class StatusBadge extends StatelessWidget {
   const StatusBadge(this.status, {super.key});
   final String status;
 
   @override
   Widget build(BuildContext context) {
-    final (bg, fg) = switch (status) {
-      'Hot' => (AppColors.hotSoft, AppColors.hot),
-      'Quoted' || 'Followed up' => (AppColors.goodSoft, AppColors.good),
-      'Cold' => (const Color(0xFFEEF0F3), AppColors.muted),
-      _ => (AppColors.primarySoft, AppColors.primary),
-    };
+    final tone = statusTone(status);
+    final (bg, fg) = (tone.soft, tone.strong);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(8)),

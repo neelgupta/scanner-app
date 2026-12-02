@@ -3,7 +3,80 @@
 /** Shared by the admin pages: the API helper, the login token (this browser tab only) and the signed-in admin. */
 import { createContext, useContext } from "react";
 
-export type User = { username: string; name?: string; created: string; admin: boolean; lastSeen?: string | null };
+export type PlanStatus = {
+  state: "free" | "active" | "none";
+  reason?: "free_used" | "expired";
+  canScan: boolean;
+  /** On a plan and past its fair-use (soft) scan limit. They can still scan. */
+  limitReached: boolean;
+  scansLeft: number | null;
+  scansUsed: number;
+  scanLimit: number | null;
+  planName: string | null;
+  expiresAt: string | null;
+  freeScans: number;
+};
+export type User = {
+  username: string;
+  name?: string;
+  email?: string;
+  phone?: string;
+  created: string;
+  admin: boolean;
+  lastSeen?: string | null;
+  plan?: PlanStatus | null;
+};
+/** Prices are in paise. */
+export type AdminPlan = {
+  id: string;
+  name: string;
+  description: string | null;
+  price: number;
+  gstPercent: number;
+  gst: number;
+  total: number;
+  durationDays: number;
+  scanLimit: number | null;
+  features: string[];
+  active: boolean;
+  created: string;
+  subscribers: number;
+};
+export type Payment = {
+  id: string;
+  username: string;
+  planId: string;
+  planName: string;
+  amount: number;
+  gst: number;
+  total: number;
+  status: "created" | "paid" | "expired" | "failed";
+  providerPaymentId?: string;
+  created: string;
+  paidAt?: string;
+  /** GST invoice number (paid payments). */
+  invoiceNo?: string;
+  /** Signed link to the invoice PDF; null until the invoice details are set up. */
+  invoiceUrl?: string | null;
+};
+/** The seller's details printed on GST invoices. */
+export type InvoiceSettings = {
+  legalName?: string;
+  address?: string;
+  gstin?: string;
+  sac?: string;
+  email?: string;
+  phone?: string;
+  prefix: string;
+  ready: boolean;
+  state: { code: string; name: string } | null;
+};
+
+/** Paise → "₹3,999" or "₹4,718.82". */
+export function rupees(paise: number): string {
+  const r = paise / 100;
+  return `₹${r.toLocaleString("en-IN", { minimumFractionDigits: Number.isInteger(r) ? 0 : 2, maximumFractionDigits: 2 })}`;
+}
 export type Me = { username: string; name: string | null; admin: boolean };
 
 const TOKEN_KEY = "nocard.admin.token";

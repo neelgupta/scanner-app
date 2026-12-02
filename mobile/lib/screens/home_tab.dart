@@ -1,6 +1,7 @@
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../api.dart';
 import '../app_state.dart';
 import '../google_account.dart';
 import '../main.dart';
@@ -11,7 +12,8 @@ import '../user_sheet.dart';
 import 'contact_screen.dart';
 import 'follow_up_screen.dart';
 import 'my_card_screen.dart';
-import 'scan_screen.dart';
+import 'plans_screen.dart';
+import 'purchase_history_screen.dart';
 
 typedef GoToTab = void Function(int tab, {String? filter, bool focusSearch});
 
@@ -59,38 +61,68 @@ class HomeTab extends StatelessWidget {
             onTap: () => onGo(1, focusSearch: true),
             child: Row(
               children: [
-                const Icon(Icons.auto_awesome_outlined, color: AppColors.primary, size: 20),
+                Icon(Icons.auto_awesome_outlined, color: aiTone.strong, size: 20),
                 const SizedBox(width: 10),
-                Text('Search contacts, companies, notes…', style: theme.textTheme.bodyMedium?.copyWith(color: AppColors.muted)),
+                Text(
+                  'Search contacts, companies, notes…',
+                  style: theme.textTheme.bodyMedium?.copyWith(color: AppColors.muted),
+                ),
               ],
             ),
           ),
           const SizedBox(height: 16),
-          _Hero(onScan: () => openPage(context, const ScanScreen()), onQr: () => openPage(context, const MyCardScreen())),
+          _Hero(onScan: () => openScanner(context), onQr: () => openPage(context, const MyCardScreen())),
+          if (s.plan != null) _PlanStrip(plan: s.plan!),
           if (s.restoring)
-            const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()))
+            const Padding(
+              padding: EdgeInsets.all(32),
+              child: Center(child: CircularProgressIndicator()),
+            )
           else if (!s.connected)
             const Padding(padding: EdgeInsets.only(top: 16), child: ConnectGooglePanel())
           else ...[
             const SizedBox(height: 16),
             Row(
               children: [
-                _Stat(value: '${s.contacts.length}', label: 'Connections', onTap: () => onGo(1)),
+                _Stat(
+                  value: '${s.contacts.length}',
+                  label: 'Connections',
+                  icon: Icons.people_alt_rounded,
+                  tone: blueTone,
+                  onTap: () => onGo(1),
+                ),
                 const SizedBox(width: 10),
-                _Stat(value: '${due.length}', label: 'Follow-ups due', color: AppColors.hot, onTap: () => onGo(2)),
+                _Stat(
+                  value: '${due.length}',
+                  label: 'Follow-ups due',
+                  icon: Icons.schedule_rounded,
+                  tone: amberTone,
+                  onTap: () => onGo(2),
+                ),
                 const SizedBox(width: 10),
-                _Stat(value: '${s.savedThisWeek}', label: 'This week', color: AppColors.good, onTap: () => onGo(3)),
+                _Stat(
+                  value: '${s.savedThisWeek}',
+                  label: 'This week',
+                  icon: Icons.trending_up_rounded,
+                  tone: greenTone,
+                  onTap: () => onGo(3),
+                ),
               ],
             ),
             SectionHeader('Priority today', action: due.isEmpty ? null : 'See all', onAction: () => onGo(2)),
             if (s.loading && s.contacts.isEmpty)
-              const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()))
+              const Padding(
+                padding: EdgeInsets.all(24),
+                child: Center(child: CircularProgressIndicator()),
+              )
             else if (s.loadError != null && s.contacts.isEmpty)
               Panel(child: Text("Couldn't load your cards: ${s.loadError}"))
             else if (due.isEmpty)
               Panel(
                 child: Text(
-                  s.contacts.isEmpty ? 'No cards yet. Tap Scan a card to add your first contact.' : 'All caught up. No follow-ups due.',
+                  s.contacts.isEmpty
+                      ? 'No cards yet. Tap Scan a card to add your first contact.'
+                      : 'All caught up. No follow-ups due.',
                   style: theme.textTheme.bodyMedium?.copyWith(color: AppColors.muted),
                 ),
               )
@@ -108,6 +140,67 @@ class HomeTab extends StatelessWidget {
               ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+/// Under the hero: free scans left, or no scans left, or the plan ending soon.
+/// Nothing while a plan is running (its scan limit is soft, so it never runs low).
+class _PlanStrip extends StatelessWidget {
+  const _PlanStrip({required this.plan});
+  final PlanStatus plan;
+
+  @override
+  Widget build(BuildContext context) {
+    final left = plan.scansLeft;
+    final endsSoon = plan.expiresAt != null && plan.expiresAt!.difference(DateTime.now()).inDays < 15;
+    final String text;
+    var warn = false;
+    if (!plan.canScan) {
+      text = plan.blockedMessage;
+      warn = true;
+    } else if (plan.onFree) {
+      text = '$left of ${plan.freeScans} free scans left';
+      warn = (left ?? 0) <= 3;
+    } else if (endsSoon) {
+      text = 'Your plan ends on ${longDate(plan.expiresAt!)}';
+      warn = true;
+    } else {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Panel(
+        color: warn ? AppColors.hotSoft : AppColors.primarySoft,
+        padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
+        onTap: () => openPage<void>(context, const PlansScreen()),
+        child: Row(
+          children: [
+            Icon(
+              warn ? Icons.error_outline_rounded : Icons.bolt_rounded,
+              color: warn ? AppColors.hot : AppColors.primary,
+              size: 20,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(text, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+            ),
+            Text(
+              plan.canScan && plan.onPlan
+                  ? 'Renew'
+                  : plan.canScan
+                  ? 'See plans'
+                  : 'Buy a plan',
+              style: TextStyle(
+                color: warn ? AppColors.hot : AppColors.primary,
+                fontWeight: FontWeight.w800,
+                fontSize: 13.5,
+              ),
+            ),
+            Icon(Icons.chevron_right_rounded, color: warn ? AppColors.hot : AppColors.primary),
+          ],
+        ),
       ),
     );
   }
@@ -196,8 +289,15 @@ class _Hero extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('NOCARD',
-                    style: TextStyle(color: Color(0xFF93A8F5), fontWeight: FontWeight.w800, fontSize: 12, letterSpacing: 1.2)),
+                const Text(
+                  'NOCARD',
+                  style: TextStyle(
+                    color: Color(0xFF93A8F5),
+                    fontWeight: FontWeight.w800,
+                    fontSize: 12,
+                    letterSpacing: 1.2,
+                  ),
+                ),
                 const SizedBox(height: 10),
                 const Text(
                   'Turn every handshake into a lead.',
@@ -242,10 +342,11 @@ class _Hero extends StatelessWidget {
 }
 
 class _Stat extends StatelessWidget {
-  const _Stat({required this.value, required this.label, this.color = AppColors.text, this.onTap});
+  const _Stat({required this.value, required this.label, required this.icon, required this.tone, this.onTap});
   final String value;
   final String label;
-  final Color color;
+  final IconData icon;
+  final Tone tone;
   final VoidCallback? onTap;
 
   @override
@@ -253,11 +354,17 @@ class _Stat extends StatelessWidget {
     return Expanded(
       child: Panel(
         onTap: onTap,
+        color: tone.soft,
         padding: const EdgeInsets.fromLTRB(14, 14, 10, 14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(value, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: color)),
+            Icon(icon, size: 20, color: tone.strong),
+            const SizedBox(height: 6),
+            Text(
+              value,
+              style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: tone.strong),
+            ),
             const SizedBox(height: 4),
             Text(label, style: Theme.of(context).textTheme.bodySmall, maxLines: 1, overflow: TextOverflow.ellipsis),
           ],
@@ -290,14 +397,23 @@ class _PriorityRow extends StatelessWidget {
                   Row(
                     children: [
                       Flexible(
-                        child: Text(c.title,
-                            style: Theme.of(context).textTheme.titleMedium, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        child: Text(
+                          c.title,
+                          style: Theme.of(context).textTheme.titleMedium,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                       if (c.isHot) ...[const SizedBox(width: 8), const StatusBadge('Hot')],
                     ],
                   ),
                   if (sub.isNotEmpty)
-                    Text(sub, style: Theme.of(context).textTheme.bodySmall, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    Text(
+                      sub,
+                      style: Theme.of(context).textTheme.bodySmall,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                 ],
               ),
             ),
@@ -305,11 +421,11 @@ class _PriorityRow extends StatelessWidget {
             IconButton.filled(
               tooltip: 'Follow up',
               style: IconButton.styleFrom(
-                backgroundColor: AppColors.primary,
+                backgroundColor: followUpTone.strong,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
               ),
               onPressed: () => openPage(context, FollowUpScreen(contact: c)),
-              icon: const Icon(Icons.send_rounded, color: Colors.white, size: 20),
+              icon: const Icon(Icons.schedule_send_rounded, color: Colors.white, size: 20),
             ),
           ],
         ),
@@ -394,81 +510,101 @@ Future<void> openMySheet(BuildContext context) async {
   }
 }
 
-/// Account menu: sheet, Google connection, weekly goal, log out.
+String _planLine(PlanStatus p) {
+  if (!p.canScan) return 'No scans left';
+  if (p.onFree) return 'Free · ${p.scansLeft} of ${p.freeScans} scans left';
+  return [
+    p.planName ?? 'Plan',
+    'Unlimited scans',
+    if (p.expiresAt != null) 'till ${longDate(p.expiresAt!)}',
+  ].join(' · ');
+}
+
+/// Account menu: plan, purchases, card, sheet, Google connection, log out.
 Future<void> showAccountSheet(BuildContext context) {
   final s = AppScope.read(context);
   return showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
+    // Tall enough for every option; scrolls on small screens instead of overflowing.
+    isScrollControlled: true,
     builder: (sheetContext) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ListTile(
-            leading: Initials(_initials(s.session.displayName), dark: true, size: 40),
-            title: Text(s.session.displayName, style: const TextStyle(fontWeight: FontWeight.w700)),
-            subtitle: Text(s.googleEmail == null ? 'Google Drive not connected' : 'Google: ${s.googleEmail}'),
-          ),
-          const Divider(),
-          ListTile(
-            leading: const Icon(Icons.qr_code_2),
-            title: const Text('My card'),
-            onTap: () {
-              Navigator.pop(sheetContext);
-              openPage(context, const MyCardScreen());
-            },
-          ),
-          if (s.connected)
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
             ListTile(
-              leading: const Icon(Icons.table_chart_outlined),
-              title: const Text('Open my Google Sheet'),
+              leading: Initials(_initials(s.session.displayName), dark: true, size: 40),
+              title: Text(s.session.displayName, style: const TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: Text(s.googleEmail == null ? 'Google Drive not connected' : 'Google: ${s.googleEmail}'),
+            ),
+            const Divider(),
+            ListTile(
+              leading: const Icon(Icons.workspace_premium_outlined),
+              title: const Text('My plan'),
+              subtitle: s.plan == null ? null : Text(_planLine(s.plan!)),
               onTap: () {
                 Navigator.pop(sheetContext);
-                openMySheet(context);
+                openPage<void>(context, const PlansScreen());
               },
             ),
-          ListTile(
-            leading: const Icon(Icons.flag_outlined),
-            title: const Text('Weekly goal'),
-            trailing: Text('${s.weeklyGoal} contacts'),
-            onTap: () async {
-              Navigator.pop(sheetContext);
-              final v = await askText(context, title: 'New contacts per week', initial: '${s.weeklyGoal}');
-              final n = int.tryParse(v ?? '');
-              if (n != null && n > 0) await s.setWeeklyGoal(n);
-            },
-          ),
-          if (s.connected)
             ListTile(
-              leading: const Icon(Icons.link_off),
-              title: const Text('Disconnect Google'),
-              onTap: () async {
+              leading: const Icon(Icons.receipt_long_outlined),
+              title: const Text('Purchase history'),
+              onTap: () {
                 Navigator.pop(sheetContext);
-                final ok = await showDialog<bool>(
-                  context: context,
-                  builder: (c) => AlertDialog(
-                    title: const Text('Disconnect Google?'),
-                    content: Text('Your sheet and photos stay in ${s.googleEmail}. You can connect again later.'),
-                    actions: [
-                      TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-                      TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Disconnect')),
-                    ],
-                  ),
-                );
-                if (ok == true) await s.disconnectGoogle();
+                openPage<void>(context, const PurchaseHistoryScreen());
               },
             ),
-          ListTile(
-            leading: const Icon(Icons.logout),
-            title: const Text('Log out'),
-            onTap: () {
-              Navigator.pop(sheetContext);
-              s.forgetGoogle();
-              goToLogin(context);
-            },
-          ),
-          const SizedBox(height: 8),
-        ],
+            ListTile(
+              leading: const Icon(Icons.qr_code_2),
+              title: const Text('My card'),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                openPage(context, const MyCardScreen());
+              },
+            ),
+            if (s.connected)
+              ListTile(
+                leading: const Icon(Icons.table_chart_outlined),
+                title: const Text('Open my Google Sheet'),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  openMySheet(context);
+                },
+              ),
+            if (s.connected)
+              ListTile(
+                leading: const Icon(Icons.link_off),
+                title: const Text('Disconnect Google'),
+                onTap: () async {
+                  Navigator.pop(sheetContext);
+                  final ok = await showDialog<bool>(
+                    context: context,
+                    builder: (c) => AlertDialog(
+                      title: const Text('Disconnect Google?'),
+                      content: Text('Your sheet and photos stay in ${s.googleEmail}. You can connect again later.'),
+                      actions: [
+                        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+                        TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Disconnect')),
+                      ],
+                    ),
+                  );
+                  if (ok == true) await s.disconnectGoogle();
+                },
+              ),
+            ListTile(
+              leading: const Icon(Icons.logout),
+              title: const Text('Log out'),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                s.forgetGoogle();
+                goToLogin(context);
+              },
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
       ),
     ),
   );

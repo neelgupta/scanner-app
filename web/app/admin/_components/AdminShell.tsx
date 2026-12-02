@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * The admin panel frame: login screen until an admin is signed in, then a sidebar (Dashboard, Users)
- * beside the current page. Pages: /admin (dashboard) and /admin/users.
+ * The admin panel frame: login screen until an admin is signed in, then a sidebar (Dashboard, Users, AI usage, Plans)
+ * beside the current page. Pages: /admin (dashboard), /admin/users and /admin/plans.
  */
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -15,6 +15,16 @@ const NAV = [
     href: "/admin/users",
     label: "Users",
     icon: "M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5s-3 1.34-3 3 1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5C15 14.17 10.33 13 8 13zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z",
+  },
+  {
+    href: "/admin/ai",
+    label: "AI usage",
+    icon: "M19 9l1.25-2.75L23 5l-2.75-1.25L19 1l-1.25 2.75L15 5l2.75 1.25L19 9zm-7.5.5L9 4 6.5 9.5 1 12l5.5 2.5L9 20l2.5-5.5L17 12l-5.5-2.5zM19 15l-1.25 2.75L15 19l2.75 1.25L19 23l1.25-2.75L23 19l-2.75-1.25L19 15z",
+  },
+  {
+    href: "/admin/plans",
+    label: "Plans",
+    icon: "M20 4H4c-1.11 0-1.99.89-1.99 2L2 18c0 1.11.89 2 2 2h16c1.11 0 2-.89 2-2V6c0-1.11-.89-2-2-2zm0 14H4v-6h16v6zm0-10H4V6h16v2z",
   },
 ];
 

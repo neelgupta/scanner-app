@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
+import '../ui.dart';
 
 /// Development builds only: the server address. Release builds have it built in.
 class SettingsScreen extends StatefulWidget {
@@ -27,18 +28,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _saveAndTest() async {
-    final messenger = ScaffoldMessenger.of(context);
     if (!RegExp(r'^https?://.+').hasMatch(_url.text.trim())) {
-      messenger.showSnackBar(const SnackBar(content: Text('It should look like http://192.168.1.20:8000')));
+      snack(context, 'It should look like http://192.168.1.20:8000', kind: Toast.error);
       return;
     }
     setState(() => _busy = true);
     await ServerConfig.setUrl(_url.text);
     try {
       await Api.checkServer();
-      messenger.showSnackBar(const SnackBar(content: Text('Connected to the server.')));
+      if (mounted) snack(context, 'Connected to the server.');
     } on ApiException catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+      if (mounted) snack(context, e.message, kind: Toast.error);
     } finally {
       if (mounted) setState(() => _busy = false);
     }

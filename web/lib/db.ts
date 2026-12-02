@@ -1,0 +1,240 @@
+/**
+ * PostgreSQL: user accounts, plans, payments, each user's scan allowance, and usage counts for the dashboard.
+ * Connection: DATABASE_URL in .env (postgres://user:password@localhost:5432/dbname).
+ * Tables are created (and later changes applied) automatically on first use: see MIGRATIONS.
+ * Scanned cards are not stored here; they go to each user's own Google Sheet.
+ */
+import pg from "pg";
+
+export type Row = Record<string, any>;
+
+/** Runs one query; the stores use this for everything. */
+export interface Sql {
+  query<T extends Row = Row>(text: string, params?: unknown[]): Promise<T[]>;
+}
+
+export interface Db extends Sql {
+  /** Runs fn in one transaction: all of it is saved, or none of it (on any error). */
+  tx<T>(fn: (q: Sql) => Promise<T>): Promise<T>;
+  end(): Promise<void>;
+}
+
+/**
+ * Schema changes, applied in order, each exactly once (recorded in schema_migrations).
+ * Never edit one that has run on a real database: add a new one at the end.
+ */
+export const MIGRATIONS: string[] = [
+  `
+  create table users (
+    username text primary key,
+    name text,
+    email text,
+    phone text,
+    admin boolean not null default false,
+    salt text not null,
+    hash text not null,
+    created timestamptz not null default now(),
+    password_changed timestamptz
+  );
+
+  create table settings (
+    key text primary key,
+    value jsonb not null
+  );
+  insert into settings (key, value) values ('stats_since', to_jsonb(now()));
+
+  create table plans (
+    id text primary key,
+    name text not null,
+    description text,
+    price integer not null check (price >= 0),          -- before GST, in paise (₹1 = 100)
+    gst_percent double precision not null,
+    duration_days integer not null check (duration_days > 0),
+    scan_limit integer,                                  -- soft (fair use); null = none
+    features jsonb not null default '[]',
+    active boolean not null default true,
+    created timestamptz not null default now(),
+    updated timestamptz not null default now()
+  );
+
+  -- Each user's allowance: free scans used, and their plan (plan_id null = none).
+  create table accounts (
+    username text primary key,
+    free_used integer not null default 0,
+    plan_id text,
+    plan_name text,
+    started_at timestamptz,
+    expires_at timestamptz,
+    scan_limit integer,
+    scans_used integer not null default 0,
+    source text check (source in ('payment', 'admin'))
+  );
+
+  -- Kept when a user or plan is removed, for the accounts.
+  create table payments (
+    id text primary key,
+    username text not null,
+    plan_id text not null,
+    plan_name text not null,
+    amount integer not null,                             -- paise, before GST
+    gst integer not null,
+    total integer not null,
+    status text not null check (status in ('created', 'paid', 'expired', 'failed')),
+    provider text not null,
+    link_id text,
+    link_url text,
+    provider_payment_id text,
+    created timestamptz not null default now(),
+    paid_at timestamptz
+  );
+  create index payments_by_user on payments (username, created desc);
+
+  create table usage_users (
+    username text primary key,
+    last_seen timestamptz,
+    last_login timestamptz,
+    last_scan timestamptz,
+    total_scans integer not null default 0
+  );
+
+  create table usage_days (
+    username text not null,
+    day date not null,                                   -- the server's local calendar date
+    scans integer not null default 0,
+    scan_errors integer not null default 0,
+    drafts integer not null default 0,
+    logins integer not null default 0,
+    requests integer not null default 0,
+    primary key (username, day)
+  );
+  `,
+  // 2: GST tax invoices. Numbers run in sequence per financial year (April–March, India time), e.g. NC/26-27/0001,
+  // and are given when a payment is confirmed. Payments already paid get theirs now, in the order they were paid.
+  `
+  alter table payments add column gst_percent double precision;
+  alter table payments add column invoice_no text unique;
+  -- The seller's and buyer's details as printed, fixed when the invoice is first issued.
+  alter table payments add column invoice jsonb;
+  update payments set gst_percent = round(gst::numeric * 100 / nullif(amount, 0), 2)::double precision;
+
+  create table invoice_counters (
+    fy text primary key,                                 -- "26-27"
+    last integer not null
+  );
+
+  with p as (
+    select id, paid_at, (paid_at at time zone 'UTC') + interval '330 minutes' as ist from payments where status = 'paid'
+  ), f as (
+    select id, paid_at,
+      case when extract(month from ist) >= 4 then extract(year from ist)::int else extract(year from ist)::int - 1 end as s
+    from p
+  ), n as (
+    select id, lpad((s % 100)::text, 2, '0') || '-' || lpad(((s + 1) % 100)::text, 2, '0') as fy,
+      row_number() over (partition by s order by paid_at, id) as k
+    from f
+  )
+  update payments set invoice_no = 'NC/' || n.fy || '/' || lpad(n.k::text, 4, '0') from n where payments.id = n.id;
+
+  insert into invoice_counters (fy, last)
+    select split_part(invoice_no, '/', 2), count(*) from payments where invoice_no is not null group by 1;
+  `,
+  // 3: every AI call (OCR, OpenAI, Gemini): who, what for, which model, how much, how long, cost. See lib/aiUsage.ts.
+  `
+  create table ai_usage (
+    id bigserial primary key,
+    at timestamptz not null default now(),
+    username text,                                       -- null when not from a logged-in request
+    purpose text not null,                               -- 'scan' or 'draft'
+    provider text not null,                              -- 'azure-ocr', 'openai', 'gemini'
+    model text not null,
+    pages integer not null default 0,                    -- OCR pages
+    images integer not null default 0,                   -- photos sent to the model
+    input_tokens integer not null default 0,
+    output_tokens integer not null default 0,
+    duration_ms integer not null,
+    ok boolean not null,
+    error text,
+    cost_usd double precision                            -- estimate from the price list; null if unknown
+  );
+  create index ai_usage_at on ai_usage (at);
+  create index ai_usage_user on ai_usage (username, at);
+  `,
+];
+
+/** Applies the migrations that haven't run yet. Safe if two servers start at once (advisory lock). */
+async function migrate(db: Omit<Db, "end">) {
+  await db.tx(async (q) => {
+    await q.query("select pg_advisory_xact_lock(727274)");
+    await q.query("create table if not exists schema_migrations (version integer primary key, applied timestamptz not null default now())");
+    const [{ v }] = await q.query<{ v: number }>("select coalesce(max(version), 0)::int as v from schema_migrations");
+    for (let i = v; i < MIGRATIONS.length; i++) {
+      await q.query(MIGRATIONS[i]);
+      await q.query("insert into schema_migrations (version) values ($1)", [i + 1]);
+    }
+  });
+}
+
+/** Wraps a raw connection so the first query brings the tables up to date. */
+export function withMigrations(raw: Db): Db {
+  let ready: Promise<void> | null = null;
+  const ensure = () =>
+    (ready ??= migrate(raw).catch((e) => {
+      ready = null; // try again on the next request (e.g. Postgres wasn't up yet)
+      throw e;
+    }));
+  return {
+    async query(text, params) {
+      await ensure();
+      return raw.query(text, params);
+    },
+    async tx(fn) {
+      await ensure();
+      return raw.tx(fn);
+    },
+    end: () => raw.end(),
+  };
+}
+
+/** A connection pool to DATABASE_URL. Nothing connects until the first query. */
+export function postgres(url: string): Db {
+  let pool: pg.Pool | null = null;
+  const get = () => {
+    if (!url) throw new Error("DATABASE_URL is not set in web/.env (e.g. postgres://user:password@localhost:5432/nocard).");
+    if (!pool) {
+      pool = new pg.Pool({ connectionString: url, max: 10 });
+      // A dropped idle connection must not crash the server; the pool replaces it.
+      pool.on("error", (e) => console.warn(`Database connection lost: ${e.message}`));
+    }
+    return pool;
+  };
+  return withMigrations({
+    async query(text, params) {
+      return (await get().query(text, params as unknown[])).rows;
+    },
+    async tx(fn) {
+      const client = await get().connect();
+      try {
+        await client.query("begin");
+        const result = await fn({ query: async (text, params) => (await client.query(text, params as unknown[])).rows });
+        await client.query("commit");
+        return result;
+      } catch (e) {
+        await client.query("rollback").catch(() => {});
+        throw e;
+      } finally {
+        client.release();
+      }
+    },
+    async end() {
+      await pool?.end();
+      pool = null;
+    },
+  });
+}
+
+/** Postgres returns timestamps as Date; the app passes ISO strings around. */
+export const iso = (v: unknown): string => (v instanceof Date ? v.toISOString() : String(v));
+export const isoOrUndef = (v: unknown): string | undefined => (v == null ? undefined : iso(v));
+
+/** Postgres error code for a duplicate key. */
+export const isDuplicate = (e: unknown) => (e as { code?: string })?.code === "23505";
