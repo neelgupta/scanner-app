@@ -5,7 +5,9 @@
  * Card contents aren't shown: they stay in the user's own Google Sheet.
  */
 import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
+import { DEFAULT_RANGE, DateFilter, longDay, rangeFromParams } from "./DateRange";
 import { Avatar } from "./UsersView";
 import { type Payment, type PlanStatus, Expired, api, fmtDate, rupees, timeAgo, useAdmin } from "./client";
 
@@ -45,7 +47,7 @@ type Detail = {
     lastLogin: string | null;
     lastScan: string | null;
     totalScans: number;
-    last30: { scans: number; scanErrors: number; drafts: number; logins: number };
+    inRange: { scans: number; scanErrors: number; drafts: number; logins: number };
     days: Day[];
   };
   plan: {
@@ -61,6 +63,7 @@ type Detail = {
     usdToInr: number;
   };
   payments: (Payment & { invoiceUrl: string | null })[];
+  range: { from: string; to: string; earliest: string; days: number };
 };
 
 const PROVIDER: Record<string, string> = { "azure-ocr": "Azure OCR", openai: "OpenAI", gemini: "Google Gemini" };
@@ -71,17 +74,44 @@ const shortDay = (date: string) => new Date(`${date}T00:00:00`).toLocaleDateStri
 
 export default function UserDetailView({ username }: { username: string }) {
   const { onExpired } = useAdmin();
+  const router = useRouter();
+  const pathname = usePathname();
+  const params = useSearchParams();
+  const range = rangeFromParams(new URLSearchParams(params.toString()));
+  const provider = params.get("provider") ?? "";
+  const purpose = params.get("purpose") ?? "";
+  const status = params.get("status") ?? "";
   const [data, setData] = useState<Detail | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  /** Filters live in the address, so a filtered view can be bookmarked. */
+  const setParams = (changes: Record<string, string | null>) => {
+    const q = new URLSearchParams(params.toString());
+    for (const [k, v] of Object.entries(changes)) {
+      if (!v) q.delete(k);
+      else q.set(k, v);
+    }
+    if (q.get("range") === DEFAULT_RANGE) q.delete("range");
+    const qs = q.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  };
+  const setRange = (next: { key: string; from?: string; to?: string }) =>
+    next.key === "custom"
+      ? setParams({ range: "custom", from: next.from!, to: next.to! })
+      : setParams({ range: next.key, from: null, to: null });
+
   const load = useCallback(async () => {
     try {
-      setData(await api<Detail>("GET", `/admin/api/users/${encodeURIComponent(username)}`));
+      const q = new URLSearchParams({ from: range.from, to: range.to });
+      if (provider) q.set("provider", provider);
+      if (purpose) q.set("purpose", purpose);
+      if (status) q.set("status", status);
+      setData(await api<Detail>("GET", `/admin/api/users/${encodeURIComponent(username)}?${q}`));
     } catch (e) {
       if (e instanceof Expired) onExpired(e.message);
       else setError((e as Error).message);
     }
-  }, [onExpired, username]);
+  }, [onExpired, username, range.from, range.to, provider, purpose, status]);
 
   useEffect(() => {
     load();
@@ -153,14 +183,45 @@ export default function UserDetailView({ username }: { username: string }) {
         </div>
       </div>
 
+      {/* Filters */}
+      <div className="toolbar ai-toolbar">
+        <DateFilter range={range} earliest={data.range.earliest} onChange={setRange} />
+        <span className="muted range-text">
+          {data.range.from === data.range.to ? longDay(data.range.from) : `${longDay(data.range.from)} – ${longDay(data.range.to)}`}
+        </span>
+        <select value={provider} onChange={(e) => setParams({ provider: e.target.value || null })} aria-label="AI service">
+          <option value="">All AI services</option>
+          <option value="azure-ocr">Azure OCR</option>
+          <option value="openai">OpenAI</option>
+          <option value="gemini">Google Gemini</option>
+        </select>
+        <select value={purpose} onChange={(e) => setParams({ purpose: e.target.value || null })} aria-label="AI purpose">
+          <option value="">All AI purposes</option>
+          <option value="scan">Card scans</option>
+          <option value="draft">Follow-up drafts</option>
+        </select>
+        <select value={status} onChange={(e) => setParams({ status: e.target.value || null })} aria-label="Payment status">
+          <option value="">All payments</option>
+          <option value="paid">Paid</option>
+          <option value="created">Waiting</option>
+          <option value="expired">Not paid</option>
+          <option value="failed">Failed</option>
+        </select>
+        {(provider || purpose || status || params.get("range")) && (
+          <button className="link" onClick={() => setParams({ provider: null, purpose: null, status: null, range: null, from: null, to: null })}>
+            Clear filters
+          </button>
+        )}
+      </div>
+
       {/* Numbers */}
       <div className="tiles">
         <Tile label="Cards scanned" value={n(a.totalScans)} sub={a.lastScan ? `last ${timeAgo(a.lastScan)}` : "none yet"} />
-        <Tile label="Scans · 30 days" value={n(a.last30.scans)} sub={a.last30.scanErrors ? `${n(a.last30.scanErrors)} couldn't be read` : undefined} />
-        <Tile label="Drafts · 30 days" value={n(a.last30.drafts)} />
-        <Tile label="Logins · 30 days" value={n(a.last30.logins)} />
-        <Tile label="AI cost" value={inr(ai.totals.cost)} sub={`${n(ai.totals.calls)} calls since they joined`} />
-        <Tile label="Paid" value={rupees(paid.reduce((s, p) => s + p.total, 0))} sub={`${paid.length} ${paid.length === 1 ? "purchase" : "purchases"}`} />
+        <Tile label="Scans" value={n(a.inRange.scans)} sub={a.inRange.scanErrors ? `${n(a.inRange.scanErrors)} couldn't be read` : range.label} />
+        <Tile label="Drafts" value={n(a.inRange.drafts)} sub={range.label} />
+        <Tile label="Logins" value={n(a.inRange.logins)} sub={range.label} />
+        <Tile label="AI cost" value={inr(ai.totals.cost)} sub={`${n(ai.totals.calls)} calls · ${range.label}`} />
+        <Tile label="Paid" value={rupees(paid.reduce((s, p) => s + p.total, 0))} sub={`${paid.length} ${paid.length === 1 ? "purchase" : "purchases"} · ${range.label}`} />
       </div>
 
       <div className="ai-grid">
@@ -205,8 +266,8 @@ export default function UserDetailView({ username }: { username: string }) {
 
         {/* Activity */}
         <div className="card">
-          <h2>Scans · last 30 days</h2>
-          <div className="mini-chart" role="img" aria-label={`Scans per day, last 30 days: ${a.last30.scans} in total`}>
+          <h2>Scans per day</h2>
+          <div className="mini-chart" role="img" aria-label={`Scans per day, ${range.label}: ${a.inRange.scans} in total`}>
             {a.days.map((d) => (
               <div key={d.date} className="mini-bar-col" title={`${shortDay(d.date)}: ${d.scans} scans, ${d.drafts} drafts, ${d.logins} logins`}>
                 <span className="mini-bar" style={{ height: `${d.scans ? Math.max(6, (d.scans / maxScans) * 100) : 0}%` }} />
@@ -215,7 +276,7 @@ export default function UserDetailView({ username }: { username: string }) {
           </div>
           <div className="mini-axis muted">
             <span>{shortDay(a.days[0].date)}</span>
-            <span>Today</span>
+            <span>{a.days.length > 1 ? shortDay(a.days[a.days.length - 1].date) : ""}</span>
           </div>
         </div>
       </div>
@@ -228,12 +289,12 @@ export default function UserDetailView({ username }: { username: string }) {
             <p className="muted">
               {n(ai.totals.calls)} calls · {n(ai.totals.input_tokens + ai.totals.output_tokens)} tokens · {n(ai.totals.pages)} OCR pages ·{" "}
               {ai.totals.errors ? <span className="bad">{n(ai.totals.errors)} failed</span> : "none failed"} ·{" "}
-              <Link href={`/admin/ai?user=${encodeURIComponent(u.id)}&range=90d`}>See on AI usage</Link>
+              <Link href={`/admin/ai?user=${encodeURIComponent(u.id)}&range=custom&from=${data.range.from}&to=${data.range.to}`}>See on AI usage</Link>
             </p>
           </div>
         </div>
         {ai.totals.calls === 0 ? (
-          <p className="muted pad">No AI calls yet.</p>
+          <p className="muted pad">No AI calls in this range{provider || purpose ? " for these filters" : ""}.</p>
         ) : (
           <>
             <table className="compact">
@@ -307,7 +368,7 @@ export default function UserDetailView({ username }: { username: string }) {
           <h2>Payments</h2>
         </div>
         {payments.length === 0 ? (
-          <p className="muted pad">No payments yet.</p>
+          <p className="muted pad">No payments in this range{status ? " with this status" : ""}.</p>
         ) : (
           <table className="compact">
             <thead>

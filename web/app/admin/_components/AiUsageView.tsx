@@ -4,6 +4,7 @@
  * AI usage: every call the server made to an AI service (Azure OCR, OpenAI, Gemini) in a date range:
  * cost, who used it, for what, which model, how much (pages, photos, tokens), how long it took and failures.
  */
+import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { Expired, api, timeAgo, useAdmin } from "./client";
@@ -300,7 +301,7 @@ export default function AiUsageView() {
             <div className="card-head">
               <div>
                 <h2>By user</h2>
-                <p className="muted">Click a user to see only their calls.</p>
+                <p className="muted">Click a name to open their details.</p>
               </div>
             </div>
             <table className="compact">
@@ -320,12 +321,12 @@ export default function AiUsageView() {
                 {data.byUser.map((u) => (
                   <tr key={u.user_id ?? `name:${u.username ?? "-"}`}>
                     <td>
-                      {u.user_id ? (
-                        <button className="link user-link" onClick={() => setParams({ user: u.user_id })}>
+                      {u.username ? (
+                        <Link href={`/admin/users/${encodeURIComponent(u.username)}`} className="user-link" title="Open their details">
                           {u.username}
-                        </button>
+                        </Link>
                       ) : (
-                        <span className="muted">{u.username ?? "(no user)"}</span>
+                        <span className="muted">(no user)</span>
                       )}
                       {u.removed && <span className="muted"> (removed)</span>}
                     </td>

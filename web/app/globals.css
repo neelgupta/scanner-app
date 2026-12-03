@@ -277,7 +277,8 @@ span.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5
 .day-col{white-space:nowrap}
 .bar-col{width:40%}
 .cost-bar{display:block;height:8px;border-radius:99px;background:linear-gradient(90deg,#7c3aed,#3459e6)}
-.user-link{padding:0;font-weight:700}
+.user-link{padding:0;font-weight:700;color:var(--blue);text-decoration:none}
+.user-link:hover{text-decoration:underline}
 @media (max-width:800px){
   .ai-grid{grid-template-columns:1fr}
   table.ai-calls th:nth-child(3),table.ai-calls td:nth-child(3),table.ai-calls th:nth-child(6),table.ai-calls td:nth-child(6){display:none}

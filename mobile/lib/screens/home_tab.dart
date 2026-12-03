@@ -574,18 +574,14 @@ Future<void> showAccountSheet(BuildContext context) {
                   title: const Text('Disconnect Google'),
                   onTap: () async {
                     Navigator.pop(sheetContext);
-                    final ok = await showDialog<bool>(
-                      context: context,
-                      builder: (c) => AlertDialog(
-                        title: const Text('Disconnect Google?'),
-                        content: Text('Your sheet and photos stay in ${s.googleEmail}. You can connect again later.'),
-                        actions: [
-                          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-                          TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Disconnect')),
-                        ],
-                      ),
+                    final ok = await confirm(
+                      context,
+                      title: 'Disconnect Google?',
+                      message: 'Your sheet and photos stay in ${s.googleEmail}. You can connect again later.',
+                      confirmLabel: 'Disconnect',
+                      danger: true,
                     );
-                    if (ok == true) await s.disconnectGoogle();
+                    if (ok) await s.disconnectGoogle();
                   },
                 ),
               ListTile(

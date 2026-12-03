@@ -107,33 +107,28 @@ class _ContactScreenState extends State<ContactScreen> {
   }
 
   Future<void> _delete() async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        icon: const Icon(Icons.delete_outline, color: Color(0xFFDC2626)),
-        title: Text('Delete ${_c.title}?'),
-        content: const Text(
+    final ok = await confirm(
+      context,
+      icon: Icons.delete_outline,
+      title: 'Delete ${_c.title}?',
+      message:
           'This removes the card from your Google Sheet and moves its photos to the Google Drive trash '
           '(you can restore them there for 30 days). Contacts saved on your phone are not affected.',
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: const Color(0xFFDC2626), minimumSize: const Size(0, 44)),
-            onPressed: () => Navigator.pop(c, true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+      confirmLabel: 'Delete',
+      danger: true,
     );
-    if (ok != true || !mounted) return;
+    if (!ok || !mounted) return;
     setState(() => _saving = true);
+    final s = AppScope.read(context);
+    final close = showBusy(context, 'Deleting ${_c.title}…');
     try {
-      await AppScope.read(context).deleteContact(_c);
+      await s.deleteContact(_c);
+      close();
       if (!mounted) return;
       snack(context, '${_c.title} deleted.');
       Navigator.pop(context);
     } catch (e) {
+      close();
       if (mounted) {
         setState(() => _saving = false);
         showError(context, "Couldn't delete the card", e);

@@ -205,3 +205,81 @@ Future<String?> askText(BuildContext context, {required String title, String? hi
     ),
   );
 }
+
+/// A yes/no question with two equal buttons side by side: Cancel (outlined) and the action (filled; red when
+/// it deletes something). Returns true when the action was chosen.
+Future<bool> confirm(
+  BuildContext context, {
+  required String title,
+  required String message,
+  required String confirmLabel,
+  String cancelLabel = 'Cancel',
+  bool danger = false,
+  IconData? icon,
+}) async {
+  const red = Color(0xFFDC2626);
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      icon: icon == null ? null : Icon(icon, color: danger ? red : AppColors.primary),
+      title: Text(title),
+      content: Text(message),
+      actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+      actions: [
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton(
+                style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48)),
+                onPressed: () => Navigator.pop(c, false),
+                child: Text(cancelLabel),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: FilledButton(
+                style: FilledButton.styleFrom(minimumSize: const Size(0, 48), backgroundColor: danger ? red : null),
+                onPressed: () => Navigator.pop(c, true),
+                child: Text(confirmLabel),
+              ),
+            ),
+          ],
+        ),
+      ],
+    ),
+  );
+  return ok == true;
+}
+
+/// A "please wait" card over a dimmed screen (it can't be dismissed) while something finishes.
+/// Returns the function that closes it.
+VoidCallback showBusy(BuildContext context, String message) {
+  final navigator = Navigator.of(context);
+  var open = true;
+  showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (c) => PopScope(
+      canPop: false,
+      child: Dialog(
+        insetPadding: const EdgeInsets.symmetric(horizontal: 48),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(22, 22, 22, 22),
+          child: Row(
+            children: [
+              const SizedBox(width: 26, height: 26, child: CircularProgressIndicator(strokeWidth: 3)),
+              const SizedBox(width: 18),
+              Expanded(child: Text(message, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15.5))),
+            ],
+          ),
+        ),
+      ),
+    ),
+  ).whenComplete(() => open = false);
+  return () {
+    if (open) {
+      open = false;
+      navigator.pop();
+    }
+  };
+}

@@ -359,12 +359,15 @@ class UserSheet {
     final header = await _ensureHeader(id);
     final row = contact.row;
     if (row < 2) throw GoogleApiException('This card is still being saved. Try again in a moment.');
-    final range = Uri.encodeComponent('A$row:$_lastCol$row');
-    final res = await _call('GET', 'https://sheets.googleapis.com/v4/spreadsheets/$id/values/$range') as Map;
-    final values = ((res['values'] as List?)?.firstOrNull as List?)?.map((v) => '$v').toList() ?? const <String>[];
+    final cells = (await _grid(id, 'A$row:$_lastCol$row')).firstOrNull ?? const [];
     String cell(String col) {
       final i = header.indexOf(col);
-      return i >= 0 && i < values.length ? values[i].trim() : '';
+      return i >= 0 && i < cells.length ? cells[i].text.trim() : '';
+    }
+
+    String? linkIn(String col) {
+      final i = header.indexOf(col);
+      return i >= 0 && i < cells.length ? cells[i].link : null;
     }
 
     final sameCard = cell('Date') == (contact['Date'] ?? '') &&
@@ -391,8 +394,9 @@ class UserSheet {
     }
 
     // Photos: best effort (the row is already gone).
+    // The photos of the row that was deleted (read from that row, not from the list on the phone).
     for (final col in linkColumns.keys) {
-      final fileId = RegExp(r'/d/([A-Za-z0-9_-]+)').firstMatch(contact[col] ?? '')?.group(1);
+      final fileId = RegExp(r'/d/([A-Za-z0-9_-]+)').firstMatch(linkIn(col) ?? '')?.group(1);
       if (fileId == null) continue;
       try {
         await _call('PATCH', 'https://www.googleapis.com/drive/v3/files/$fileId?fields=id', json: {'trashed': true});
@@ -426,30 +430,46 @@ class UserSheet {
   }
 
   /// All saved cards, newest first.
+  /// Rows of the first tab in ONE request: each cell's shown text and, for a photo-link cell, its URL.
+  /// (Reading text and links in two requests could pair a row's photo with another row's details when cards are
+  /// added or deleted in between, e.g. while the Chat saves cards in the background.)
+  Future<List<List<({String text, String? link})>>> _grid(String id, String a1) async {
+    final fields = Uri.encodeQueryComponent('sheets(data(rowData(values(formattedValue,hyperlink,userEnteredValue(formulaValue)))))');
+    final res = await _call(
+      'GET',
+      'https://sheets.googleapis.com/v4/spreadsheets/$id?ranges=${Uri.encodeQueryComponent(a1)}&includeGridData=true&fields=$fields',
+    ) as Map;
+    final sheet = (res['sheets'] as List?)?.firstOrNull as Map?;
+    final data = (sheet?['data'] as List?)?.firstOrNull as Map?;
+    final rowData = data?['rowData'] as List? ?? const [];
+    return [
+      for (final r in rowData)
+        [
+          for (final v in ((r as Map)['values'] as List? ?? const []))
+            (
+              text: '${(v as Map)['formattedValue'] ?? ''}',
+              link: v['hyperlink'] as String? ?? linkFromFormula((v['userEnteredValue'] as Map?)?['formulaValue'] as String?),
+            ),
+        ],
+    ];
+  }
+
   Future<List<Contact>> list() async {
     final id = await sheetId();
-    final all = Uri.encodeComponent('A:$_lastCol');
-    final results = await Future.wait([
-      _call('GET', 'https://sheets.googleapis.com/v4/spreadsheets/$id/values/$all'),
-      _call('GET', 'https://sheets.googleapis.com/v4/spreadsheets/$id/values/$all?valueRenderOption=FORMULA'),
-    ]);
-    final rows = ((results[0] as Map)['values'] as List? ?? []).cast<List>();
-    final formulas = ((results[1] as Map)['values'] as List? ?? []).cast<List>();
+    final rows = await _grid(id, 'A:$_lastCol');
     if (rows.isEmpty) return [];
-    final headers = rows.first.map((h) => '$h').toList();
+    final headers = rows.first.map((c) => c.text).toList();
     _header = headers;
     final out = <Contact>[];
     for (var i = 1; i < rows.length; i++) {
-      final values = rows[i];
-      if (values.every((v) => '$v'.isEmpty)) continue;
+      final cells = rows[i];
+      if (cells.every((c) => c.text.isEmpty)) continue;
       final rec = <String, String?>{for (final c in columns) c: null};
-      for (var j = 0; j < headers.length && j < values.length; j++) {
-        if (columns.contains(headers[j])) rec[headers[j]] = '${values[j]}'.isEmpty ? null : '${values[j]}';
-      }
-      for (final c in linkColumns.keys) {
-        final j = headers.indexOf(c);
-        final f = j >= 0 && i < formulas.length && j < formulas[i].length ? '${formulas[i][j]}' : null;
-        rec[c] = linkFromFormula(f) ?? rec[c];
+      for (var j = 0; j < headers.length && j < cells.length; j++) {
+        if (!columns.contains(headers[j])) continue;
+        rec[headers[j]] = linkColumns.containsKey(headers[j])
+            ? (cells[j].link ?? (cells[j].text.isEmpty ? null : cells[j].text))
+            : (cells[j].text.isEmpty ? null : cells[j].text);
       }
       out.add(Contact(rec, i + 1));
     }

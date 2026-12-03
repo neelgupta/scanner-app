@@ -48,6 +48,7 @@ dependencies:
   flutter_timezone: ^5.1.1
   qr_flutter: ^4.1.0
   font_awesome_flutter: ^11.0.0
+  path_provider: ^2.1.6
 dev_dependencies:
   flutter_test:
     sdk: flutter

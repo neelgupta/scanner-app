@@ -5,7 +5,11 @@ import { invoiceLink, sellerReady } from "@/lib/invoice";
 import { ProfileFields, avatarUrl, firstIssue, toAvatar } from "@/lib/profile";
 import { dayKey } from "@/lib/stats";
 
-const DAYS = 30;
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const DEFAULT_DAYS = 14;
+/** Day-by-day counts are kept for 120 days. */
+const MAX_DAYS = 120;
+const STATUSES = ["paid", "created", "expired", "failed"];
 
 /**
  * Everything about one user for the admin panel's user page: profile, plan, activity (last 30 days and totals),
@@ -15,8 +19,20 @@ export const GET = route(async (req, ctx: Ctx) => {
   await requireAdmin(req);
   const user = await target(ctx);
   const origin = publicOrigin(req);
+  // Filters: ?from=&to= (local dates; default the last 14 days), ?provider= and ?purpose= for AI usage,
+  // ?status= for payments.
+  const q = new URL(req.url).searchParams;
   const today = dayKey();
-  const since = dayKey(new Date(Date.now() - (DAYS - 1) * 86400_000));
+  const earliest = dayKey(new Date(Date.now() - (MAX_DAYS - 1) * 86400_000));
+  let to = q.get("to") ?? "";
+  let from = q.get("from") ?? "";
+  if (!DATE.test(to) || to > today) to = today;
+  if (!DATE.test(from)) from = dayKey(new Date(new Date(`${to}T12:00:00`).getTime() - (DEFAULT_DAYS - 1) * 86400_000));
+  if (from < earliest) from = earliest;
+  if (from > to) from = to;
+  const provider = q.get("provider") || undefined;
+  const purpose = q.get("purpose") || undefined;
+  const status = STATUSES.includes(q.get("status") ?? "") ? q.get("status")! : undefined;
   const [photo, snapshot, account, settings, payments, invoice] = await Promise.all([
     deps.users.photo(user.username),
     deps.stats.snapshot(),
@@ -25,15 +41,22 @@ export const GET = route(async (req, ctx: Ctx) => {
     deps.billing.payments(user.id),
     deps.billing.invoiceSettings(),
   ]);
-  const ai = await deps.aiUsage.report({ from: user.created.slice(0, 10) < since ? user.created.slice(0, 10) : since, to: today, userId: user.id });
+  const ai = await deps.aiUsage.report({ from, to, userId: user.id, provider, purpose });
   const stats = snapshot.users[user.username];
 
-  // One entry per day for the last 30 days (zeros where nothing happened).
-  const days = Array.from({ length: DAYS }, (_, i) => {
-    const date = dayKey(new Date(Date.now() - (DAYS - 1 - i) * 86400_000));
-    const d = stats?.days[date];
-    return { date, scans: d?.scans ?? 0, scanErrors: d?.scanErrors ?? 0, drafts: d?.drafts ?? 0, logins: d?.logins ?? 0 };
-  });
+  // One entry per day in the range (zeros where nothing happened).
+  const days: { date: string; scans: number; scanErrors: number; drafts: number; logins: number }[] = [];
+  for (const d = new Date(`${from}T12:00:00`); dayKey(d) <= to && days.length <= MAX_DAYS; d.setDate(d.getDate() + 1)) {
+    const date = dayKey(d);
+    const c = stats?.days[date];
+    days.push({ date, scans: c?.scans ?? 0, scanErrors: c?.scanErrors ?? 0, drafts: c?.drafts ?? 0, logins: c?.logins ?? 0 });
+  }
+  // Payments made (or started) on a local day in the range, optionally with one status.
+  const inRange = (iso: string) => {
+    const day = dayKey(new Date(iso));
+    return day >= from && day <= to;
+  };
+  const shownPayments = payments.filter((p) => inRange(p.paidAt ?? p.created) && (!status || p.status === status));
   const sum = (k: "scans" | "scanErrors" | "drafts" | "logins") => days.reduce((n, d) => n + d[k], 0);
   const invoicesReady = sellerReady(invoice);
 
@@ -56,12 +79,14 @@ export const GET = route(async (req, ctx: Ctx) => {
       lastLogin: stats?.lastLogin ?? null,
       lastScan: stats?.lastScan ?? null,
       totalScans: stats?.totalScans ?? 0,
-      last30: { scans: sum("scans"), scanErrors: sum("scanErrors"), drafts: sum("drafts"), logins: sum("logins") },
+      inRange: { scans: sum("scans"), scanErrors: sum("scanErrors"), drafts: sum("drafts"), logins: sum("logins") },
       days,
     },
     plan: user.admin ? null : { status: statusOf(account, settings), freeUsed: account.freeUsed, subscription: account.subscription ?? null },
     ai: { totals: ai.totals, byModel: ai.byModel, byPurpose: ai.byPurpose, recent: ai.recent.slice(0, 25), usdToInr: Number(process.env.USD_TO_INR) || 88 },
-    payments: payments
+    range: { from, to, earliest, days: days.length },
+    filter: { provider: provider ?? null, purpose: purpose ?? null, status: status ?? null },
+    payments: shownPayments
       .sort((a, b) => (b.paidAt ?? b.created).localeCompare(a.paidAt ?? a.created))
       .map((p) => ({
         ...p,

@@ -7,6 +7,7 @@ import '../app_state.dart';
 import '../main.dart';
 import '../scheduler.dart';
 import '../theme.dart';
+import 'chat_tab.dart';
 import 'contacts_tab.dart';
 import 'followups_tab.dart';
 import 'home_tab.dart';
@@ -100,6 +101,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
                 ContactsTab(key: _contactsKey),
                 const FollowUpsTab(),
                 InsightsTab(onGo: _go),
+                const ChatTab(), // 4
               ],
             ),
           ),
@@ -139,7 +141,13 @@ class _BottomBar extends StatelessWidget {
               children: [
                 Icon(on ? active : icon, color: color, size: 24),
                 const SizedBox(height: 3),
-                Text(label, style: TextStyle(fontSize: 11.5, color: color, fontWeight: on ? FontWeight.w700 : FontWeight.w500)),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.fade,
+                  softWrap: false,
+                  style: TextStyle(fontSize: 11, color: color, fontWeight: on ? FontWeight.w700 : FontWeight.w500),
+                ),
               ],
             ),
           ),
@@ -168,32 +176,38 @@ class _BottomBar extends StatelessWidget {
                 child: Row(
                   children: [
                     item(0, Icons.home_outlined, Icons.home_rounded, 'Home'),
+                    item(4, Icons.forum_outlined, Icons.forum_rounded, 'Chat'),
                     item(1, Icons.people_outline, Icons.people_rounded, 'Contacts'),
-                    const SizedBox(width: 72),
-                    item(2, Icons.chat_bubble_outline, Icons.chat_bubble_rounded, 'Follow-ups'),
+                    // The scan button, raised above the bar, between Contacts and Follow-ups.
+                    SizedBox(
+                      width: 66,
+                      child: Center(
+                        child: Transform.translate(
+                          offset: const Offset(0, -16),
+                          child: Semantics(
+                            button: true,
+                            label: 'Scan a card',
+                            child: GestureDetector(
+                              onTap: onScan,
+                              child: Container(
+                                width: 62,
+                                height: 62,
+                                decoration: BoxDecoration(
+                                  color: AppColors.primary,
+                                  borderRadius: BorderRadius.circular(20),
+                                  border: Border.all(color: Colors.white, width: 4),
+                                  boxShadow: const [BoxShadow(color: Color(0x553459E6), blurRadius: 18, offset: Offset(0, 6))],
+                                ),
+                                child: const Icon(Icons.crop_free_rounded, color: Colors.white, size: 28),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    item(2, Icons.schedule_send_outlined, Icons.schedule_send_rounded, 'Follow-ups'),
                     item(3, Icons.bar_chart_outlined, Icons.bar_chart_rounded, 'Insights'),
                   ],
-                ),
-              ),
-              Positioned(
-                top: 0,
-                child: Semantics(
-                  button: true,
-                  label: 'Scan a card',
-                  child: GestureDetector(
-                    onTap: onScan,
-                    child: Container(
-                      width: 62,
-                      height: 62,
-                      decoration: BoxDecoration(
-                        color: AppColors.primary,
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: Colors.white, width: 4),
-                        boxShadow: const [BoxShadow(color: Color(0x553459E6), blurRadius: 18, offset: Offset(0, 6))],
-                      ),
-                      child: const Icon(Icons.crop_free_rounded, color: Colors.white, size: 28),
-                    ),
-                  ),
                 ),
               ),
             ],

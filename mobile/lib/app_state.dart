@@ -13,6 +13,7 @@ import 'api.dart';
 import 'google_account.dart';
 import 'my_card.dart';
 import 'records.dart';
+import 'scan_queue.dart';
 import 'scheduler.dart';
 import 'user_sheet.dart';
 
@@ -73,6 +74,9 @@ class AppState extends ChangeNotifier {
   bool get connected => googleEmail != null;
   UserSheet get sheet => google.sheetFor(user);
 
+  /// The Chat tab's background scanning queue (see scan_queue.dart).
+  late final ScanQueue queue = ScanQueue(this);
+
   Future<void> start() async {
     await _loadPrefs();
     await FollowUpScheduler.instance.init();
@@ -81,6 +85,7 @@ class AppState extends ChangeNotifier {
     restoring = false;
     notifyListeners();
     if (connected) await reload();
+    await queue.load();
   }
 
   Future<String> connectGoogle() async {
@@ -89,6 +94,7 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     await sheet.sheetId(); // find or create the user's sheet straight away
     await reload();
+    queue.pump(); // cards waiting in the Chat queue can be saved now
     return email;
   }
 
@@ -108,20 +114,29 @@ class AppState extends ChangeNotifier {
   bool loading = false;
   String? loadError;
 
+  int _reloadGen = 0;
+
   Future<void> reload() async {
     // Pull to refresh also picks up account changes (e.g. the admin renamed the user).
     unawaited(refreshAccount());
     if (!connected) return;
+    // Several reloads can overlap (each background save starts one): only the newest one's result is used,
+    // so a slower, older read can't put back an out-of-date list.
+    final mine = ++_reloadGen;
     loading = true;
     notifyListeners();
     try {
-      contacts = await sheet.list();
+      final list = await sheet.list();
+      if (mine != _reloadGen) return;
+      contacts = list;
       loadError = null;
     } catch (e) {
-      loadError = '$e';
+      if (mine == _reloadGen) loadError = '$e';
     } finally {
-      loading = false;
-      notifyListeners();
+      if (mine == _reloadGen) {
+        loading = false;
+        notifyListeners();
+      }
     }
   }
 
