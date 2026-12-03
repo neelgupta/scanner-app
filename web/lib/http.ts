@@ -4,6 +4,7 @@
  */
 import { AiUsageStore, setAiUsageSink } from "./aiUsage";
 import { BillingStore } from "./billing";
+import { CardStore } from "./cards";
 import { config } from "./config";
 import { type Db, postgres } from "./db";
 import { draftFollowUp } from "./draft";
@@ -22,6 +23,7 @@ export const deps = {
   users: new UserStore(db),
   stats: new StatsStore(db),
   billing: new BillingStore(db),
+  cards: new CardStore(db),
   aiUsage: new AiUsageStore(db),
   payments: razorpay(config.razorpay.keyId, config.razorpay.keySecret) as PaymentProvider,
   publicUrl: config.publicUrl,

@@ -205,7 +205,7 @@ class _ContactScreenState extends State<ContactScreen> {
     await openPage(context, FollowUpScreen(contact: draft, channel: channel));
     if (!mounted) return;
     // Pick up a status change made there (e.g. "Followed up" after sending), unless the user is mid-edit here.
-    final fresh = AppScope.read(context).contacts.where((x) => x.row == _c.row && _c.row > 0);
+    final fresh = AppScope.read(context).contacts.where((x) => x.sameAs(_c));
     if (fresh.isNotEmpty) {
       final wasDirty = _dirty;
       setState(() => (_c = fresh.first, _status = wasDirty ? _status : fresh.first.status));
@@ -471,7 +471,7 @@ class _PhotoGalleryState extends State<_PhotoGallery> {
 
   @override
   Widget build(BuildContext context) {
-    final sheet = AppScope.read(context).sheet;
+    final s = AppScope.read(context);
     final many = widget.photos.length > 1;
     return Scaffold(
       backgroundColor: Colors.black,
@@ -485,7 +485,7 @@ class _PhotoGalleryState extends State<_PhotoGallery> {
         itemCount: widget.photos.length,
         onPageChanged: (i) => setState(() => _index = i),
         itemBuilder: (context, i) => FutureBuilder<Uint8List>(
-          future: sheet.photo(widget.photos[i].$1), // already downloaded: comes from memory
+          future: s.photo(widget.photos[i].$1), // already downloaded: comes from memory
           builder: (context, snap) => snap.hasData
               ? InteractiveViewer(maxScale: 5, child: Center(child: Image.memory(snap.data!, fit: BoxFit.contain)))
               : Center(
@@ -511,7 +511,7 @@ class _CardPhoto extends StatefulWidget {
 }
 
 class _CardPhotoState extends State<_CardPhoto> {
-  late Future<Uint8List> _bytes = AppScope.read(context).sheet.photo(widget.link);
+  late Future<Uint8List> _bytes = AppScope.read(context).photo(widget.link);
 
   @override
   Widget build(BuildContext context) {
@@ -526,7 +526,7 @@ class _CardPhotoState extends State<_CardPhoto> {
             builder: (context, snap) {
               if (snap.hasError) {
                 return InkWell(
-                  onTap: () => setState(() => _bytes = AppScope.read(context).sheet.photo(widget.link)),
+                  onTap: () => setState(() => _bytes = AppScope.read(context).photo(widget.link)),
                   child: Center(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,

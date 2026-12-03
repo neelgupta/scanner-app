@@ -25,23 +25,86 @@ class ChatTab extends StatefulWidget {
   State<ChatTab> createState() => _ChatTabState();
 }
 
-/// One block of the conversation: a saved contact, or a card still in the queue.
-sealed class _Entry {
-  DateTime get at;
+/// One message, at the time it happened. `target` is the card it's about: a saved Contact or a QueueItem.
+sealed class _Msg {
+  _Msg(this.target, this.at);
+  final Object target;
+  final DateTime at;
+
+  /// For messages at the same moment: photo, then reply, then notes.
+  int get order;
 }
 
-class _SavedEntry extends _Entry {
-  _SavedEntry(this.contact);
-  final Contact contact;
+/// A card photo you sent.
+class _PhotoMsg extends _Msg {
+  _PhotoMsg(super.target, super.at);
   @override
-  DateTime get at => contact.date ?? DateTime(2000);
+  int get order => 0;
 }
 
-class _QueuedEntry extends _Entry {
-  _QueuedEntry(this.item);
-  final QueueItem item;
+/// The AI's reply: the card's details (or why it couldn't be read), quoting the photo.
+class _ReplyMsg extends _Msg {
+  _ReplyMsg(super.target, super.at);
   @override
-  DateTime get at => item.created;
+  int get order => 1;
+}
+
+/// A note you sent, quoting the card it's for.
+class _NoteMsg extends _Msg {
+  _NoteMsg(super.target, super.at, this.text);
+  final String text;
+  @override
+  int get order => 2;
+}
+
+/// The whole chat, oldest first: photos when you sent them, each reply when it came, notes when you sent them.
+List<_Msg> _messages(AppState s) {
+  final q = s.queue;
+  final out = <_Msg>[];
+  bool isNote(ChatEvent e) => e.kind == ChatKind.note && e.text != null;
+
+  for (final i in q.items) {
+    out.add(_PhotoMsg(i, i.created));
+    final logged = q.log.where((e) => isNote(e) && e.queueId == i.id).toList();
+    for (final e in logged) {
+      out.add(_NoteMsg(i, e.at, e.text!));
+    }
+    for (final n in i.notes.where((n) => !logged.any((e) => e.text == n))) {
+      out.add(_NoteMsg(i, i.created, n));
+    }
+    if (i.status == QueueStatus.failed) out.add(_ReplyMsg(i, i.failedAt ?? i.created));
+  }
+
+  for (final c in s.contacts.where((c) => c.fromChat)) {
+    final id = c.cardId;
+    final key = contactKey(c);
+    final reply = id == null ? null : q.log.where((e) => e.kind == ChatKind.reply && e.cardId == id).firstOrNull;
+    final photoAt = reply == null
+        ? null
+        : q.log.where((e) => e.kind == ChatKind.photo && e.queueId == reply.queueId).firstOrNull?.at;
+    // Cards from before the chat kept times (or from another phone): everything at the time it was saved.
+    final saved = c.date ?? DateTime(2000);
+    final replyAt = reply?.at ?? saved;
+    if (c['Card'] != null) out.add(_PhotoMsg(c, photoAt ?? saved));
+    out.add(_ReplyMsg(c, replyAt));
+    // Notes: the contact's note is what counts (it may have been edited on the contact page); the log gives times.
+    final remaining = (c.note ?? '').split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
+    final logged = q.log.where((e) =>
+        isNote(e) &&
+        ((id != null && e.cardId == id) || (reply?.queueId != null && e.queueId == reply!.queueId) || e.key == key));
+    for (final e in logged) {
+      if (remaining.remove(e.text)) out.add(_NoteMsg(c, e.at, e.text!));
+    }
+    for (final l in remaining) {
+      out.add(_NoteMsg(c, replyAt, l));
+    }
+  }
+
+  out.sort((a, b) {
+    final t = a.at.compareTo(b.at);
+    return t != 0 ? t : a.order.compareTo(b.order);
+  });
+  return out;
 }
 
 class _ChatTabState extends State<ChatTab> {
@@ -212,6 +275,12 @@ class _ChatTabState extends State<ChatTab> {
     );
   }
 
+  Widget _bubble(_Msg m, bool deleting) => switch (m) {
+        _PhotoMsg() => _PhotoBubble(target: m.target, at: m.at),
+        _ReplyMsg() => _ReplyBubble(target: m.target, at: m.at, deleting: deleting),
+        _NoteMsg(:final text) => _NoteBubble(target: m.target, at: m.at, text: text),
+      };
+
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
@@ -219,11 +288,16 @@ class _ChatTabState extends State<ChatTab> {
       listenable: s.queue,
       builder: (context, _) {
         final q = s.queue;
-        // Newest at the bottom, like a chat; the list is reversed so it opens at the bottom.
-        final entries = <_Entry>[
-          for (final c in s.contacts) _SavedEntry(c),
-          for (final i in q.items) _QueuedEntry(i),
-        ]..sort((a, b) => b.at.compareTo(a.at));
+        // Oldest first with a date line where the day changes; then reversed, so the list opens at the bottom.
+        final msgs = _messages(s);
+        final rows = <Object>[];
+        DateTime? day;
+        for (final m in msgs) {
+          final d = DateTime(m.at.year, m.at.month, m.at.day);
+          if (d != day) rows.add(day = d);
+          rows.add(m);
+        }
+        final entries = rows.reversed.toList();
         final busy = q.waiting;
         return Column(
           children: [
@@ -271,17 +345,19 @@ class _ChatTabState extends State<ChatTab> {
                       reverse: true,
                       padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
                       itemCount: entries.length,
-                      itemBuilder: (context, i) => switch (entries[i]) {
-                        _SavedEntry(:final contact) => _Swipe(
-                            onReply: () => _reply(contact),
-                            onLongPress: () => _actions(contact),
-                            child: _SavedBlock(contact: contact, deleting: _deleting.contains(_key(contact))),
+                      itemBuilder: (context, i) {
+                        final row = entries[i];
+                        if (row is DateTime) return _DayLine(row);
+                        final m = row as _Msg;
+                        final deleting = m.target is Contact && _deleting.contains(_key(m.target as Contact));
+                        return _Swipe(
+                          onReply: () => _reply(m.target),
+                          onLongPress: () => _actions(m.target),
+                          child: Opacity(
+                            opacity: deleting ? 0.4 : 1,
+                            child: IgnorePointer(ignoring: deleting, child: _bubble(m, deleting)),
                           ),
-                        _QueuedEntry(:final item) => _Swipe(
-                            onReply: () => _reply(item),
-                            onLongPress: () => _actions(item),
-                            child: _QueuedBlock(item: item),
-                          ),
+                        );
                       },
                     ),
             ),
@@ -307,128 +383,249 @@ class _ChatTabState extends State<ChatTab> {
   }
 }
 
-// ---------- Blocks ----------
+// ---------- Messages ----------
 
-/// A saved card: your photo, what was read (tap to open the contact), and your note.
-class _SavedBlock extends StatelessWidget {
-  const _SavedBlock({required this.contact, this.deleting = false});
-  final Contact contact;
+String _hm(DateTime d) => '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
 
-  /// Being deleted: dimmed, with "Deleting…" over it.
-  final bool deleting;
+/// Time (and status) in the corner of a bubble, like WhatsApp.
+class _Stamp extends StatelessWidget {
+  const _Stamp(this.at, {this.onDark = false, this.icon, this.busy = false, this.label});
+  final DateTime at;
+  final bool onDark;
+  final IconData? icon;
+  final bool busy;
+  final String? label;
 
   @override
   Widget build(BuildContext context) {
-    if (!deleting) return _content(context);
-    return Stack(
-      alignment: Alignment.center,
-      children: [
-        Opacity(opacity: 0.35, child: IgnorePointer(child: _content(context))),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-          decoration: BoxDecoration(
-            color: AppColors.surface,
-            borderRadius: BorderRadius.circular(99),
-            boxShadow: const [BoxShadow(color: Color(0x22000000), blurRadius: 12, offset: Offset(0, 3))],
-          ),
-          child: const Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFFDC2626))),
-              SizedBox(width: 10),
-              Text('Deleting…', style: TextStyle(fontWeight: FontWeight.w700, color: Color(0xFFDC2626))),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _content(BuildContext context) {
-    final c = contact;
+    final color = onDark ? Colors.white70 : AppColors.muted;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
-      child: Column(
+      padding: const EdgeInsets.fromLTRB(6, 2, 6, 2),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          if (c['Card'] != null) _Mine(child: _DrivePhoto(link: c['Card']!)),
-          _Theirs(
-            onTap: () => openPage(context, ContactScreen(contact: c)),
-            child: _ContactSummary(contact: c),
-          ),
-          // Each note (the first one, then each reply) as its own bubble.
-          if (c.note != null)
-            for (final n in c.note!.split('\n').where((l) => l.trim().isNotEmpty)) _Mine(child: _NoteText(n)),
-          if (c.date != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: Text(timeLabelShort(c.date!), style: const TextStyle(color: AppColors.muted, fontSize: 11.5)),
-            ),
+          if (label != null) ...[
+            Text(label!, style: TextStyle(color: color, fontSize: 11.5, fontWeight: FontWeight.w600)),
+            const SizedBox(width: 6),
+          ],
+          Text(_hm(at), style: TextStyle(color: color, fontSize: 11.5)),
+          if (busy) ...[
+            const SizedBox(width: 5),
+            SizedBox(width: 11, height: 11, child: CircularProgressIndicator(strokeWidth: 1.6, color: color)),
+          ] else if (icon != null) ...[
+            const SizedBox(width: 4),
+            Icon(icon, size: 14, color: color),
+          ],
         ],
       ),
     );
   }
 }
 
-/// A card still being read: your photo, its status, and any notes you sent with it.
-class _QueuedBlock extends StatelessWidget {
-  const _QueuedBlock({required this.item});
-  final QueueItem item;
+/// The card a reply or note is about: its photo and name, in a strip at the top of the bubble (like WhatsApp).
+class _Quote extends StatelessWidget {
+  const _Quote({required this.target, this.onDark = false, this.line});
+  final Object target;
+  final bool onDark;
+
+  /// Instead of the card's name.
+  final String? line;
 
   @override
   Widget build(BuildContext context) {
-    final s = AppScope.read(context);
-    final failed = item.status == QueueStatus.failed;
-    final (icon, text) = switch (item.status) {
-      QueueStatus.queued => (Icons.schedule_rounded, s.connected ? 'Queued' : 'Waiting for Google Drive'),
-      QueueStatus.reading => (Icons.document_scanner_outlined, 'Reading the card…'),
-      QueueStatus.saving => (Icons.cloud_upload_outlined, 'Saving to your Google Sheet…'),
-      QueueStatus.failed => (Icons.error_outline_rounded, item.error ?? "Couldn't read this card."),
+    final (String title, Widget? thumb) = switch (target) {
+      Contact c => (c.title, c['Card'] == null ? null : _DrivePhoto(link: c['Card']!, width: 46, height: 46)),
+      QueueItem i => (
+          'Card photo · ${_hm(i.created)}',
+          ClipRRect(borderRadius: BorderRadius.circular(6), child: Image.file(File(i.photoPath), width: 46, height: 46, fit: BoxFit.cover)),
+        ),
+      _ => ('Card', null),
     };
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
-      child: Column(
+    final accent = onDark ? Colors.white : AppColors.primary;
+    return Container(
+      constraints: const BoxConstraints(minWidth: 180),
+      decoration: BoxDecoration(
+        color: onDark ? const Color(0x26FFFFFF) : AppColors.primarySoft,
+        borderRadius: BorderRadius.circular(8),
+        border: Border(left: BorderSide(color: accent, width: 4)),
+      ),
+      padding: const EdgeInsets.fromLTRB(8, 5, 5, 5),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          _Mine(child: ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.file(File(item.photoPath), width: 220, fit: BoxFit.cover))),
-          for (final n in item.notes) _Mine(child: _NoteText(n)),
-          _Theirs(
-            color: failed ? const Color(0xFFFDE8E8) : null,
+          Flexible(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (item.status == QueueStatus.reading || item.status == QueueStatus.saving)
-                      const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                    else
-                      Icon(icon, size: 18, color: failed ? const Color(0xFFDC2626) : AppColors.muted),
-                    const SizedBox(width: 8),
-                    Flexible(
-                      child: Text(
-                        text,
-                        style: TextStyle(fontWeight: FontWeight.w600, color: failed ? const Color(0xFF991B1B) : AppColors.text),
-                      ),
-                    ),
+                    Icon(Icons.photo_camera_rounded, size: 13, color: accent),
+                    const SizedBox(width: 4),
+                    Text('Card photo', style: TextStyle(color: accent, fontSize: 12, fontWeight: FontWeight.w800)),
                   ],
                 ),
-                if (failed)
-                  Wrap(
-                    spacing: 4,
-                    children: [
-                      if (item.needsPlan)
-                        TextButton(onPressed: () => openPage(context, const PlansScreen()), child: const Text('See plans')),
-                      TextButton(onPressed: () => s.queue.retry(item), child: const Text('Retry')),
-                      TextButton(
-                        onPressed: () => s.queue.remove(item),
-                        style: TextButton.styleFrom(foregroundColor: const Color(0xFFDC2626)),
-                        child: const Text('Remove'),
-                      ),
-                    ],
-                  ),
+                Text(
+                  line ?? title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: onDark ? Colors.white : AppColors.text, fontSize: 13),
+                ),
               ],
             ),
           ),
+          if (thumb != null) ...[const SizedBox(width: 10), thumb],
         ],
+      ),
+    );
+  }
+}
+
+/// A card photo you sent; while it's being read, its status is in the corner.
+class _PhotoBubble extends StatelessWidget {
+  const _PhotoBubble({required this.target, required this.at});
+  final Object target;
+  final DateTime at;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = target;
+    final Widget photo = t is QueueItem
+        ? ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.file(File(t.photoPath), width: 220, fit: BoxFit.cover))
+        : _DrivePhoto(link: (t as Contact)['Card']!);
+    final stamp = switch (t) {
+      QueueItem(status: QueueStatus.queued) => _Stamp(at, onDark: true, icon: Icons.schedule_rounded, label: 'Queued'),
+      QueueItem(status: QueueStatus.reading) => _Stamp(at, onDark: true, busy: true, label: 'Reading…'),
+      QueueItem(status: QueueStatus.saving) => _Stamp(at, onDark: true, busy: true, label: 'Saving…'),
+      QueueItem(status: QueueStatus.failed) => _Stamp(at, onDark: true, icon: Icons.error_outline_rounded),
+      _ => _Stamp(at, onDark: true, icon: Icons.done_all_rounded),
+    };
+    return _Mine(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [photo, stamp]),
+    );
+  }
+}
+
+/// The AI's reply to a photo: what it read (tap to open the contact), or why it couldn't.
+class _ReplyBubble extends StatelessWidget {
+  const _ReplyBubble({required this.target, required this.at, this.deleting = false});
+  final Object target;
+  final DateTime at;
+  final bool deleting;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = target;
+    if (t is QueueItem) {
+      final s = AppScope.read(context);
+      return _Theirs(
+        color: const Color(0xFFFDE8E8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _Quote(target: t, line: 'Photo you sent at ${_hm(t.created)}'),
+            const SizedBox(height: 8),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(Icons.error_outline_rounded, size: 18, color: Color(0xFFDC2626)),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    t.error ?? "Couldn't read this card.",
+                    style: const TextStyle(fontWeight: FontWeight.w600, color: Color(0xFF991B1B)),
+                  ),
+                ),
+              ],
+            ),
+            Wrap(
+              spacing: 4,
+              children: [
+                if (t.needsPlan) TextButton(onPressed: () => openPage(context, const PlansScreen()), child: const Text('See plans')),
+                TextButton(onPressed: () => s.queue.retry(t), child: const Text('Retry')),
+                TextButton(
+                  onPressed: () => s.queue.remove(t),
+                  style: TextButton.styleFrom(foregroundColor: const Color(0xFFDC2626)),
+                  child: const Text('Remove'),
+                ),
+              ],
+            ),
+            Align(alignment: Alignment.centerRight, child: _Stamp(at)),
+          ],
+        ),
+      );
+    }
+    final c = t as Contact;
+    return _Theirs(
+      onTap: () => openPage(context, ContactScreen(contact: c)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (c['Card'] != null) ...[_Quote(target: c, line: 'Photo you sent'), const SizedBox(height: 8)],
+          _ContactSummary(contact: c),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (deleting)
+                const Text('Deleting…', style: TextStyle(color: Color(0xFFDC2626), fontWeight: FontWeight.w700, fontSize: 12))
+              else if (!c.synced)
+                const NotSyncedBadge(),
+              _Stamp(at),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A note you sent, quoting the card it went to.
+class _NoteBubble extends StatelessWidget {
+  const _NoteBubble({required this.target, required this.at, required this.text});
+  final Object target;
+  final DateTime at;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return _Mine(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          _Quote(target: target, onDark: true),
+          Align(alignment: Alignment.centerLeft, child: _NoteText(text)),
+          _Stamp(at, onDark: true),
+        ],
+      ),
+    );
+  }
+}
+
+/// "Today", "Yesterday" or "2 Dec" between days.
+class _DayLine extends StatelessWidget {
+  const _DayLine(this.day);
+  final DateTime day;
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final label = day == today
+        ? 'Today'
+        : day == today.subtract(const Duration(days: 1))
+            ? 'Yesterday'
+            : shortDate(day);
+    return Center(
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(99),
+          border: Border.all(color: AppColors.border),
+        ),
+        child: Text(label, style: const TextStyle(color: AppColors.muted, fontSize: 12, fontWeight: FontWeight.w700)),
       ),
     );
   }
@@ -467,7 +664,7 @@ class _ContactSummary extends StatelessWidget {
         if (c.phone != null) line(Icons.call_rounded, c.phone!),
         if (c.email != null) line(Icons.mail_rounded, c.email!),
         const SizedBox(height: 4),
-        const Text('Saved · tap to open', style: TextStyle(color: AppColors.primary, fontSize: 12, fontWeight: FontWeight.w700)),
+        const Text('Saved · tap to open the contact', style: TextStyle(color: AppColors.primary, fontSize: 12, fontWeight: FontWeight.w700)),
       ],
     );
   }
@@ -652,7 +849,7 @@ class _DrivePhoto extends StatefulWidget {
 }
 
 class _DrivePhotoState extends State<_DrivePhoto> {
-  late final Future<Uint8List> _bytes = AppScope.read(context).sheet.photo(widget.link);
+  late final Future<Uint8List> _bytes = AppScope.read(context).photo(widget.link);
 
   @override
   Widget build(BuildContext context) {

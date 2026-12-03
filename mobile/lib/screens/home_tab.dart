@@ -76,9 +76,11 @@ class HomeTab extends StatelessWidget {
               padding: EdgeInsets.all(32),
               child: Center(child: CircularProgressIndicator()),
             )
-          else if (!s.connected)
-            const Padding(padding: EdgeInsets.only(top: 16), child: ConnectGooglePanel())
           else ...[
+            if (!s.connected)
+              const Padding(padding: EdgeInsets.only(top: 16), child: ConnectGooglePanel())
+            else if (s.unsynced.isNotEmpty)
+              const Padding(padding: EdgeInsets.only(top: 16), child: SyncBanner()),
             const SizedBox(height: 16),
             Row(
               children: [
@@ -109,10 +111,7 @@ class HomeTab extends StatelessWidget {
             ),
             SectionHeader('Priority today', action: due.isEmpty ? null : 'See all', onAction: () => onGo(2)),
             if (s.loading && s.contacts.isEmpty)
-              const Padding(
-                padding: EdgeInsets.all(24),
-                child: Center(child: CircularProgressIndicator()),
-              )
+              const _LoadingRow('Loading your cards from Google Drive…')
             else if (s.loadError != null && s.contacts.isEmpty)
               Panel(child: Text("Couldn't load your cards: ${s.loadError}"))
             else if (due.isEmpty)
@@ -441,8 +440,16 @@ class _ConnectGooglePanelState extends State<ConnectGooglePanel> {
     final s = AppScope.read(context);
     setState(() => _busy = true);
     try {
+      final waiting = s.unsynced.length;
       final email = await s.connectGoogle();
-      if (mounted) snack(context, 'Connected $email. Cards are saved to "$sheetName" in your Google Drive.');
+      if (mounted) {
+        snack(
+          context,
+          waiting > 0
+              ? 'Connected $email. Syncing your ${waiting == 1 ? 'card' : '$waiting cards'} to "$sheetName"…'
+              : 'Connected $email. Cards are saved to "$sheetName" in your Google Drive.',
+        );
+      }
     } on GoogleSignInException catch (e) {
       if (e.code != GoogleSignInExceptionCode.canceled && mounted) {
         showError(context, "Couldn't connect Google", e.description ?? e.code.name);
@@ -471,9 +478,20 @@ class _ConnectGooglePanelState extends State<ConnectGooglePanel> {
             ],
           ),
           const SizedBox(height: 8),
-          const Text(
-            'Your cards are saved to a "Card Scanner" sheet in your own Google Drive. '
-            'NoCard can only see the files it creates.',
+          if (AppScope.of(context).driveNotice != null) ...[
+            Text(
+              AppScope.of(context).driveNotice!,
+              style: TextStyle(color: redTone.strong, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 8),
+          ],
+          Text(
+            AppScope.of(context).unsynced.isEmpty
+                ? 'Your cards are saved to a "Card Scanner" sheet in your own Google Drive. '
+                    'NoCard can only see the files it creates.'
+                : '${AppScope.of(context).unsynced.length} saved ${AppScope.of(context).unsynced.length == 1 ? 'card isn\'t' : 'cards aren\'t'} '
+                    'in your Google Sheet yet. Connect Google Drive and they sync automatically. '
+                    'NoCard can only see the files it creates.',
           ),
           const SizedBox(height: 14),
           FilledButton(
@@ -484,6 +502,91 @@ class _ConnectGooglePanelState extends State<ConnectGooglePanel> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// "3 cards not synced to Google Drive" with Sync now (Drive connected, but some cards aren't in the Sheet yet).
+class SyncBanner extends StatelessWidget {
+  const SyncBanner({super.key});
+
+  Future<void> _sync(BuildContext context) async {
+    final s = AppScope.read(context);
+    try {
+      final n = await s.syncToDrive();
+      if (context.mounted && n > 0) snack(context, 'Synced ${n == 1 ? '1 card' : '$n cards'} to your Google Sheet.');
+    } on GoogleNotConnected catch (e) {
+      if (context.mounted) showError(context, "Couldn't sync", e.message);
+    } on GoogleApiException catch (e) {
+      if (context.mounted) showError(context, "Couldn't sync", e.message);
+    } on ApiException catch (e) {
+      if (context.mounted) showError(context, "Couldn't sync", e.message);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScope.of(context);
+    final n = s.unsynced.length;
+    return Panel(
+      color: amberTone.soft,
+      child: Row(
+        children: [
+          Icon(Icons.cloud_off_rounded, color: amberTone.strong),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              s.syncing
+                  ? 'Syncing $n ${n == 1 ? 'card' : 'cards'} to Google Drive…'
+                  : '$n ${n == 1 ? 'card' : 'cards'} not synced to Google Drive',
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+          ),
+          const SizedBox(width: 8),
+          FilledButton(
+            onPressed: s.syncing ? null : () => _sync(context),
+            child: s.syncing
+                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2.5))
+                : const Text('Sync now'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A small spinner with what's happening, in place of an empty area.
+class _LoadingRow extends StatelessWidget {
+  const _LoadingRow(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Panel(
+      child: Row(
+        children: [
+          const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2.5)),
+          const SizedBox(width: 12),
+          Expanded(child: Text(text, style: const TextStyle(color: AppColors.muted))),
+        ],
+      ),
+    );
+  }
+}
+
+/// Small "Not synced" label for a card that's only on our server so far.
+class NotSyncedBadge extends StatelessWidget {
+  const NotSyncedBadge({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(Icons.cloud_off_rounded, size: 13, color: amberTone.strong),
+        const SizedBox(width: 4),
+        Text('Not synced', style: TextStyle(color: amberTone.strong, fontWeight: FontWeight.w700, fontSize: 12.5)),
+      ],
     );
   }
 }

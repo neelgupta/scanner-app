@@ -1,5 +1,5 @@
 /// The Chat tab's background scanning: photos are queued on the phone and read in batches (up to 3 at once) while
-/// the user carries on. Each read card is saved to the user's Google Sheet (photo to their Drive), with any notes
+/// the user carries on. Each read card is saved (on our server, and in the user's Google Sheet when Drive is connected), with any notes
 /// sent after it. The queue and its photos are kept on the phone, so they continue after the app is reopened.
 library;
 
@@ -17,6 +17,50 @@ import 'records.dart';
 import 'user_sheet.dart';
 
 enum QueueStatus { queued, reading, saving, failed }
+
+enum ChatKind { photo, reply, note }
+
+/// One message in the Chat tab, with when it happened: a photo you sent, the AI's reply with the card's details,
+/// or a note you sent. Kept on the phone so the chat shows things in the order they happened (like WhatsApp).
+class ChatEvent {
+  ChatEvent({required this.kind, required this.at, this.queueId, this.cardId, this.key, this.text});
+
+  final ChatKind kind;
+  final DateTime at;
+
+  /// The photo in the queue it's about (until it's saved, and after: the reply links it to the card).
+  final String? queueId;
+
+  /// The saved card it's about (its id on our server).
+  final String? cardId;
+
+  /// A card saved before cards had ids: "Date|Name".
+  final String? key;
+
+  /// A note's text.
+  final String? text;
+
+  Map<String, dynamic> toJson() => {
+        'kind': kind.name,
+        'at': at.toIso8601String(),
+        'queueId': ?queueId,
+        'cardId': ?cardId,
+        'key': ?key,
+        'text': ?text,
+      };
+
+  static ChatEvent fromJson(Map<String, dynamic> j) => ChatEvent(
+        kind: ChatKind.values.byName(j['kind'] as String),
+        at: DateTime.parse(j['at'] as String),
+        queueId: j['queueId'] as String?,
+        cardId: j['cardId'] as String?,
+        key: j['key'] as String?,
+        text: j['text'] as String?,
+      );
+}
+
+/// "Date|Name": identifies a saved card that has no id.
+String contactKey(Contact c) => '${c['Date']}|${c.title}';
 
 class QueueItem {
   QueueItem({required this.id, required this.photoPath, required this.created, List<String>? notes})
@@ -38,8 +82,12 @@ class QueueItem {
   /// Out of scans: needs a plan before retrying.
   bool needsPlan = false;
 
+  /// When it failed (the AI's "couldn't read" reply is shown then).
+  DateTime? failedAt;
+
   Map<String, dynamic> toJson() => {'id': id, 'photo': photoPath, 'created': created.toIso8601String(), 'notes': notes,
-        'failed': status == QueueStatus.failed ? error : null, 'needsPlan': needsPlan};
+        'failed': status == QueueStatus.failed ? error : null, 'needsPlan': needsPlan,
+        'failedAt': failedAt?.toIso8601String()};
 
   static QueueItem fromJson(Map<String, dynamic> j) {
     final item = QueueItem(
@@ -52,7 +100,8 @@ class QueueItem {
       item
         ..status = QueueStatus.failed
         ..error = j['failed'] as String
-        ..needsPlan = j['needsPlan'] as bool? ?? false;
+        ..needsPlan = j['needsPlan'] as bool? ?? false
+        ..failedAt = DateTime.tryParse(j['failedAt'] as String? ?? '');
     }
     return item;
   }
@@ -79,6 +128,32 @@ class ScanQueue extends ChangeNotifier {
   }
 
   Future<File> get _file async => File('${(await _folder()).path}/queue.json');
+  Future<File> get _logFile async => File('${(await _folder()).path}/chat_log.json');
+
+  /// What happened in the chat and when (oldest first).
+  List<ChatEvent> log = [];
+
+  void _log(ChatEvent e) {
+    log.add(e);
+    if (log.length > 3000) log = log.sublist(log.length - 3000);
+    _persistLog();
+  }
+
+  Future<void> _persistLog() async {
+    try {
+      await (await _logFile).writeAsString(jsonEncode([for (final e in log) e.toJson()]));
+    } catch (e) {
+      debugPrint('Chat log: $e');
+    }
+  }
+
+  /// The saved card a queued photo became, if it has been saved.
+  String? cardIdFor(String queueId) =>
+      log.where((e) => e.kind == ChatKind.reply && e.queueId == queueId).firstOrNull?.cardId;
+
+  /// The log entry for a note to this card.
+  ChatEvent _noteTo(Contact c, String text) =>
+      ChatEvent(kind: ChatKind.note, at: DateTime.now(), cardId: c.cardId, key: c.cardId == null ? contactKey(c) : null, text: text);
 
   /// Loads what was waiting when the app was last closed, and carries on.
   Future<void> load() async {
@@ -88,6 +163,11 @@ class ScanQueue extends ChangeNotifier {
         final list = jsonDecode(await f.readAsString()) as List;
         items = [for (final j in list) QueueItem.fromJson(Map<String, dynamic>.from(j as Map))];
         items.removeWhere((i) => !File(i.photoPath).existsSync());
+      }
+      final lf = await _logFile;
+      if (await lf.exists()) {
+        final list = jsonDecode(await lf.readAsString()) as List;
+        log = [for (final j in list) ChatEvent.fromJson(Map<String, dynamic>.from(j as Map))];
       }
     } catch (e) {
       debugPrint('Scan queue: $e');
@@ -110,7 +190,9 @@ class ScanQueue extends ChangeNotifier {
     for (final path in photoPaths) {
       final id = '${DateTime.now().microsecondsSinceEpoch}';
       final copy = await File(path).copy('${dir.path}/$id.jpg');
-      items.add(QueueItem(id: id, photoPath: copy.path, created: DateTime.now()));
+      final now = DateTime.now();
+      items.add(QueueItem(id: id, photoPath: copy.path, created: now));
+      _log(ChatEvent(kind: ChatKind.photo, at: now, queueId: id));
     }
     notifyListeners();
     await _persist();
@@ -123,40 +205,43 @@ class ScanQueue extends ChangeNotifier {
     final note = text.trim();
     if (note.isEmpty) return null;
     if (items.isNotEmpty) {
-      final item = items.last;
-      item.notes.add(note);
-      notifyListeners();
-      await _persist();
+      await addNoteToItem(items.last, note);
       return 'the card you just sent';
     }
-    if (_state.contacts.isEmpty) return null;
-    final c = _state.contacts.first;
-    final joined = [if (c.note != null) c.note!, note].join('\n');
-    await _state.updateContact(c, {'Conversation Note': joined});
+    final c = _state.contacts.where((c) => c.fromChat).firstOrNull;
+    if (c == null) return null;
+    await addNoteToContact(c, note);
     return c.title;
   }
 
   /// A reply on a card still in the queue: saved with it once it's read.
   Future<void> addNoteToItem(QueueItem item, String text) async {
-    final note = text.trim();
+    final note = _oneLine(text);
     if (note.isEmpty || !items.contains(item)) return;
     item.notes.add(note);
+    _log(ChatEvent(kind: ChatKind.note, at: DateTime.now(), queueId: item.id, text: note));
     notifyListeners();
     await _persist();
   }
 
   /// A reply on a saved card: added to that contact's note in the Sheet.
   Future<void> addNoteToContact(Contact c, String text) async {
-    final note = text.trim();
+    final note = _oneLine(text);
     if (note.isEmpty) return;
     await _state.updateContact(c, {'Conversation Note': [if (c.note != null) c.note!, note].join('\n')});
+    _log(_noteTo(c, note));
+    notifyListeners();
   }
+
+  /// Each note is one line of the contact's Conversation Note.
+  static String _oneLine(String text) => text.trim().replaceAll(RegExp(r'\s*\n\s*'), ' ');
 
   void retry(QueueItem item) {
     item
       ..status = QueueStatus.queued
       ..error = null
-      ..needsPlan = false;
+      ..needsPlan = false
+      ..failedAt = null;
     notifyListeners();
     _persist();
     pump();
@@ -171,10 +256,9 @@ class ScanQueue extends ChangeNotifier {
     } catch (_) {}
   }
 
-  /// Starts reading queued cards, up to 3 at a time. Waits while Google Drive isn't connected (nowhere to save)
-  /// or while the user is out of scans.
+  /// Starts reading queued cards, up to 3 at a time. Waits while the user is out of scans. Cards are saved on our
+  /// server even without Google Drive (they go to the Sheet once it's connected).
   void pump() {
-    if (!_state.connected) return;
     if (items.any((i) => i.needsPlan && i.status == QueueStatus.failed)) return;
     while (_running < _batch) {
       final next = items.where((i) => i.status == QueueStatus.queued).firstOrNull;
@@ -199,6 +283,7 @@ class ScanQueue extends ChangeNotifier {
         result.fields,
         frontPath: item.photoPath,
         note: item.notes.isEmpty ? null : item.notes.join('\n'),
+        fromChat: true,
       );
       // Notes sent while it was being saved go onto the saved contact.
       final late = item.notes.join('\n');
@@ -207,6 +292,7 @@ class ScanQueue extends ChangeNotifier {
           await _state.updateContact(Contact(saved.record, 0), {'Conversation Note': late});
         } catch (_) {}
       }
+      _log(ChatEvent(kind: ChatKind.reply, at: DateTime.now(), queueId: item.id, cardId: saved.record[cardIdColumn]));
       items.remove(item);
       await _persist();
       try {
@@ -232,7 +318,8 @@ class ScanQueue extends ChangeNotifier {
     item
       ..status = QueueStatus.failed
       ..error = message
-      ..needsPlan = needsPlan;
+      ..needsPlan = needsPlan
+      ..failedAt = DateTime.now();
     _persist();
   }
 }

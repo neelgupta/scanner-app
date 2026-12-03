@@ -1,7 +1,10 @@
 /// Connects the user's own Google account so cards go into *their* Sheet and Drive.
 library;
 
+import 'dart:convert';
+
 import 'package:google_sign_in/google_sign_in.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'user_sheet.dart';
@@ -11,6 +14,25 @@ const driveScopes = ['https://www.googleapis.com/auth/drive.file'];
 
 /// Web OAuth client ID from Google Cloud Console (required by Google Sign-In on Android).
 const _webClientId = String.fromEnvironment('GOOGLE_WEB_CLIENT_ID');
+
+/// Shown when the user left Drive access unticked on Google's permission screen.
+const driveAccessMissing = "NoCard wasn't allowed to use your Google Drive. Connect Google Drive again and, on "
+    "Google's screen, tick the box to let NoCard see and edit the files it creates.";
+
+/// True unless Google says this token is missing Drive access (offline or unsure: assume it's fine).
+Future<bool> hasDriveAccess(String? token) async {
+  if (token == null) return false;
+  try {
+    final res = await http
+        .get(Uri.parse('https://oauth2.googleapis.com/tokeninfo?access_token=${Uri.encodeQueryComponent(token)}'))
+        .timeout(const Duration(seconds: 15));
+    if (res.statusCode != 200) return true;
+    final scopes = ((jsonDecode(res.body) as Map)['scope'] as String? ?? '').split(' ');
+    return driveScopes.every(scopes.contains);
+  } catch (_) {
+    return true;
+  }
+}
 
 class GoogleNotConnected implements Exception {
   GoogleNotConnected([this.message = 'Connect your Google Drive first.']);
@@ -101,6 +123,7 @@ class GoogleAccount {
     if (account == null) return null;
     try {
       final authz = await account.authorizationClient.authorizeScopes(driveScopes);
+      if (!await hasDriveAccess(authz.accessToken)) return null; // box left unticked: they connect later from Home
       _accessToken = authz.accessToken;
       _account = account;
       _email = account.email;
@@ -116,7 +139,16 @@ class GoogleAccount {
   Future<String> connect(String appUser) async {
     await _init();
     final account = await GoogleSignIn.instance.authenticate(scopeHint: driveScopes);
-    final authz = await account.authorizationClient.authorizeScopes(driveScopes);
+    var authz = await account.authorizationClient.authorizeScopes(driveScopes);
+    if (!await hasDriveAccess(authz.accessToken)) {
+      // Drive access left unticked (or an old token without it): forget that token and ask once more.
+      await account.authorizationClient.clearAuthorizationToken(accessToken: authz.accessToken);
+      authz = await account.authorizationClient.authorizeScopes(driveScopes);
+      if (!await hasDriveAccess(authz.accessToken)) {
+        await account.authorizationClient.clearAuthorizationToken(accessToken: authz.accessToken);
+        throw GoogleNotConnected(driveAccessMissing);
+      }
+    }
     _accessToken = authz.accessToken;
     _account = account;
     _email = account.email;

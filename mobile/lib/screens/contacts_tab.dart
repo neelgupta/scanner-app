@@ -141,7 +141,7 @@ class ContactsTabState extends State<ContactsTab> {
           const SizedBox(height: 14),
           if (s.restoring || (s.loading && s.contacts.isEmpty))
             const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()))
-          else if (!s.connected)
+          else if (!s.connected && s.contacts.isEmpty)
             const ConnectGooglePanel()
           else if (s.loadError != null && s.contacts.isEmpty)
             Panel(child: Text("Couldn't load your cards: ${s.loadError}"))
@@ -266,6 +266,7 @@ class ContactCard extends StatelessWidget {
                       ),
                     if (footer.isNotEmpty)
                       Text(footer, style: const TextStyle(color: AppColors.muted, fontWeight: FontWeight.w600, fontSize: 12.5)),
+                    if (!c.synced) const NotSyncedBadge(),
                   ],
                 ),
               ],

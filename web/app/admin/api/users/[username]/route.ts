@@ -13,7 +13,7 @@ const STATUSES = ["paid", "created", "expired", "failed"];
 
 /**
  * Everything about one user for the admin panel's user page: profile, plan, activity (last 30 days and totals),
- * AI usage (since they joined) and payments. Card contents aren't here: they stay in the user's own Google Sheet.
+ * AI usage and payments, and the cards they saved (with whether each is in their Google Sheet yet).
  */
 export const GET = route(async (req, ctx: Ctx) => {
   await requireAdmin(req);
@@ -33,13 +33,16 @@ export const GET = route(async (req, ctx: Ctx) => {
   const provider = q.get("provider") || undefined;
   const purpose = q.get("purpose") || undefined;
   const status = STATUSES.includes(q.get("status") ?? "") ? q.get("status")! : undefined;
-  const [photo, snapshot, account, settings, payments, invoice] = await Promise.all([
+  const drive = q.get("drive") === "synced" || q.get("drive") === "not_synced" ? (q.get("drive") as "synced" | "not_synced") : undefined;
+  const [photo, snapshot, account, settings, payments, invoice, cardCounts, cardList] = await Promise.all([
     deps.users.photo(user.username),
     deps.stats.snapshot(),
     deps.billing.account(user.username),
     deps.billing.settings(),
     deps.billing.payments(user.id),
     deps.billing.invoiceSettings(),
+    deps.cards.counts(user.id),
+    deps.cards.listAll(user.id, { drive, limit: 1000 }),
   ]);
   const ai = await deps.aiUsage.report({ from, to, userId: user.id, provider, purpose });
   const stats = snapshot.users[user.username];
@@ -85,7 +88,15 @@ export const GET = route(async (req, ctx: Ctx) => {
     plan: user.admin ? null : { status: statusOf(account, settings), freeUsed: account.freeUsed, subscription: account.subscription ?? null },
     ai: { totals: ai.totals, byModel: ai.byModel, byPurpose: ai.byPurpose, recent: ai.recent.slice(0, 25), usdToInr: Number(process.env.USD_TO_INR) || 88 },
     range: { from, to, earliest, days: days.length },
-    filter: { provider: provider ?? null, purpose: purpose ?? null, status: status ?? null },
+    filter: { provider: provider ?? null, purpose: purpose ?? null, status: status ?? null, drive: drive ?? null },
+    cards: {
+      counts: cardCounts,
+      // Saved on a local day in the range (and with this drive status, if chosen); newest first.
+      list: cardList
+        .filter((c) => inRange(c.created))
+        .slice(0, 200)
+        .map((c) => ({ id: c.id, created: c.created, record: c.record, drive: c.drive, syncedAt: c.syncedAt, deletedAt: c.deletedAt })),
+    },
     payments: shownPayments
       .sort((a, b) => (b.paidAt ?? b.created).localeCompare(a.paidAt ?? a.created))
       .map((p) => ({

@@ -2,7 +2,7 @@
 
 /**
  * One user, everything the admin can see: profile, plan, activity (last 30 days and totals), AI usage and payments.
- * Card contents aren't shown: they stay in the user's own Google Sheet.
+ * Also the cards they saved, and whether each is in their Google Sheet yet (synced) or only on our server.
  */
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -63,7 +63,20 @@ type Detail = {
     usdToInr: number;
   };
   payments: (Payment & { invoiceUrl: string | null })[];
+  cards: {
+    counts: { total: number; synced: number; notSynced: number; deleted: number };
+    list: SavedCard[];
+  };
   range: { from: string; to: string; earliest: string; days: number };
+};
+
+type SavedCard = {
+  id: string;
+  created: string;
+  record: Record<string, string | null>;
+  drive: "synced" | "not_synced";
+  syncedAt: string | null;
+  deletedAt: string | null;
 };
 
 const PROVIDER: Record<string, string> = { "azure-ocr": "Azure OCR", openai: "OpenAI", gemini: "Google Gemini" };
@@ -81,6 +94,7 @@ export default function UserDetailView({ username }: { username: string }) {
   const provider = params.get("provider") ?? "";
   const purpose = params.get("purpose") ?? "";
   const status = params.get("status") ?? "";
+  const drive = params.get("drive") ?? "";
   const [data, setData] = useState<Detail | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -106,12 +120,13 @@ export default function UserDetailView({ username }: { username: string }) {
       if (provider) q.set("provider", provider);
       if (purpose) q.set("purpose", purpose);
       if (status) q.set("status", status);
+      if (drive) q.set("drive", drive);
       setData(await api<Detail>("GET", `/admin/api/users/${encodeURIComponent(username)}?${q}`));
     } catch (e) {
       if (e instanceof Expired) onExpired(e.message);
       else setError((e as Error).message);
     }
-  }, [onExpired, username, range.from, range.to, provider, purpose, status]);
+  }, [onExpired, username, range.from, range.to, provider, purpose, status, drive]);
 
   useEffect(() => {
     load();
@@ -127,7 +142,7 @@ export default function UserDetailView({ username }: { username: string }) {
       </section>
     );
 
-  const { user: u, activity: a, plan, ai, payments } = data;
+  const { user: u, activity: a, plan, ai, payments, cards } = data;
   const inr = (usd: number) => `₹${(usd * ai.usdToInr).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const paid = payments.filter((p) => p.status === "paid");
   const maxScans = Math.max(1, ...a.days.map((d) => d.scans));
@@ -207,8 +222,16 @@ export default function UserDetailView({ username }: { username: string }) {
           <option value="expired">Not paid</option>
           <option value="failed">Failed</option>
         </select>
-        {(provider || purpose || status || params.get("range")) && (
-          <button className="link" onClick={() => setParams({ provider: null, purpose: null, status: null, range: null, from: null, to: null })}>
+        <select value={drive} onChange={(e) => setParams({ drive: e.target.value || null })} aria-label="Google Drive">
+          <option value="">All cards</option>
+          <option value="synced">Synced to Drive</option>
+          <option value="not_synced">Not synced</option>
+        </select>
+        {(provider || purpose || status || drive || params.get("range")) && (
+          <button
+            className="link"
+            onClick={() => setParams({ provider: null, purpose: null, status: null, drive: null, range: null, from: null, to: null })}
+          >
             Clear filters
           </button>
         )}
@@ -362,6 +385,60 @@ export default function UserDetailView({ username }: { username: string }) {
         )}
       </div>
 
+      {/* Saved cards */}
+      <div className="card list">
+        <div className="card-head">
+          <h2>Saved cards</h2>
+          <span className="muted small">
+            {n(cards.counts.total)} saved · {n(cards.counts.synced)} synced · {n(cards.counts.notSynced)} not synced
+            {cards.counts.deleted ? ` · ${n(cards.counts.deleted)} deleted by the user` : ""}
+          </span>
+        </div>
+        {cards.list.length === 0 ? (
+          <p className="muted pad">No cards saved in this range{drive ? " with this Drive status" : ""}.</p>
+        ) : (
+          <table className="compact">
+            <thead>
+              <tr>
+                <th>Saved</th>
+                <th>Name</th>
+                <th>Business</th>
+                <th>Mobile</th>
+                <th>Email</th>
+                <th>Status</th>
+                <th>Google Drive</th>
+              </tr>
+            </thead>
+            <tbody>
+              {cards.list.map((c) => (
+                <tr key={c.id} className={c.deletedAt ? "muted" : undefined}>
+                  <td title={new Date(c.created).toLocaleString()}>{fmtDate(c.created)}</td>
+                  <td>
+                    <strong>{c.record.Name || "—"}</strong>
+                    {c.record.Designation && <div className="muted small">{c.record.Designation}</div>}
+                  </td>
+                  <td>{c.record.Business || "—"}</td>
+                  <td className="mono">{c.record.Contact1 || c.record.Contact2 || "—"}</td>
+                  <td>{c.record.Email1 || c.record.Email2 || "—"}</td>
+                  <td>{c.record.Status || "New"}</td>
+                  <td>
+                    {c.deletedAt ? (
+                      <span className="pay" title={`Deleted ${new Date(c.deletedAt).toLocaleString()}`}>Deleted</span>
+                    ) : c.drive === "synced" ? (
+                      <span className="pay paid" title={c.syncedAt ? `Synced ${new Date(c.syncedAt).toLocaleString()}` : undefined}>
+                        Synced
+                      </span>
+                    ) : (
+                      <span className="pay created">Not synced</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+
       {/* Payments */}
       <div className="card list">
         <div className="card-head">
@@ -408,7 +485,10 @@ export default function UserDetailView({ username }: { username: string }) {
           </table>
         )}
       </div>
-      <p className="muted small">The cards this user scanned are kept in their own Google Sheet, not on the server, so only counts are shown here.</p>
+      <p className="muted small">
+        Every card the user saves is kept on our server. Synced cards are also in their own Google Sheet; not synced ones go
+        there once they connect Google Drive in the app.
+      </p>
     </section>
   );
 }

@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'google_account.dart';
 import 'records.dart';
 
 class GoogleApiException implements Exception {
@@ -75,6 +76,12 @@ class UserSheet {
         throw GoogleApiException("Couldn't reach Google. Check the phone's internet connection.");
       }
       if (res.statusCode == 401 && attempt == 0) continue; // token expired: refresh once
+      // A token without Drive access (the box left unticked on Google's screen): get a new one once, which asks
+      // the user again if needed.
+      final noScope = res.statusCode == 403 &&
+          (res.body.contains('ACCESS_TOKEN_SCOPE_INSUFFICIENT') || res.body.contains('insufficient authentication scopes'));
+      if (noScope && attempt == 0) continue;
+      if (noScope) throw GoogleApiException(driveAccessMissing, 403);
       if (res.statusCode >= 400) {
         var msg = 'Google returned an error (${res.statusCode}).';
         var reason = '';
@@ -326,6 +333,12 @@ class UserSheet {
     String? note,
     DateTime? now,
   }) async {
+    final record = buildRecord(fields, null, event: event, tags: tags, note: note, now: now);
+    return saveRecord(record, photo: photo, backPhoto: backPhoto, photoName: photoName);
+  }
+
+  /// Adds a ready-made row (from a new scan, or a card synced from our server): photos to Drive, row to the sheet.
+  Future<SaveResult> saveRecord(SavedRecord base, {List<int>? photo, List<int>? backPhoto, String? photoName}) async {
     String? warning;
     void warn(String why) => warning ??= 'Saved, but without the card photo: $why';
     final name = photoName ?? 'card.jpg';
@@ -333,7 +346,7 @@ class UserSheet {
     final backLink = backPhoto == null
         ? null
         : await _uploadWithRetry(backPhoto, name.replaceFirst(RegExp(r'\.jpg$'), ' (back).jpg'), warn);
-    final record = buildRecord(fields, link, backLink: backLink, event: event, tags: tags, note: note, now: now);
+    final record = <String, String?>{...base, 'Card': link, 'Card Back': backLink};
     try {
       await _append(record);
     } on GoogleApiException catch (e) {

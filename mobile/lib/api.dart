@@ -3,11 +3,24 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'models.dart';
+
+/// A card as saved on the server.
+class ServerCard {
+  ServerCard({required this.id, required this.record, required this.synced, required this.hasFront, required this.hasBack});
+  final String id;
+  final Map<String, String?> record;
+
+  /// In the user's Google Sheet too.
+  final bool synced;
+  final bool hasFront;
+  final bool hasBack;
+}
 
 class ApiException implements Exception {
   ApiException(this.message);
@@ -390,6 +403,72 @@ class Api {
     if (backPath != null) req.files.add(await http.MultipartFile.fromPath('back', backPath, filename: 'back.jpg'));
     final json = await _send(req, const Duration(seconds: 90)) as Map<String, dynamic>;
     return ScanResult(Map<String, dynamic>.from(json['fields'] as Map), plan: PlanStatus.fromJson(json['plan']));
+  }
+
+  // ---------- Saved cards (every card is kept on the server; "drive" says if it's in the user's Sheet yet) ----------
+
+  static ServerCard _card(Map json) => ServerCard(
+        id: json['id'] as String,
+        record: {for (final e in (json['record'] as Map).entries) e.key as String: e.value as String?},
+        synced: json['drive'] == 'synced',
+        hasFront: json['hasFront'] == true,
+        hasBack: json['hasBack'] == true,
+      );
+
+  /// Saves a card (details and photos). Returns its id.
+  static Future<String> createCard(Session session, Map<String, String?> record, {String? frontPath, String? backPath}) async {
+    final req = http.MultipartRequest('POST', await _uri('/cards'))
+      ..headers['Authorization'] = 'Bearer ${session.token}'
+      ..fields['record'] = jsonEncode(record);
+    if (frontPath != null) req.files.add(await http.MultipartFile.fromPath('front', frontPath, filename: 'card.jpg'));
+    if (backPath != null) req.files.add(await http.MultipartFile.fromPath('back', backPath, filename: 'back.jpg'));
+    final json = await _send(req, const Duration(seconds: 90)) as Map;
+    return (json['card'] as Map)['id'] as String;
+  }
+
+  /// The user's saved cards; `notSynced` for only the ones not in their Google Sheet yet.
+  static Future<List<ServerCard>> listCards(Session session, {bool notSynced = false}) async {
+    final req = http.Request('GET', await _uri(notSynced ? '/cards?drive=not_synced' : '/cards'))
+      ..headers['Authorization'] = 'Bearer ${session.token}';
+    final json = await _send(req, const Duration(seconds: 30)) as Map;
+    return [for (final c in json['cards'] as List) _card(c as Map)];
+  }
+
+  /// Changes some columns and/or marks the card synced to the user's Google Sheet.
+  static Future<void> updateCard(Session session, String id, {Map<String, String?>? record, bool? synced}) async {
+    final req = http.Request('PATCH', await _uri('/cards/$id'))
+      ..headers['Authorization'] = 'Bearer ${session.token}'
+      ..headers['Content-Type'] = 'application/json'
+      ..body = jsonEncode({
+        'record': ?record,
+        if (synced != null) 'drive': synced ? 'synced' : 'not_synced',
+      });
+    await _send(req, const Duration(seconds: 30));
+  }
+
+  static Future<void> deleteCard(Session session, String id) async {
+    final req = http.Request('DELETE', await _uri('/cards/$id'))..headers['Authorization'] = 'Bearer ${session.token}';
+    await _send(req, const Duration(seconds: 30));
+  }
+
+  static final Map<String, Uint8List> _photoCache = {};
+
+  /// A saved card's photo (front or back), kept in memory once loaded.
+  static Future<Uint8List> cardPhoto(Session session, String id, {bool back = false}) async {
+    final key = '$id/${back ? 'back' : 'front'}';
+    final cached = _photoCache[key];
+    if (cached != null) return cached;
+    final req = http.Request('GET', await _uri('/cards/$id/photo${back ? '?side=back' : ''}'))
+      ..headers['Authorization'] = 'Bearer ${session.token}';
+    http.Response res;
+    try {
+      res = await http.Response.fromStream(await client.send(req).timeout(const Duration(seconds: 60)));
+    } on Exception {
+      throw ApiException("Couldn't load the photo. Check the phone's internet connection.");
+    }
+    if (res.statusCode == 401) throw SessionExpired('Your login has expired. Log in again.');
+    if (res.statusCode >= 400) throw ApiException("Couldn't load the photo (${res.statusCode}).");
+    return _photoCache[key] = res.bodyBytes;
   }
 
   /// AI-written follow-up message. `channel` is "whatsapp" or "email".

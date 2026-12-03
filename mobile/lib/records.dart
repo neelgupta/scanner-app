@@ -8,8 +8,15 @@ const tabTitle = 'Cards';
 const columns = [
   'Date', 'Name', 'Designation', 'Business', 'Address', 'City', 'State', 'Country', 'Zip Code', 'Website',
   'Category', 'Social Media', 'Notes', 'Email1', 'Email2', 'Contact1', 'Contact2', 'Contact3', 'Card',
-  'Card Back', 'Event', 'Tags', 'Status', 'Conversation Note',
+  'Card Back', 'Event', 'Tags', 'Status', 'Conversation Note', 'NoCard ID', 'Source',
 ];
+
+/// The card's id on our server (every saved card is kept there too).
+const cardIdColumn = 'NoCard ID';
+
+/// Photo "links" of cards not in the user's Google Sheet yet: the photo is on our server.
+const serverPhotoPrefix = 'nocard:';
+String serverPhotoLink(String id, {bool back = false}) => '$serverPhotoPrefix$id${back ? '#back' : ''}';
 
 /// Columns that hold a photo link, written as =HYPERLINK(...).
 const linkColumns = {'Card': 'View card', 'Card Back': 'View back'};
@@ -132,13 +139,29 @@ String columnLetter(int index) {
 // ---------- A saved row, as the app shows it ----------
 
 class Contact {
-  Contact(this.record, this.row);
+  Contact(this.record, this.row, {this.synced = true});
 
   /// Values by column header.
   final SavedRecord record;
 
-  /// 1-based sheet row (row 1 is the header).
+  /// 1-based sheet row (row 1 is the header); 0 when not in the sheet (yet).
   final int row;
+
+  /// In the user's Google Sheet. False: saved on our server only, until Google Drive is connected and it syncs.
+  final bool synced;
+
+  /// Sent in the Chat tab (shown there), rather than scanned with the camera.
+  bool get fromChat => _v('Source') == 'Chat';
+
+  /// Its id on our server (cards saved before this existed have none).
+  String? get cardId => _v(cardIdColumn);
+
+  /// The same card (another copy of it, e.g. after a reload).
+  bool sameAs(Contact other) {
+    if (cardId != null && cardId == other.cardId) return true;
+    if (row > 0 && row == other.row && synced && other.synced) return true;
+    return identical(this, other);
+  }
 
   String? _v(String k) => (record[k]?.trim().isNotEmpty ?? false) ? record[k]!.trim() : null;
   String? operator [](String k) => _v(k);
@@ -177,7 +200,7 @@ class Contact {
     return record.values.whereType<String>().any((v) => v.toLowerCase().contains(q));
   }
 
-  Contact copyWith(Map<String, String?> changes) => Contact({...record, ...changes}, row);
+  Contact copyWith(Map<String, String?> changes) => Contact({...record, ...changes}, row, synced: synced);
 }
 
 /// Columns shown on a contact's page (name, role and business are in its header).

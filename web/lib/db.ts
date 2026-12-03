@@ -197,6 +197,24 @@ export const MIGRATIONS: string[] = [
   alter table users add column removed_at timestamptz;
   alter table users add column removed_email text;
   `,
+  // 9: every card a user saves is kept here (details and photos), whether or not they've connected Google Drive.
+  // "drive" says whether it's in their Google Sheet yet; the app syncs not_synced cards once Drive is connected.
+  // Deleting a card in the app only hides it (deleted_at), so the data stays.
+  `
+  create table cards (
+    id uuid primary key default gen_random_uuid(),
+    user_id uuid not null,
+    created timestamptz not null default now(),
+    updated timestamptz not null default now(),
+    record jsonb not null,
+    front bytea,
+    back bytea,
+    drive text not null default 'not_synced' check (drive in ('synced', 'not_synced')),
+    synced_at timestamptz,
+    deleted_at timestamptz
+  );
+  create index cards_user on cards (user_id, created desc);
+  `,
 ];
 
 /** Applies the migrations that haven't run yet. Safe if two servers start at once (advisory lock). */
