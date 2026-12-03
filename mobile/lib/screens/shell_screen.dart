@@ -68,7 +68,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
     if (_checking) return;
     _checking = true;
     try {
-      _state.setPlan(await Api.checkSession(widget.session));
+      _state.setAccount(await Api.checkSession(widget.session));
     } on SessionExpired catch (e) {
       if (!mounted) return;
       _state.forgetGoogle();

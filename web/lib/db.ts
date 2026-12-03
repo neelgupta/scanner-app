@@ -163,6 +163,40 @@ export const MIGRATIONS: string[] = [
   `
   alter table payments add column provider_key text;
   `,
+  // 5: profile photos (256×256 JPEG), kept apart from users so the per-request login check stays small.
+  `
+  create table user_photos (
+    username text primary key references users (username) on delete cascade,
+    image bytea not null,
+    updated timestamptz not null default now()
+  );
+  create index users_email on users (lower(email));
+  `,
+  // 6: "Continue with Google": the Google account (its stable id, "sub") linked to each user.
+  `
+  alter table users add column google_sub text unique;
+  `,
+  // 7: a permanent id per user. Payments and AI calls are kept after a user is removed (for the accounts), so they
+  // point at the id: a new user who reuses the username doesn't get the old one's history. Existing rows are linked
+  // only when made after the user was created (so a removed user's rows stay with nobody).
+  `
+  alter table users add column id uuid not null default gen_random_uuid();
+  create unique index users_id on users (id);
+
+  alter table payments add column user_id uuid;
+  update payments p set user_id = u.id from users u where u.username = p.username and p.created >= u.created;
+  create index payments_user_id on payments (user_id, created);
+
+  alter table ai_usage add column user_id uuid;
+  update ai_usage a set user_id = u.id from users u where u.username = a.username and a.at >= u.created;
+  create index ai_usage_user_id on ai_usage (user_id, at);
+  `,
+  // 8: removing a user is a soft delete: they can't log in, but everything about them stays (usage, AI calls, plan,
+  // payments) so totals stay right, and they can be restored. Their username stays reserved.
+  `
+  alter table users add column removed_at timestamptz;
+  alter table users add column removed_email text;
+  `,
 ];
 
 /** Applies the migrations that haven't run yet. Safe if two servers start at once (advisory lock). */

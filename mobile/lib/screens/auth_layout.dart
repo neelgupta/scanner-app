@@ -1,3 +1,4 @@
+import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../theme.dart';
@@ -221,4 +222,54 @@ class _Circle extends StatelessWidget {
         height: size,
         decoration: BoxDecoration(shape: BoxShape.circle, color: Colors.white.withValues(alpha: alpha)),
       );
+}
+
+/// "Continue with Google": white button with the Google "G", as Google's sign-in guidelines ask.
+class GoogleButton extends StatelessWidget {
+  const GoogleButton({super.key, required this.onPressed, this.busy = false});
+  final VoidCallback? onPressed;
+  final bool busy;
+
+  @override
+  Widget build(BuildContext context) {
+    return OutlinedButton(
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size.fromHeight(54),
+        backgroundColor: Colors.white,
+        foregroundColor: AppColors.text,
+        side: const BorderSide(color: AppColors.border),
+      ),
+      onPressed: busy ? null : onPressed,
+      child: busy
+          ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5))
+          : const Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                FaIcon(FontAwesomeIcons.google, size: 18, color: Color(0xFF4285F4)),
+                SizedBox(width: 10),
+                Text('Continue with Google', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15.5)),
+              ],
+            ),
+    );
+  }
+}
+
+/// A line with a word in the middle, e.g. "or".
+class OrDivider extends StatelessWidget {
+  const OrDivider(this.text, {super.key});
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        const Expanded(child: Divider()),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Text(text, style: Theme.of(context).textTheme.bodySmall),
+        ),
+        const Expanded(child: Divider()),
+      ],
+    );
+  }
 }

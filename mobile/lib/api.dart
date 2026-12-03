@@ -194,12 +194,24 @@ class ServerConfig {
   }
 }
 
+/// The account as the server has it now (from /me).
+typedef Account = ({PlanStatus? plan, String? name, String? photoUrl, String? email, String? phone});
+
 /// The logged-in app user.
 class Session {
   Session(this.token, this.username, this.name);
   final String token;
   final String username;
-  final String? name;
+
+  /// The full name; updated when the admin renames the user (see AppState.refreshAccount).
+  String? name;
+
+  /// Link to the profile photo (null without one); updated when it changes.
+  String? photoUrl;
+
+  /// From the account (sign-up or the admin panel): used to fill My card.
+  String? email;
+  String? phone;
 
   String get displayName => (name?.isNotEmpty ?? false) ? name! : username;
 
@@ -208,7 +220,10 @@ class Session {
     final token = p.getString('session.token');
     final username = p.getString('session.username');
     if (token == null || username == null) return null;
-    return Session(token, username, p.getString('session.name'));
+    return Session(token, username, p.getString('session.name'))
+      ..photoUrl = p.getString('session.photo')
+      ..email = p.getString('session.email')
+      ..phone = p.getString('session.phone');
   }
 
   Future<void> save() async {
@@ -216,11 +231,14 @@ class Session {
     await p.setString('session.token', token);
     await p.setString('session.username', username);
     name == null ? await p.remove('session.name') : await p.setString('session.name', name!);
+    photoUrl == null ? await p.remove('session.photo') : await p.setString('session.photo', photoUrl!);
+    email == null ? await p.remove('session.email') : await p.setString('session.email', email!);
+    phone == null ? await p.remove('session.phone') : await p.setString('session.phone', phone!);
   }
 
   static Future<void> clear() async {
     final p = await SharedPreferences.getInstance();
-    for (final k in ['session.token', 'session.username', 'session.name']) {
+    for (final k in ['session.token', 'session.username', 'session.name', 'session.photo', 'session.email', 'session.phone']) {
       await p.remove(k);
     }
   }
@@ -268,16 +286,69 @@ class Api {
   }
 
   /// Creates an account (the email is the username) and logs in. New accounts get the free scans.
-  static Future<Session> register({required String username, required String name, required String password}) async {
+  /// Sign-up. `photo` is an optional JPEG (the server crops it to a square).
+  static Future<Session> register({
+    required String username,
+    required String name,
+    required String email,
+    required String phone,
+    required String password,
+    List<int>? photo,
+  }) async {
     final req = http.Request('POST', await _uri('/register'))
       ..headers['Content-Type'] = 'application/json'
-      ..body = jsonEncode({'username': username.trim(), 'name': name.trim(), 'password': password});
-    return _startSession(await _send(req, const Duration(seconds: 30)) as Map);
+      ..body = jsonEncode({
+        'username': username.trim().toLowerCase(),
+        'name': name.trim(),
+        'email': email.trim().toLowerCase(),
+        'phone': phone.trim(),
+        'password': password,
+        if (photo != null) 'photo': 'data:image/jpeg;base64,${base64Encode(photo)}',
+      });
+    return _startSession(await _send(req, const Duration(seconds: 60)) as Map);
+  }
+
+  /// "Continue with Google": logs in (or signs up) with the Google ID token. needsPhone: the account has no
+  /// mobile number yet (Google doesn't share it), so the app asks for it next.
+  static Future<({Session session, bool needsPhone, bool created})> googleLogin(String idToken) async {
+    final req = http.Request('POST', await _uri('/auth/google'))
+      ..headers['Content-Type'] = 'application/json'
+      ..body = jsonEncode({'idToken': idToken});
+    final json = await _send(req, const Duration(seconds: 45)) as Map;
+    return (
+      session: await _startSession(json),
+      needsPhone: json['needsPhone'] as bool? ?? false,
+      created: json['created'] as bool? ?? false,
+    );
+  }
+
+  /// Saves the user's own mobile number (normalized, e.g. +919876543210).
+  static Future<void> setMyPhone(Session session, String phone) async {
+    final req = http.Request('PATCH', await _uri('/me'))
+      ..headers['Authorization'] = 'Bearer ${session.token}'
+      ..headers['Content-Type'] = 'application/json'
+      ..body = jsonEncode({'phone': phone});
+    await _send(req, const Duration(seconds: 30));
+    session.phone = phone;
+    await session.save();
+  }
+
+  /// Changes the user's own profile photo (a JPEG), or removes it (null). Returns the new photo link.
+  static Future<String?> setMyPhoto(Session session, List<int>? jpeg) async {
+    final req = http.Request('PATCH', await _uri('/me'))
+      ..headers['Authorization'] = 'Bearer ${session.token}'
+      ..headers['Content-Type'] = 'application/json'
+      ..body = jsonEncode({'photo': jpeg == null ? null : 'data:image/jpeg;base64,${base64Encode(jpeg)}'});
+    final json = await _send(req, const Duration(seconds: 60)) as Map;
+    return json['photoUrl'] as String?;
   }
 
   static Future<Session> _startSession(Map json) async {
     final user = json['user'] as Map;
-    final session = Session(json['token'] as String, user['username'] as String, user['name'] as String?);
+    final session = Session(json['token'] as String, user['username'] as String, user['name'] as String?)
+      ..photoUrl = user['photoUrl'] as String?
+      ..email = user['email'] as String?
+      ..phone = user['phone'] as String?;
     await session.save();
     return session;
   }
@@ -341,10 +412,21 @@ class Api {
   /// Asks the server whether this login is still valid, and returns the user's scan allowance.
   /// Throws [SessionExpired] when the account was removed or its password reset; other errors (offline,
   /// server down) are left to the caller.
-  static Future<PlanStatus?> checkSession(Session session) async {
+  /// Checks the login is still valid, and returns the account as the server has it now
+  /// (the plan, and the full name, which the admin can change).
+  static Future<Account> checkSession(Session session) async {
     final req = http.Request('GET', await _uri('/me'))..headers['Authorization'] = 'Bearer ${session.token}';
     final json = await _send(req, const Duration(seconds: 15));
-    return json is Map ? PlanStatus.fromJson(json['plan']) : null;
+    if (json is! Map) {
+      return (plan: null, name: session.name, photoUrl: session.photoUrl, email: session.email, phone: session.phone);
+    }
+    return (
+      plan: PlanStatus.fromJson(json['plan']),
+      name: json['name'] as String?,
+      photoUrl: json['photoUrl'] as String?,
+      email: json['email'] as String?,
+      phone: json['phone'] as String?,
+    );
   }
 
   static Future<void> checkServer() async {

@@ -9,6 +9,8 @@ import { type Db, type Row, iso, isDuplicate, isoOrUndef } from "./db";
 const scrypt = promisify(scryptCb) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
 
 export type UserRecord = {
+  /** Permanent id: never reused, unlike a username after the user is removed. */
+  id: string;
   username: string;
   name?: string;
   salt: string;
@@ -21,8 +23,17 @@ export type UserRecord = {
   admin?: boolean;
   /** When the password was last set; logins from before then are signed out. */
   passwordChanged?: string;
+  /** The linked Google account ("Continue with Google"). */
+  googleSub?: string;
+  /** Set when the admin removed the user (soft delete). */
+  removedAt?: string;
 };
-export type PublicUser = Pick<UserRecord, "username" | "name" | "created" | "admin" | "email" | "phone">;
+export type PublicUser = Pick<UserRecord, "username" | "name" | "created" | "admin" | "email" | "phone"> & {
+  /** When the profile photo last changed (ms), or null without one. */
+  photoV: number | null;
+  /** When the user was removed, or null for an active user. */
+  removedAt: string | null;
+};
 
 export const normalizeUsername = (u: string) => u.trim().toLowerCase();
 
@@ -52,6 +63,7 @@ export function generatePassword(): string {
 
 function toUser(r: Row): UserRecord {
   return {
+    id: r.id,
     username: r.username,
     ...(r.name != null ? { name: r.name } : {}),
     salt: r.salt,
@@ -61,6 +73,8 @@ function toUser(r: Row): UserRecord {
     ...(r.phone != null ? { phone: r.phone } : {}),
     ...(r.admin ? { admin: true } : {}),
     ...(r.password_changed != null ? { passwordChanged: isoOrUndef(r.password_changed) } : {}),
+    ...(r.google_sub != null ? { googleSub: r.google_sub } : {}),
+    ...(r.removed_at != null ? { removedAt: iso(r.removed_at) } : {}),
   };
 }
 
@@ -68,22 +82,71 @@ export class UserStore {
   constructor(private readonly db: Db) {}
 
   async list(): Promise<PublicUser[]> {
-    const rows = await this.db.query("select username, name, created, admin, email, phone from users order by created, username");
+    const rows = await this.db.query(
+      `select u.username, u.name, u.created, u.admin, coalesce(u.email, u.removed_email) as email, u.phone, u.removed_at,
+         p.updated as photo_updated
+       from users u left join user_photos p using (username) order by u.created, u.username`,
+    );
     return rows.map((r) => {
       const { username, name, created, admin, email, phone } = toUser({ ...r, salt: "", hash: "" });
-      return { username, name, created, admin: !!admin, email, phone };
+      const photoV = r.photo_updated ? new Date(r.photo_updated).getTime() : null;
+      return { username, name, created, admin: !!admin, email, phone, photoV, removedAt: r.removed_at ? iso(r.removed_at) : null };
     });
   }
 
-  /** Looked up on every request, so removed users are locked out immediately. */
+  /** The account with this email (any case), if there is one. */
+  async findByEmail(email: string): Promise<UserRecord | undefined> {
+    const [r] = await this.db.query("select * from users where lower(email) = lower($1) and removed_at is null limit 1", [email.trim()]);
+    return r ? toUser(r) : undefined;
+  }
+
+  /** The account linked to this Google account, if any. */
+  async findByGoogle(sub: string): Promise<UserRecord | undefined> {
+    const [r] = await this.db.query("select * from users where google_sub = $1 and removed_at is null", [sub]);
+    return r ? toUser(r) : undefined;
+  }
+
+  /** Links a Google account to the user (and fills in the email if they had none). */
+  async linkGoogle(username: string, sub: string, email: string) {
+    await this.db.query("update users set google_sub = $2, email = coalesce(email, $3) where username = $1", [
+      normalizeUsername(username),
+      sub,
+      email,
+    ]);
+  }
+
+  /** A free username made from an email: "asha.patel@gmail.com" → "asha.patel", or "asha.patel2" if taken. */
+  async freeUsername(email: string): Promise<string> {
+    let base = email.split("@")[0].toLowerCase().replace(/[^a-z0-9._-]/g, "").replace(/^[^a-z0-9]+/, "").slice(0, 40);
+    if (base.length < 2) base = `user${base}`;
+    for (let n = 1; n < 1000; n++) {
+      const name = n === 1 ? base : `${base}${n}`;
+      if (validUsername(name) && !(await this.findAny(name))) return name; // removed users' names stay reserved
+    }
+    return `${base}${Date.now() % 100000}`;
+  }
+
+  /** True if another account (not `except`) already uses this email. */
+  async emailTaken(email: string, except?: string): Promise<boolean> {
+    const u = await this.findByEmail(email);
+    return !!u && u.username !== (except ? normalizeUsername(except) : undefined);
+  }
+
+  /** An active user. Looked up on every request, so removed users are locked out immediately. */
   async find(username: string): Promise<UserRecord | undefined> {
+    const [r] = await this.db.query("select * from users where username = $1 and removed_at is null", [normalizeUsername(username)]);
+    return r ? toUser(r) : undefined;
+  }
+
+  /** Any user, removed ones too (the admin panel, and checking a username is free). */
+  async findAny(username: string): Promise<UserRecord | undefined> {
     const [r] = await this.db.query("select * from users where username = $1", [normalizeUsername(username)]);
     return r ? toUser(r) : undefined;
   }
 
-  /** Returns the user if the password matches, else null. Takes the same time either way. */
+  /** Returns the user if the password matches, else null. Takes the same time either way. Accepts the email too. */
   async verify(username: string, password: string): Promise<UserRecord | null> {
-    const user = await this.find(username);
+    const user = (await this.find(username)) ?? (username.includes("@") ? await this.findByEmail(username) : undefined);
     const salt = user ? Buffer.from(user.salt, "base64") : randomBytes(16);
     const hash = await hashPassword(password, salt);
     if (!user) return null;
@@ -123,13 +186,17 @@ export class UserStore {
     return password;
   }
 
-  /** Changes the display name (null or "" clears it) and/or admin flag. */
-  async update(username: string, changes: { name?: string | null; admin?: boolean }): Promise<boolean> {
+  /** Changes the full name, email or mobile (null or "" clears it) and/or the admin flag. */
+  async update(
+    username: string,
+    changes: { name?: string | null; email?: string | null; phone?: string | null; admin?: boolean },
+  ): Promise<boolean> {
     const sets: string[] = [];
     const params: unknown[] = [normalizeUsername(username)];
-    if (changes.name !== undefined) {
-      params.push(changes.name?.trim() || null);
-      sets.push(`name = $${params.length}`);
+    for (const col of ["name", "email", "phone"] as const) {
+      if (changes[col] === undefined) continue;
+      params.push(changes[col]?.trim() || null);
+      sets.push(`${col} = $${params.length}`);
     }
     if (changes.admin !== undefined) {
       params.push(changes.admin);
@@ -140,8 +207,53 @@ export class UserStore {
     return rows.length > 0;
   }
 
+  // ---------- Profile photo ----------
+
+  /** Saves the (already shrunk) photo; returns its version for the link. */
+  async setPhoto(username: string, jpeg: Buffer): Promise<number> {
+    const [r] = await this.db.query(
+      `insert into user_photos (username, image, updated) values ($1, $2, now())
+       on conflict (username) do update set image = excluded.image, updated = now() returning updated`,
+      [normalizeUsername(username), jpeg],
+    );
+    return new Date(r.updated).getTime();
+  }
+
+  /** Takes the photo off the account. */
+  async clearPhoto(username: string) {
+    await this.db.query("DELETE FROM user_photos WHERE username = $1", [normalizeUsername(username)]);
+  }
+
+  /** The photo and its version, if the user has one. */
+  async photo(username: string): Promise<{ image: Buffer; v: number } | undefined> {
+    const [r] = await this.db.query("select image, updated from user_photos where username = $1", [normalizeUsername(username)]);
+    return r ? { image: Buffer.from(r.image), v: new Date(r.updated).getTime() } : undefined;
+  }
+
+  /**
+   * Removes the user: a soft delete. They're signed out and can't log in, but their data stays (usage, AI calls,
+   * plan, payments, photo) and they can be restored. The username stays reserved; the email and Google account are
+   * freed so the person can sign up again.
+   */
   async remove(username: string): Promise<boolean> {
-    const rows = await this.db.query("delete from users where username = $1 returning username", [normalizeUsername(username)]);
+    const rows = await this.db.query(
+      `update users set removed_at = now(), google_sub = null, email = null,
+         removed_email = coalesce(email, removed_email)
+       where username = $1 and removed_at is null returning username`,
+      [normalizeUsername(username)],
+    );
+    return rows.length > 0;
+  }
+
+  /** Brings a removed user back (their old email too, unless someone else uses it now). */
+  async restore(username: string): Promise<boolean> {
+    const rows = await this.db.query(
+      `update users u set removed_at = null,
+         email = case when exists (select 1 from users o where lower(o.email) = lower(u.removed_email) and o.username <> u.username)
+                      then null else u.removed_email end
+       where username = $1 and removed_at is not null returning username`,
+      [normalizeUsername(username)],
+    );
     return rows.length > 0;
   }
 }

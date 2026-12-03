@@ -51,6 +51,8 @@ export type Payment = {
   /** Our reference, also sent to Razorpay as reference_id. */
   id: string;
   username: string;
+  /** The user's permanent id (null for payments of users removed before ids existed). */
+  userId?: string | null;
   planId: string;
   planName: string;
   amount: number;
@@ -169,6 +171,7 @@ function toPayment(r: Row): Payment {
     status: r.status,
     provider: r.provider,
     created: iso(r.created),
+    userId: r.user_id ?? null,
   };
   if (r.link_id != null) p.linkId = r.link_id;
   if (r.link_url != null) p.linkUrl = r.link_url;
@@ -358,10 +361,10 @@ export class BillingStore {
 
   // ---------- Payments ----------
 
-  /** All payments (or one user's), oldest first. */
-  async payments(username?: string): Promise<Payment[]> {
-    const rows = username
-      ? await this.db.query("select * from payments where username = $1 order by created", [username])
+  /** All payments (or one user's, by their permanent id), oldest first. */
+  async payments(userId?: string): Promise<Payment[]> {
+    const rows = userId
+      ? await this.db.query("select * from payments where user_id = $1 order by created", [userId])
       : await this.db.query("select * from payments order by created");
     return rows.map(toPayment);
   }
@@ -373,8 +376,8 @@ export class BillingStore {
 
   async addPayment(p: Omit<Payment, "id" | "created" | "status">, now = new Date()): Promise<Payment> {
     const [r] = await this.db.query(
-      `insert into payments (id, username, plan_id, plan_name, amount, gst, gst_percent, total, status, provider, link_id, link_url, created, provider_key)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, 'created', $9, $10, $11, $12, $13) returning *`,
+      `insert into payments (id, username, plan_id, plan_name, amount, gst, gst_percent, total, status, provider, link_id, link_url, created, provider_key, user_id)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, 'created', $9, $10, $11, $12, $13, $14) returning *`,
       [
         `pay_${randomBytes(8).toString("hex")}`,
         p.username,
@@ -389,6 +392,7 @@ export class BillingStore {
         p.linkUrl ?? null,
         now.toISOString(),
         p.providerKey ?? null,
+        p.userId ?? null,
       ],
     );
     return toPayment(r);
@@ -416,7 +420,9 @@ export class BillingStore {
         now.toISOString(),
         providerPaymentId ?? null,
       ]);
-      await activateIn(q, r.username, r.plan_id, "payment", now, r.plan_name);
+      // The buyer may have been removed meanwhile (and the username reused): only their own account gets the plan.
+      const [owner] = await q.query("select id from users where username = $1", [r.username]);
+      if (!r.user_id || owner?.id === r.user_id) await activateIn(q, r.username, r.plan_id, "payment", now, r.plan_name);
       // Next number in this financial year; the counter row is locked until commit, so numbers never repeat or skip.
       const seller = await readSeller(q);
       const fy = financialYear(now);

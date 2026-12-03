@@ -10,6 +10,11 @@ export const config = {
   sessionSecret: process.env.SESSION_SECRET ?? "",
   /** PostgreSQL: users, plans, payments, scan allowances and usage counts (see lib/db.ts). */
   databaseUrl: process.env.DATABASE_URL?.trim() ?? "",
+  /** "Continue with Google": the OAuth Web client ID(s) the app is built with (comma-separated). */
+  googleClientIds: (process.env.GOOGLE_CLIENT_ID ?? "")
+    .split(/[,\s]+/)
+    .map((s) => s.trim())
+    .filter(Boolean),
   /** Razorpay API keys, for buying plans in the app. Without them, only the admin can give plans. */
   razorpay: {
     keyId: process.env.RAZORPAY_KEY_ID?.trim() ?? "",

@@ -8,7 +8,7 @@ export const POST = route(async (req) => {
   const parsed = DraftIn.safeParse(await readJson(req));
   if (!parsed.success) throw new HttpError(400, "Invalid draft request.");
   if (!limits.draft(user.username)) throw new HttpError(429, "Draft limit reached for this hour. Try again later.");
-  const draft = await withAiContext(user.username, "draft", () => deps.draft(parsed.data));
+  const draft = await withAiContext(user, "draft", () => deps.draft(parsed.data));
   await deps.stats.record(user.username, "draft");
   return json(draft);
 });

@@ -12,6 +12,7 @@ import '../user_sheet.dart';
 import 'contact_screen.dart';
 import 'follow_up_screen.dart';
 import 'my_card_screen.dart';
+import '../profile_photo.dart';
 import 'plans_screen.dart';
 import 'purchase_history_screen.dart';
 
@@ -33,10 +34,7 @@ class HomeTab extends StatelessWidget {
         children: [
           Row(
             children: [
-              GestureDetector(
-                onTap: () => showAccountSheet(context),
-                child: Initials(_initials(s.session.displayName), dark: true, size: 46),
-              ),
+              GestureDetector(onTap: () => showAccountSheet(context), child: const MyAvatar(size: 46)),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -204,12 +202,6 @@ class _PlanStrip extends StatelessWidget {
       ),
     );
   }
-}
-
-String _initials(String name) {
-  final w = name.split(RegExp(r'\s+')).where((x) => x.isNotEmpty).toList();
-  if (w.isEmpty) return '?';
-  return (w.first[0] + (w.length > 1 ? w[1][0] : '')).toUpperCase();
 }
 
 class _RoundButton extends StatelessWidget {
@@ -528,82 +520,86 @@ Future<void> showAccountSheet(BuildContext context) {
     showDragHandle: true,
     // Tall enough for every option; scrolls on small screens instead of overflowing.
     isScrollControlled: true,
-    builder: (sheetContext) => SafeArea(
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: Initials(_initials(s.session.displayName), dark: true, size: 40),
-              title: Text(s.session.displayName, style: const TextStyle(fontWeight: FontWeight.w700)),
-              subtitle: Text(s.googleEmail == null ? 'Google Drive not connected' : 'Google: ${s.googleEmail}'),
-            ),
-            const Divider(),
-            ListTile(
-              leading: const Icon(Icons.workspace_premium_outlined),
-              title: const Text('My plan'),
-              subtitle: s.plan == null ? null : Text(_planLine(s.plan!)),
-              onTap: () {
-                Navigator.pop(sheetContext);
-                openPage<void>(context, const PlansScreen());
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.receipt_long_outlined),
-              title: const Text('Purchase history'),
-              onTap: () {
-                Navigator.pop(sheetContext);
-                openPage<void>(context, const PurchaseHistoryScreen());
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.qr_code_2),
-              title: const Text('My card'),
-              onTap: () {
-                Navigator.pop(sheetContext);
-                openPage(context, const MyCardScreen());
-              },
-            ),
-            if (s.connected)
+    // The sheet is its own layer: give it the app state, which the photo (MyAvatar) reads.
+    builder: (sheetContext) => AppScope(
+      state: s,
+      child: SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
               ListTile(
-                leading: const Icon(Icons.table_chart_outlined),
-                title: const Text('Open my Google Sheet'),
+                leading: const MyAvatar(size: 44),
+                title: Text(s.session.displayName, style: const TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: Text(s.googleEmail == null ? 'Google Drive not connected' : 'Google: ${s.googleEmail}'),
+              ),
+              const Divider(),
+              ListTile(
+                leading: const Icon(Icons.workspace_premium_outlined),
+                title: const Text('My plan'),
+                subtitle: s.plan == null ? null : Text(_planLine(s.plan!)),
                 onTap: () {
                   Navigator.pop(sheetContext);
-                  openMySheet(context);
+                  openPage<void>(context, const PlansScreen());
                 },
               ),
-            if (s.connected)
               ListTile(
-                leading: const Icon(Icons.link_off),
-                title: const Text('Disconnect Google'),
-                onTap: () async {
+                leading: const Icon(Icons.receipt_long_outlined),
+                title: const Text('Purchase history'),
+                onTap: () {
                   Navigator.pop(sheetContext);
-                  final ok = await showDialog<bool>(
-                    context: context,
-                    builder: (c) => AlertDialog(
-                      title: const Text('Disconnect Google?'),
-                      content: Text('Your sheet and photos stay in ${s.googleEmail}. You can connect again later.'),
-                      actions: [
-                        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-                        TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Disconnect')),
-                      ],
-                    ),
-                  );
-                  if (ok == true) await s.disconnectGoogle();
+                  openPage<void>(context, const PurchaseHistoryScreen());
                 },
               ),
-            ListTile(
-              leading: const Icon(Icons.logout),
-              title: const Text('Log out'),
-              onTap: () {
-                Navigator.pop(sheetContext);
-                s.forgetGoogle();
-                goToLogin(context);
-              },
-            ),
-            const SizedBox(height: 8),
-          ],
+              ListTile(
+                leading: const Icon(Icons.qr_code_2),
+                title: const Text('My card'),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  openPage(context, const MyCardScreen());
+                },
+              ),
+              if (s.connected)
+                ListTile(
+                  leading: const Icon(Icons.table_chart_outlined),
+                  title: const Text('Open my Google Sheet'),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    openMySheet(context);
+                  },
+                ),
+              if (s.connected)
+                ListTile(
+                  leading: const Icon(Icons.link_off),
+                  title: const Text('Disconnect Google'),
+                  onTap: () async {
+                    Navigator.pop(sheetContext);
+                    final ok = await showDialog<bool>(
+                      context: context,
+                      builder: (c) => AlertDialog(
+                        title: const Text('Disconnect Google?'),
+                        content: Text('Your sheet and photos stay in ${s.googleEmail}. You can connect again later.'),
+                        actions: [
+                          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+                          TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Disconnect')),
+                        ],
+                      ),
+                    );
+                    if (ok == true) await s.disconnectGoogle();
+                  },
+                ),
+              ListTile(
+                leading: const Icon(Icons.logout),
+                title: const Text('Log out'),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  s.forgetGoogle();
+                  goToLogin(context);
+                },
+              ),
+              const SizedBox(height: 8),
+            ],
+          ),
         ),
       ),
     ),

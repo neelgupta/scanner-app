@@ -37,8 +37,9 @@ class MyCardInfo {
   String get roleLine => [title, company].map(_s).whereType<String>().join(' · ');
 
   /// Public contact page for this card on the server.
-  String link(String serverUrl) {
-    final d = base64Url.encode(utf8.encode(jsonEncode(toJson()))).replaceAll('=', '');
+  /// The page link for the QR. `username` lets the page show the user's current profile photo.
+  String link(String serverUrl, {String? username}) {
+    final d = base64Url.encode(utf8.encode(jsonEncode({...toJson(), 'u': ?username}))).replaceAll('=', '');
     return '${serverUrl.replaceAll(RegExp(r'/+$'), '')}/card?d=$d';
   }
 }

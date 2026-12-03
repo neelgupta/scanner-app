@@ -44,13 +44,13 @@ export async function syncPayment(p: Payment, now = new Date()): Promise<void> {
 }
 
 /** Checks the user's latest payments still waiting with Razorpay (a plan just bought in the browser starts). */
-export async function syncPending(username: string) {
-  for (const p of (await pendingPayments(username)).slice(0, 3)) await syncPayment(p);
+export async function syncPending(userId: string) {
+  for (const p of (await pendingPayments(userId)).slice(0, 3)) await syncPayment(p);
 }
 
 /** The user's payments still waiting (most recent first). */
-export async function pendingPayments(username: string): Promise<Payment[]> {
-  return (await deps.billing.payments(username)).filter((p) => p.status === "created").sort((a, b) => b.created.localeCompare(a.created));
+export async function pendingPayments(userId: string): Promise<Payment[]> {
+  return (await deps.billing.payments(userId)).filter((p) => p.status === "created").sort((a, b) => b.created.localeCompare(a.created));
 }
 
 /** Takes a scan from the allowance, or answers 402 Payment Required (the app then shows the plans). */

@@ -30,7 +30,7 @@ export const GET = route(async (req) => {
   const filter = {
     from,
     to,
-    username: q.get("user") || undefined,
+    userId: q.get("user") || undefined,
     provider: q.get("provider") || undefined,
     purpose: q.get("purpose") || undefined,
   };
@@ -38,7 +38,7 @@ export const GET = route(async (req) => {
   const reader = cardReader();
   return json({
     range: { from, to, earliest },
-    filter: { user: filter.username ?? null, provider: filter.provider ?? null, purpose: filter.purpose ?? null },
+    filter: { user: filter.userId ?? null, provider: filter.provider ?? null, purpose: filter.purpose ?? null },
     usdToInr: USD_TO_INR,
     // What reads cards right now, so the admin knows which services will show up.
     setup: {

@@ -18,7 +18,7 @@ export const POST = route(async (req) => {
   // Tapping Buy again shortly after reuses the same link instead of making another,
   // but only one made with the current Razorpay key (after a key change, a new link is made).
   const { amount, gst, total } = priceWithGst(plan.price, plan.gstPercent);
-  const recent = (await deps.billing.payments(user.username)).find(
+  const recent = (await deps.billing.payments(user.id)).find(
     (p) =>
       p.providerKey === deps.payments.keyId &&
       p.planId === plan.id &&
@@ -31,6 +31,7 @@ export const POST = route(async (req) => {
 
   const payment = await deps.billing.addPayment({
     username: user.username,
+    userId: user.id,
     planId: plan.id,
     planName: plan.name,
     amount,

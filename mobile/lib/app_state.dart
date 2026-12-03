@@ -2,6 +2,7 @@
 /// events ("Saving to") and custom tags.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -32,6 +33,36 @@ class AppState extends ChangeNotifier {
     if (p == null) return;
     plan = p;
     notifyListeners();
+  }
+
+  /// The account as the server has it now: plan, full name, photo, email and mobile (an admin may have changed them).
+  void setAccount(Account me) {
+    if (me.plan != null) plan = me.plan;
+    final name = (me.name?.trim().isEmpty ?? true) ? null : me.name!.trim();
+    if (name != session.name || me.photoUrl != session.photoUrl || me.email != session.email || me.phone != session.phone) {
+      session
+        ..name = name
+        ..photoUrl = me.photoUrl
+        ..email = me.email
+        ..phone = me.phone;
+      session.save(); // so the next app start shows it too
+    }
+    notifyListeners();
+  }
+
+  /// After the user changed their own photo.
+  void setPhoto(String? url) {
+    session.photoUrl = url;
+    session.save();
+    notifyListeners();
+  }
+
+  /// Asks the server for the account again (pull to refresh). Offline or expired logins are left to the
+  /// shell's check, which runs when the app opens or comes back.
+  Future<void> refreshAccount() async {
+    try {
+      setAccount(await Api.checkSession(session));
+    } catch (_) {}
   }
 
   // ---------- Google ----------
@@ -78,6 +109,8 @@ class AppState extends ChangeNotifier {
   String? loadError;
 
   Future<void> reload() async {
+    // Pull to refresh also picks up account changes (e.g. the admin renamed the user).
+    unawaited(refreshAccount());
     if (!connected) return;
     loading = true;
     notifyListeners();

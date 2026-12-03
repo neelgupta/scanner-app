@@ -41,11 +41,11 @@ type Usage = {
   filter: { user: string | null; provider: string | null; purpose: string | null };
   usdToInr: number;
   setup: { reader: string; ocr: string | null; model: string | null };
-  options: { users: string[]; providers: string[] };
+  options: { users: { id: string; username: string; removed: boolean }[]; providers: string[] };
   totals: Sums & { users: number };
   byModel: (Sums & { provider: string; model: string })[];
   byPurpose: (Sums & { purpose: string })[];
-  byUser: (Sums & { username: string | null; scans: number; drafts: number; last_at: string })[];
+  byUser: (Sums & { user_id: string | null; username: string | null; removed: boolean; scans: number; drafts: number; last_at: string })[];
   byDay: (Sums & { day: string })[];
   recent: Call[];
 };
@@ -158,8 +158,9 @@ export default function AiUsageView() {
         <select value={user} onChange={(e) => setParams({ user: e.target.value || null })} aria-label="User">
           <option value="">All users</option>
           {data.options.users.map((u) => (
-            <option key={u} value={u}>
-              {u}
+            <option key={u.id} value={u.id}>
+              {u.username}
+              {u.removed ? " (removed)" : ""}
             </option>
           ))}
         </select>
@@ -317,15 +318,16 @@ export default function AiUsageView() {
               </thead>
               <tbody>
                 {data.byUser.map((u) => (
-                  <tr key={u.username ?? "-"}>
+                  <tr key={u.user_id ?? `name:${u.username ?? "-"}`}>
                     <td>
-                      {u.username ? (
-                        <button className="link user-link" onClick={() => setParams({ user: u.username })}>
+                      {u.user_id ? (
+                        <button className="link user-link" onClick={() => setParams({ user: u.user_id })}>
                           {u.username}
                         </button>
                       ) : (
-                        <span className="muted">(no user)</span>
+                        <span className="muted">{u.username ?? "(no user)"}</span>
                       )}
+                      {u.removed && <span className="muted"> (removed)</span>}
                     </td>
                     <td className="num">{n(u.scans)}</td>
                     <td className="num">{n(u.drafts)}</td>

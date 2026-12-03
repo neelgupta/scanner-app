@@ -11,10 +11,10 @@ export const dynamic = "force-dynamic";
  */
 export const GET = route(async (req) => {
   const user = await requireUser(req);
-  await syncPending(user.username); // a purchase just made in the browser shows up straight away
+  await syncPending(user.id); // a purchase just made in the browser shows up straight away
   const invoicesReady = sellerReady(await deps.billing.invoiceSettings());
   const origin = publicOrigin(req);
-  const purchases = (await deps.billing.payments(user.username))
+  const purchases = (await deps.billing.payments(user.id))
     .filter((p) => p.status === "paid")
     .sort((a, b) => (b.paidAt ?? b.created).localeCompare(a.paidAt ?? a.created))
     .map((p) => ({

@@ -1,0 +1,372 @@
+"use client";
+
+/**
+ * One user, everything the admin can see: profile, plan, activity (last 30 days and totals), AI usage and payments.
+ * Card contents aren't shown: they stay in the user's own Google Sheet.
+ */
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+import { Avatar } from "./UsersView";
+import { type Payment, type PlanStatus, Expired, api, fmtDate, rupees, timeAgo, useAdmin } from "./client";
+
+type Day = { date: string; scans: number; scanErrors: number; drafts: number; logins: number };
+type Sums = { calls: number; errors: number; cost: number; pages: number; images: number; input_tokens: number; output_tokens: number; avg_ms: number };
+type Call = {
+  id: string;
+  at: string;
+  purpose: string;
+  provider: string;
+  model: string;
+  pages: number;
+  images: number;
+  input_tokens: number;
+  output_tokens: number;
+  duration_ms: number;
+  ok: boolean;
+  error: string | null;
+  cost_usd: number | null;
+};
+type Detail = {
+  user: {
+    id: string;
+    username: string;
+    name: string | null;
+    email: string | null;
+    phone: string | null;
+    admin: boolean;
+    created: string;
+    passwordChanged: string | null;
+    google: boolean;
+    photoUrl: string | null;
+    removedAt: string | null;
+  };
+  activity: {
+    lastSeen: string | null;
+    lastLogin: string | null;
+    lastScan: string | null;
+    totalScans: number;
+    last30: { scans: number; scanErrors: number; drafts: number; logins: number };
+    days: Day[];
+  };
+  plan: {
+    status: PlanStatus;
+    freeUsed: number;
+    subscription: { planName: string; startedAt: string; expiresAt: string; scanLimit: number | null; scansUsed: number; source: string } | null;
+  } | null;
+  ai: {
+    totals: Sums;
+    byModel: (Sums & { provider: string; model: string })[];
+    byPurpose: (Sums & { purpose: string })[];
+    recent: Call[];
+    usdToInr: number;
+  };
+  payments: (Payment & { invoiceUrl: string | null })[];
+};
+
+const PROVIDER: Record<string, string> = { "azure-ocr": "Azure OCR", openai: "OpenAI", gemini: "Google Gemini" };
+const PURPOSE: Record<string, string> = { scan: "Card scan", draft: "Follow-up draft" };
+const STATUS: Record<string, string> = { paid: "Paid", created: "Waiting", expired: "Not paid", failed: "Failed" };
+const n = (v: number) => v.toLocaleString("en-IN");
+const shortDay = (date: string) => new Date(`${date}T00:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+
+export default function UserDetailView({ username }: { username: string }) {
+  const { onExpired } = useAdmin();
+  const [data, setData] = useState<Detail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setData(await api<Detail>("GET", `/admin/api/users/${encodeURIComponent(username)}`));
+    } catch (e) {
+      if (e instanceof Expired) onExpired(e.message);
+      else setError((e as Error).message);
+    }
+  }, [onExpired, username]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  if (!data)
+    return (
+      <section>
+        <Link href="/admin/users" className="back-link">
+          ← Users
+        </Link>
+        {error ? <p className="error">{error}</p> : <p className="center">Loading…</p>}
+      </section>
+    );
+
+  const { user: u, activity: a, plan, ai, payments } = data;
+  const inr = (usd: number) => `₹${(usd * ai.usdToInr).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const paid = payments.filter((p) => p.status === "paid");
+  const maxScans = Math.max(1, ...a.days.map((d) => d.scans));
+
+  return (
+    <section className="user-detail">
+      <Link href="/admin/users" className="back-link">
+        ← Users
+      </Link>
+
+      {u.removedAt && (
+        <div className="card notice removed-notice">
+          <div>
+            <strong>Removed on {fmtDate(u.removedAt)}.</strong> They can't log in. Everything below is kept, and counts in the
+            Dashboard and AI usage totals.
+          </div>
+          <button
+            className="primary"
+            onClick={async () => {
+              try {
+                await api("POST", `/admin/api/users/${encodeURIComponent(u.username)}`);
+                await load();
+              } catch (e) {
+                if (e instanceof Expired) onExpired(e.message);
+                else setError((e as Error).message);
+              }
+            }}
+          >
+            Restore user
+          </button>
+        </div>
+      )}
+      {error && <p className="error">{error}</p>}
+
+      {/* Profile */}
+      <div className="card profile-card">
+        <Avatar user={{ username: u.username, name: u.name ?? undefined, photoUrl: u.photoUrl }} size={84} />
+        <div className="profile-main">
+          <h1>{u.name || u.username}</h1>
+          <p className="muted">
+            @{u.username}
+            {u.admin && <span className="badge admin">ADMIN</span>}
+            {u.google && <span className="badge google">GOOGLE</span>}
+          </p>
+          <div className="profile-facts">
+            <Fact label="Email" value={u.email} />
+            <Fact label="Mobile" value={u.phone} />
+            <Fact label="Joined" value={fmtDate(u.created)} />
+            <Fact label="Last active" value={a.lastSeen ? timeAgo(a.lastSeen) : "Never"} />
+            <Fact label="Last login" value={a.lastLogin ? timeAgo(a.lastLogin) : "—"} />
+            <Fact label="Sign-in" value={u.google ? "Google or password" : "Password"} />
+          </div>
+        </div>
+      </div>
+
+      {/* Numbers */}
+      <div className="tiles">
+        <Tile label="Cards scanned" value={n(a.totalScans)} sub={a.lastScan ? `last ${timeAgo(a.lastScan)}` : "none yet"} />
+        <Tile label="Scans · 30 days" value={n(a.last30.scans)} sub={a.last30.scanErrors ? `${n(a.last30.scanErrors)} couldn't be read` : undefined} />
+        <Tile label="Drafts · 30 days" value={n(a.last30.drafts)} />
+        <Tile label="Logins · 30 days" value={n(a.last30.logins)} />
+        <Tile label="AI cost" value={inr(ai.totals.cost)} sub={`${n(ai.totals.calls)} calls since they joined`} />
+        <Tile label="Paid" value={rupees(paid.reduce((s, p) => s + p.total, 0))} sub={`${paid.length} ${paid.length === 1 ? "purchase" : "purchases"}`} />
+      </div>
+
+      <div className="ai-grid">
+        {/* Plan */}
+        <div className="card">
+          <h2>Plan</h2>
+          {!plan ? (
+            <p className="muted">Admins don't need a plan.</p>
+          ) : plan.status.state === "active" && plan.subscription ? (
+            <>
+              <p className="plan-name">
+                <strong>{plan.subscription.planName}</strong>
+                {plan.status.limitReached && <span className="badge warn">OVER FAIR USE</span>}
+              </p>
+              <p className="muted">
+                {n(plan.subscription.scansUsed)}
+                {plan.subscription.scanLimit === null ? " scans used · no limit" : ` of ${n(plan.subscription.scanLimit)} scans used (fair use)`}
+              </p>
+              <p className="muted">
+                Since {fmtDate(plan.subscription.startedAt)} · until <strong>{fmtDate(plan.subscription.expiresAt)}</strong> ·{" "}
+                {plan.subscription.source === "admin" ? "given by an admin" : "bought in the app"}
+              </p>
+            </>
+          ) : plan.status.state === "free" ? (
+            <>
+              <p className="plan-name">
+                <strong>Free scans</strong>
+              </p>
+              <p className="muted">
+                {n(plan.status.scansLeft ?? 0)} of {n(plan.status.freeScans)} left ({n(plan.freeUsed)} used)
+              </p>
+            </>
+          ) : (
+            <>
+              <p className="plan-name">
+                <strong className="bad">{plan.status.reason === "expired" ? "Plan ended" : "Out of free scans"}</strong>
+              </p>
+              <p className="muted">{plan.status.reason === "expired" && plan.status.expiresAt ? `Ended ${fmtDate(plan.status.expiresAt)}` : "Needs a plan to scan."}</p>
+            </>
+          )}
+        </div>
+
+        {/* Activity */}
+        <div className="card">
+          <h2>Scans · last 30 days</h2>
+          <div className="mini-chart" role="img" aria-label={`Scans per day, last 30 days: ${a.last30.scans} in total`}>
+            {a.days.map((d) => (
+              <div key={d.date} className="mini-bar-col" title={`${shortDay(d.date)}: ${d.scans} scans, ${d.drafts} drafts, ${d.logins} logins`}>
+                <span className="mini-bar" style={{ height: `${d.scans ? Math.max(6, (d.scans / maxScans) * 100) : 0}%` }} />
+              </div>
+            ))}
+          </div>
+          <div className="mini-axis muted">
+            <span>{shortDay(a.days[0].date)}</span>
+            <span>Today</span>
+          </div>
+        </div>
+      </div>
+
+      {/* AI usage */}
+      <div className="card list">
+        <div className="card-head">
+          <div>
+            <h2>AI usage</h2>
+            <p className="muted">
+              {n(ai.totals.calls)} calls · {n(ai.totals.input_tokens + ai.totals.output_tokens)} tokens · {n(ai.totals.pages)} OCR pages ·{" "}
+              {ai.totals.errors ? <span className="bad">{n(ai.totals.errors)} failed</span> : "none failed"} ·{" "}
+              <Link href={`/admin/ai?user=${encodeURIComponent(u.id)}&range=90d`}>See on AI usage</Link>
+            </p>
+          </div>
+        </div>
+        {ai.totals.calls === 0 ? (
+          <p className="muted pad">No AI calls yet.</p>
+        ) : (
+          <>
+            <table className="compact">
+              <thead>
+                <tr>
+                  <th>Service</th>
+                  <th>Model</th>
+                  <th className="num">Calls</th>
+                  <th className="num">Tokens in / out</th>
+                  <th className="num">Cost</th>
+                </tr>
+              </thead>
+              <tbody>
+                {ai.byModel.map((m) => (
+                  <tr key={`${m.provider}/${m.model}`}>
+                    <td>
+                      <span className={`svc svc-${m.provider}`}>{PROVIDER[m.provider] ?? m.provider}</span>
+                    </td>
+                    <td className="mono">{m.model}</td>
+                    <td className="num">{n(m.calls)}</td>
+                    <td className="num">{m.input_tokens || m.output_tokens ? `${n(m.input_tokens)} / ${n(m.output_tokens)}` : `${n(m.pages)} pages`}</td>
+                    <td className="num">
+                      <strong>{inr(m.cost)}</strong>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <h3 className="sub-head">Latest calls</h3>
+            <table className="compact ai-calls">
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Purpose</th>
+                  <th>Service · model</th>
+                  <th className="num">Time</th>
+                  <th className="num">Cost</th>
+                  <th>Result</th>
+                </tr>
+              </thead>
+              <tbody>
+                {ai.recent.map((c) => (
+                  <tr key={c.id}>
+                    <td title={new Date(c.at).toLocaleString()}>{timeAgo(c.at)}</td>
+                    <td>{PURPOSE[c.purpose] ?? c.purpose}</td>
+                    <td>
+                      <span className={`svc svc-${c.provider}`}>{PROVIDER[c.provider] ?? c.provider}</span> <span className="mono">{c.model}</span>
+                    </td>
+                    <td className="num">{(c.duration_ms / 1000).toFixed(1)} s</td>
+                    <td className="num">{c.cost_usd === null ? "—" : inr(c.cost_usd)}</td>
+                    <td>
+                      {c.ok ? (
+                        <span className="pay paid">OK</span>
+                      ) : (
+                        <span className="pay failed" title={c.error ?? ""}>
+                          Failed
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>
+        )}
+      </div>
+
+      {/* Payments */}
+      <div className="card list">
+        <div className="card-head">
+          <h2>Payments</h2>
+        </div>
+        {payments.length === 0 ? (
+          <p className="muted pad">No payments yet.</p>
+        ) : (
+          <table className="compact">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Plan</th>
+                <th className="num">Total</th>
+                <th>Status</th>
+                <th>Razorpay ID</th>
+                <th>Invoice</th>
+              </tr>
+            </thead>
+            <tbody>
+              {payments.map((p) => (
+                <tr key={p.id}>
+                  <td title={new Date(p.paidAt ?? p.created).toLocaleString()}>{fmtDate(p.paidAt ?? p.created)}</td>
+                  <td>{p.planName}</td>
+                  <td className="num">
+                    <strong>{rupees(p.total)}</strong>
+                  </td>
+                  <td>
+                    <span className={`pay ${p.status}`}>{STATUS[p.status] ?? p.status}</span>
+                  </td>
+                  <td className="mono">{p.providerPaymentId ?? "—"}</td>
+                  <td>
+                    {p.invoiceUrl ? (
+                      <a href={p.invoiceUrl} target="_blank" rel="noreferrer">
+                        {p.invoiceNo}
+                      </a>
+                    ) : (
+                      <span className="muted">{p.invoiceNo ?? "—"}</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+      <p className="muted small">The cards this user scanned are kept in their own Google Sheet, not on the server, so only counts are shown here.</p>
+    </section>
+  );
+}
+
+function Fact({ label, value }: { label: string; value: string | null }) {
+  return (
+    <div className="fact">
+      <span className="fact-label">{label}</span>
+      <span className="fact-value">{value || "—"}</span>
+    </div>
+  );
+}
+
+function Tile({ label, value, sub }: { label: string; value: string; sub?: string }) {
+  return (
+    <div className="tile">
+      <div className="tile-label">{label}</div>
+      <div className="tile-value">{value}</div>
+      {sub && <div className="tile-sub">{sub}</div>}
+    </div>
+  );
+}

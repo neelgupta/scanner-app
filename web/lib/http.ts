@@ -59,10 +59,10 @@ export function route<A extends unknown[]>(fn: (req: Request, ...rest: A) => Pro
   };
 }
 
-/** Parses a JSON body (max 100 KB). */
-export async function readJson(req: Request): Promise<unknown> {
+/** Parses a JSON body (max 100 KB, or `maxBytes` for routes that take a photo). */
+export async function readJson(req: Request, maxBytes = 100 * 1024): Promise<unknown> {
   const text = await req.text();
-  if (text.length > 100 * 1024) throw new HttpError(413, "Request is too large.");
+  if (text.length > maxBytes) throw new HttpError(413, "Request is too large.");
   if (!text) return {};
   try {
     return JSON.parse(text);
@@ -105,7 +105,12 @@ export async function requireUser(req: Request): Promise<UserRecord> {
   const session = token && deps.sessionSecret ? readSessionInfo(token, deps.sessionSecret) : null;
   const user = session ? await deps.users.find(session.username) : undefined;
   // A password reset signs out every login made before it.
-  const stale = user?.passwordChanged && session && session.issuedAt < Date.parse(user.passwordChanged);
+  // A password reset signs out every login made before it; a login from before the account existed belongs to a
+  // removed user who had the same username, so it never works for the new one.
+  const stale =
+    !!user &&
+    !!session &&
+    (session.issuedAt < Date.parse(user.created) - 1000 || (!!user.passwordChanged && session.issuedAt < Date.parse(user.passwordChanged)));
   if (!session || !user || stale) throw new HttpError(401, "Your login has expired or the account was removed. Please log in again.");
   if (!user.admin) await deps.stats.record(user.username, "seen");
   return user;

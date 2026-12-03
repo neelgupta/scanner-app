@@ -36,7 +36,7 @@ export const POST = route(async (req) => {
     if (!limits.scan(user.username)) throw new HttpError(429, "Scan limit reached for this hour. Try again later.");
     const [jpeg, backJpeg] = await Promise.all([normalize(front), back instanceof File ? normalize(back) : undefined]);
     try {
-      fields = await withAiContext(user.username, "scan", () => deps.extract(jpeg, backJpeg));
+      fields = await withAiContext(user, "scan", () => deps.extract(jpeg, backJpeg));
     } catch (e) {
       await deps.stats.record(user.username, "scanError");
       throw e;

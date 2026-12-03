@@ -9,10 +9,10 @@ export const dynamic = "force-dynamic";
  */
 export const GET = route(async (req) => {
   const user = await requireUser(req);
-  await syncPending(user.username);
+  await syncPending(user.id);
   const now = Date.now();
   // A link still open from earlier, made with the current Razorpay key (older keys' links aren't offered).
-  const open = (await pendingPayments(user.username)).find(
+  const open = (await pendingPayments(user.id)).find(
     (p) => p.linkUrl && p.providerKey === deps.payments.keyId && now - Date.parse(p.created) < LINK_MINUTES * 60_000,
   );
   return json({

@@ -26,7 +26,8 @@ export async function printBanner() {
     console.log("⚠  No AI set up: set OPENAI_API_KEY (or GEMINI_API_KEY) in .env. Scanning will fail until then.");
   }
   try {
-    const [users, plans, settings] = await Promise.all([deps.users.list(), deps.billing.plans(), deps.billing.settings()]);
+    const [allUsers, plans, settings] = await Promise.all([deps.users.list(), deps.billing.plans(), deps.billing.settings()]);
+    const users = allUsers.filter((u) => !u.removedAt);
     const admins = users.filter((u) => u.admin).length;
     console.log(`Database: connected. App users: ${users.length - admins}`);
     if (!admins) console.log("⚠  No admin yet: set ADMIN_USERNAME / ADMIN_PASSWORD in .env and run: npm run seed");

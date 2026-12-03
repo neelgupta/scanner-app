@@ -73,6 +73,45 @@ class GoogleAccount {
     _account = null;
   }
 
+  /// "Continue with Google" (logging in to the app): pick a Google account; returns the ID token our server checks.
+  /// Returns null when the user closes the account picker.
+  Future<String?> loginToken() async {
+    await _init();
+    final GoogleSignInAccount account;
+    try {
+      // Hint the Drive scope too, so connecting Drive right after login is one consent, not a second account pick.
+      account = await GoogleSignIn.instance.authenticate(scopeHint: driveScopes);
+    } on GoogleSignInException catch (e) {
+      if (e.code == GoogleSignInExceptionCode.canceled || e.code == GoogleSignInExceptionCode.interrupted) return null;
+      throw GoogleNotConnected("Google sign-in didn't work: ${e.description ?? e.code.name}");
+    }
+    final token = account.authentication.idToken;
+    if (token == null) throw GoogleNotConnected("Google didn't return a sign-in token. Try again.");
+    _loginAccount = account;
+    return token;
+  }
+
+  GoogleSignInAccount? _loginAccount;
+
+  /// Right after "Continue with Google": connects Drive with the same Google account (no second account pick;
+  /// Google asks once to allow the app's own Drive files). Returns the email, or null if the user said no.
+  Future<String?> connectAfterLogin(String appUser) async {
+    final account = _loginAccount;
+    _loginAccount = null;
+    if (account == null) return null;
+    try {
+      final authz = await account.authorizationClient.authorizeScopes(driveScopes);
+      _accessToken = authz.accessToken;
+      _account = account;
+      _email = account.email;
+      final p = await SharedPreferences.getInstance();
+      await p.setString(_key(appUser), account.email);
+      return account.email;
+    } on GoogleSignInException {
+      return null; // declined or closed: they can connect later from Home
+    }
+  }
+
   /// Interactive: choose a Google account and allow access to the app's own Drive files.
   Future<String> connect(String appUser) async {
     await _init();

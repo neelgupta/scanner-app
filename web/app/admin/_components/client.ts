@@ -21,6 +21,10 @@ export type User = {
   name?: string;
   email?: string;
   phone?: string;
+  /** Signed link to the profile photo, or null without one. */
+  photoUrl?: string | null;
+  /** Set when the user was removed (soft delete: their data is kept and they can be restored). */
+  removedAt?: string | null;
   created: string;
   admin: boolean;
   lastSeen?: string | null;
