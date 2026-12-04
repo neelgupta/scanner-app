@@ -1,4 +1,5 @@
 import { withAiContext } from "@/lib/aiUsage";
+import { scanRecord } from "@/lib/cardRecord";
 import { chargeScan } from "@/lib/checkout";
 import { HttpError, deps, json, limits, requireUser, route } from "@/lib/http";
 import { InvalidImageError, normalizeImage } from "@/lib/imaging";
@@ -15,7 +16,10 @@ async function normalize(file: File): Promise<Buffer> {
   }
 }
 
-/** Photo in (form field "image", plus optionally "back"), extracted fields out. Nothing is stored. */
+/**
+ * Photo in (form field "image", plus optionally "back"), extracted fields out. The card (details and photos) is also
+ * stored as "scanned" (every app version sends its scans here); `cardId` lets the app mark it saved later.
+ */
 export const POST = route(async (req) => {
   const user = await requireUser(req);
   if (Number(req.headers.get("content-length") ?? 0) > 2 * MAX_BYTES + 1024 * 1024)
@@ -32,9 +36,11 @@ export const POST = route(async (req) => {
   // Free scans / plan: checked (and one taken) before the AI runs; given back if the card can't be read.
   const charged = user.admin ? null : await chargeScan(user.username);
   let fields;
+  let jpeg: Buffer;
+  let backJpeg: Buffer | undefined;
   try {
     if (!limits.scan(user.username)) throw new HttpError(429, "Scan limit reached for this hour. Try again later.");
-    const [jpeg, backJpeg] = await Promise.all([normalize(front), back instanceof File ? normalize(back) : undefined]);
+    [jpeg, backJpeg] = await Promise.all([normalize(front), back instanceof File ? normalize(back) : undefined]);
     try {
       fields = await withAiContext(user, "scan", () => deps.extract(jpeg, backJpeg));
     } catch (e) {
@@ -47,5 +53,12 @@ export const POST = route(async (req) => {
     throw e;
   }
   await deps.stats.record(user.username, "scan");
-  return json({ fields, ...(user.admin ? {} : { plan: await deps.billing.status(user.username) }) });
+  // Kept even if the app never saves it (older apps save to the user's Sheet themselves). Never fails the scan.
+  let cardId: string | null = null;
+  try {
+    cardId = (await deps.cards.create(user.id, scanRecord(fields), jpeg, backJpeg, false)).id;
+  } catch (e) {
+    console.error(`couldn't store the scan of ${user.username}:`, e);
+  }
+  return json({ fields, cardId, ...(user.admin ? {} : { plan: await deps.billing.status(user.username) }) });
 });

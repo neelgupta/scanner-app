@@ -64,7 +64,7 @@ type Detail = {
   };
   payments: (Payment & { invoiceUrl: string | null })[];
   cards: {
-    counts: { total: number; synced: number; notSynced: number; deleted: number };
+    counts: { total: number; synced: number; notSynced: number; deleted: number; scanned: number };
     list: SavedCard[];
   };
   range: { from: string; to: string; earliest: string; days: number };
@@ -77,6 +77,7 @@ type SavedCard = {
   drive: "synced" | "not_synced";
   syncedAt: string | null;
   deletedAt: string | null;
+  savedAt: string | null;
 };
 
 const PROVIDER: Record<string, string> = { "azure-ocr": "Azure OCR", openai: "OpenAI", gemini: "Google Gemini" };
@@ -391,6 +392,7 @@ export default function UserDetailView({ username }: { username: string }) {
           <h2>Saved cards</h2>
           <span className="muted small">
             {n(cards.counts.total)} saved · {n(cards.counts.synced)} synced · {n(cards.counts.notSynced)} not synced
+            {cards.counts.scanned ? ` · ${n(cards.counts.scanned)} scanned only` : ""}
             {cards.counts.deleted ? ` · ${n(cards.counts.deleted)} deleted by the user` : ""}
           </span>
         </div>
@@ -424,6 +426,10 @@ export default function UserDetailView({ username }: { username: string }) {
                   <td>
                     {c.deletedAt ? (
                       <span className="pay" title={`Deleted ${new Date(c.deletedAt).toLocaleString()}`}>Deleted</span>
+                    ) : !c.savedAt ? (
+                      <span className="pay created" title="Read by the server. Older app versions save it to the user's Sheet themselves.">
+                        Scanned
+                      </span>
                     ) : c.drive === "synced" ? (
                       <span className="pay paid" title={c.syncedAt ? `Synced ${new Date(c.syncedAt).toLocaleString()}` : undefined}>
                         Synced
@@ -486,8 +492,10 @@ export default function UserDetailView({ username }: { username: string }) {
         )}
       </div>
       <p className="muted small">
-        Every card the user saves is kept on our server. Synced cards are also in their own Google Sheet; not synced ones go
-        there once they connect Google Drive in the app.
+        Every card the user scans is kept on our server (photos too). Saved cards that are synced are also in their own
+        Google Sheet; not synced ones go there once they connect Google Drive. &quot;Scanned&quot; cards were read but not
+        marked saved: older app versions save them to the Sheet themselves.
+        Cards from before the server kept them are only in the user&apos;s Sheet.
       </p>
     </section>
   );

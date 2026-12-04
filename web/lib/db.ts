@@ -215,6 +215,14 @@ export const MIGRATIONS: string[] = [
   );
   create index cards_user on cards (user_id, created desc);
   `,
+  // 10: every scan is stored as it's read (POST /scan), so cards from every app version reach the database.
+  // saved_at: when the user saved it in the app (null: only scanned, e.g. an older app that saves to the Sheet itself,
+  // or a scan the user discarded). Cards made before this were all saved in the app.
+  `
+  alter table cards add column saved_at timestamptz;
+  update cards set saved_at = created;
+  create index cards_created on cards (created desc);
+  `,
 ];
 
 /** Applies the migrations that haven't run yet. Safe if two servers start at once (advisory lock). */

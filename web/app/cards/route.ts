@@ -1,4 +1,4 @@
-import { RecordIn } from "@/lib/cards";
+import { RecordIn, validCardId } from "@/lib/cards";
 import { HttpError, deps, json, requireUser, route } from "@/lib/http";
 import { InvalidImageError, normalizeImage } from "@/lib/imaging";
 
@@ -27,7 +27,10 @@ export const GET = route(async (req) => {
   return json({ cards });
 });
 
-/** Saves a card: form fields "record" (JSON), "front" and "back" (photos, optional). Always kept, Drive or not. */
+/**
+ * Saves a card: form fields "record" (JSON), "front" and "back" (photos, optional), "scanId" (the cardId /scan gave,
+ * to save that stored scan instead of making a new card). Always kept, Drive or not.
+ */
 export const POST = route(async (req) => {
   const user = await requireUser(req);
   if (Number(req.headers.get("content-length") ?? 0) > 2 * MAX_BYTES + 1024 * 1024)
@@ -45,6 +48,10 @@ export const POST = route(async (req) => {
     throw new HttpError(400, "The card details are missing or not valid.");
   }
   const [front, back] = await Promise.all([photo(form.get("front")), photo(form.get("back"))]);
-  const card = await deps.cards.create(user.id, record, front, back);
+  // Saving a card the server stored when it was scanned: that one becomes the saved card (no second copy).
+  const scanId = String(form.get("scanId") ?? "");
+  const card =
+    (validCardId(scanId) ? await deps.cards.confirm(user.id, scanId, record, front, back) : undefined) ??
+    (await deps.cards.create(user.id, record, front, back));
   return json({ card }, 201);
 });

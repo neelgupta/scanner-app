@@ -294,12 +294,13 @@ class AppState extends ChangeNotifier {
     List<String> tags = const [],
     String? note,
     bool fromChat = false,
+    String? scanId,
   }) async {
     final base = {
       ...buildRecord(fields, null, event: currentEvent, tags: tags, note: note),
       'Source': fromChat ? 'Chat' : 'Scan',
     };
-    final id = await Api.createCard(session, base, frontPath: frontPath, backPath: backPath);
+    final id = await Api.createCard(session, base, frontPath: frontPath, backPath: backPath, scanId: scanId);
     final record = <String, String?>{...base, cardIdColumn: id};
 
     String? warning;

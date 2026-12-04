@@ -284,6 +284,7 @@ class ScanQueue extends ChangeNotifier {
         frontPath: item.photoPath,
         note: item.notes.isEmpty ? null : item.notes.join('\n'),
         fromChat: true,
+        scanId: result.cardId,
       );
       // Notes sent while it was being saved go onto the saved contact.
       final late = item.notes.join('\n');

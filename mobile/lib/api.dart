@@ -402,7 +402,11 @@ class Api {
       ..files.add(await http.MultipartFile.fromPath('image', imagePath, filename: 'card.jpg'));
     if (backPath != null) req.files.add(await http.MultipartFile.fromPath('back', backPath, filename: 'back.jpg'));
     final json = await _send(req, const Duration(seconds: 90)) as Map<String, dynamic>;
-    return ScanResult(Map<String, dynamic>.from(json['fields'] as Map), plan: PlanStatus.fromJson(json['plan']));
+    return ScanResult(
+      Map<String, dynamic>.from(json['fields'] as Map),
+      plan: PlanStatus.fromJson(json['plan']),
+      cardId: json['cardId'] as String?,
+    );
   }
 
   // ---------- Saved cards (every card is kept on the server; "drive" says if it's in the user's Sheet yet) ----------
@@ -416,10 +420,13 @@ class Api {
       );
 
   /// Saves a card (details and photos). Returns its id.
-  static Future<String> createCard(Session session, Map<String, String?> record, {String? frontPath, String? backPath}) async {
+  /// `scanId`: the cardId the scan returned (the server already has it; this marks it saved).
+  static Future<String> createCard(Session session, Map<String, String?> record,
+      {String? frontPath, String? backPath, String? scanId}) async {
     final req = http.MultipartRequest('POST', await _uri('/cards'))
       ..headers['Authorization'] = 'Bearer ${session.token}'
       ..fields['record'] = jsonEncode(record);
+    if (scanId != null) req.fields['scanId'] = scanId;
     if (frontPath != null) req.files.add(await http.MultipartFile.fromPath('front', frontPath, filename: 'card.jpg'));
     if (backPath != null) req.files.add(await http.MultipartFile.fromPath('back', backPath, filename: 'back.jpg'));
     final json = await _send(req, const Duration(seconds: 90)) as Map;

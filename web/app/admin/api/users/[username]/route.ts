@@ -95,7 +95,7 @@ export const GET = route(async (req, ctx: Ctx) => {
       list: cardList
         .filter((c) => inRange(c.created))
         .slice(0, 200)
-        .map((c) => ({ id: c.id, created: c.created, record: c.record, drive: c.drive, syncedAt: c.syncedAt, deletedAt: c.deletedAt })),
+        .map((c) => ({ id: c.id, created: c.created, record: c.record, drive: c.drive, syncedAt: c.syncedAt, deletedAt: c.deletedAt, savedAt: c.savedAt })),
     },
     payments: shownPayments
       .sort((a, b) => (b.paidAt ?? b.created).localeCompare(a.paidAt ?? a.created))

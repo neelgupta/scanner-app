@@ -16,8 +16,11 @@ import 'scan_screen.dart';
 /// After a scan: what was read, quick tags and a conversation note, then save.
 /// Pops with 'next' (scan another) or 'done'.
 class CardScannedScreen extends StatefulWidget {
-  const CardScannedScreen({super.key, required this.fields, required this.frontPath, this.backPath});
+  const CardScannedScreen({super.key, required this.fields, required this.frontPath, this.backPath, this.scanId});
   final Map<String, dynamic> fields;
+
+  /// The server's stored copy of this scan (saving marks it saved).
+  final String? scanId;
   final String frontPath;
   final String? backPath;
 
@@ -28,6 +31,7 @@ class CardScannedScreen extends StatefulWidget {
 class _CardScannedScreenState extends State<CardScannedScreen> {
   late Map<String, dynamic> _fields = Map.of(widget.fields);
   late String? _backPath = widget.backPath;
+  late String? _scanId = widget.scanId;
   final _tags = <String>{};
   final _note = TextEditingController();
   bool _saving = false;
@@ -60,7 +64,7 @@ class _CardScannedScreenState extends State<CardScannedScreen> {
     try {
       final result = await Api.scanCard(s.session, widget.frontPath, backPath: path);
       s.setPlan(result.plan);
-      if (mounted) setState(() => (_fields = result.fields, _backPath = path));
+      if (mounted) setState(() => (_fields = result.fields, _backPath = path, _scanId = result.cardId ?? _scanId));
     } on SessionExpired catch (e) {
       if (mounted) await goToLogin(context, message: e.message);
     } on PaymentRequired catch (e) {
@@ -92,6 +96,7 @@ class _CardScannedScreenState extends State<CardScannedScreen> {
         backPath: _backPath,
         tags: _tags.toList(),
         note: note.isEmpty ? null : note,
+        scanId: _scanId,
       );
       if (!mounted) return;
       final message = result.warning ?? 'Saved ${recordTitleOf(result.record)} to your Google Sheet.';

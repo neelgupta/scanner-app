@@ -116,6 +116,15 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
 }
 
 
+/** An image the admin API serves (needs the login, so <img src> can't load it directly): a blob: URL, or null. */
+export async function adminImage(path: string): Promise<string | null> {
+  const t = readToken();
+  const res = await fetch(path, { headers: t ? { Authorization: `Bearer ${t}` } : {} });
+  if (res.status === 401) throw new Expired("Your login has expired. Please log in again.");
+  if (!res.ok) return null;
+  return URL.createObjectURL(await res.blob());
+}
+
 export const fmtDate = (iso: string) => {
   const d = new Date(iso);
   return isNaN(d.getTime()) ? "" : d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });

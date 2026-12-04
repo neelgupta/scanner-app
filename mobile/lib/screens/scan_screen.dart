@@ -177,7 +177,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
       if (!mounted) return;
       final next = await openPage<String>(
         context,
-        CardScannedScreen(fields: result.fields, frontPath: front, backPath: back),
+        CardScannedScreen(fields: result.fields, frontPath: front, backPath: back, scanId: result.cardId),
       );
       if (!mounted) return;
       if (next == 'done') {
