@@ -82,143 +82,237 @@ export default function CardDetailView({ id }: { id: string }) {
     .map((t) => t.trim())
     .filter(Boolean);
 
+  const name = v(r, "Name") || v(r, "Business") || "Unnamed card";
+  const role = [v(r, "Designation"), v(r, "Name") ? v(r, "Business") : null]
+    .filter(Boolean)
+    .join(" · ");
+  const source =
+    v(r, "Source") === "Chat"
+      ? "Chat"
+      : v(r, "Source") === "Scan"
+        ? "Camera scan"
+        : null;
+  const social = v(r, "Social Media");
+  const category = v(r, "Category");
+  const note = v(r, "Conversation Note");
+  const more = v(r, "Notes");
+  const hasContact =
+    phones.length || emails.length || website || address || category || social;
+
   return (
-    <section className="user-detail">
+    <section className="cd">
       {back}
 
-      {/* Who's on the card */}
-      <div className="card profile-card" style={{ flexWrap: "wrap" }}>
-        <Photos card={card} onExpired={onExpired} />
-        <div className="profile-main" style={{ minWidth: 280 }}>
-          <h1>{v(r, "Name") || v(r, "Business") || "Unnamed card"}</h1>
-          <p className="muted">
-            {[v(r, "Designation"), v(r, "Name") ? v(r, "Business") : null]
-              .filter(Boolean)
-              .join(" · ") || "—"}
-            <span
-              className={st.cls}
-              title={st.title}
-              style={{ marginLeft: 10 }}
-            >
-              {st.label}
-            </span>
-          </p>
-          <div className="profile-facts">
-            <Fact label={phones.length > 1 ? "Mobiles" : "Mobile"}>
-              {phones.length
-                ? phones.map((p) => (
-                    <div key={p}>
-                      <a href={`tel:${p}`}>{p}</a>
-                    </div>
-                  ))
-                : null}
-            </Fact>
-            <Fact label={emails.length > 1 ? "Emails" : "Email"}>
-              {emails.length
-                ? emails.map((e) => (
-                    <div key={e}>
-                      <a href={`mailto:${e}`}>{e}</a>
-                    </div>
-                  ))
-                : null}
-            </Fact>
-            <Fact label="Website">
-              {website ? (
-                <a
-                  href={
-                    /^https?:\/\//i.test(website)
-                      ? website
-                      : `https://${website}`
-                  }
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  {website}
-                </a>
-              ) : null}
-            </Fact>
-            <Fact label="Category">{v(r, "Category")}</Fact>
-            <Fact label="Address">{address || null}</Fact>
-            <Fact label="Social media">{v(r, "Social Media")}</Fact>
+      <div className="cd-layout">
+        {/* Left: the photos the user scanned, and anything else printed on the card */}
+        <aside className="cd-side">
+          <div className="card cd-photos">
+            <Photos card={card} onExpired={onExpired} />
           </div>
-        </div>
-      </div>
+          {more && (
+            <div className="card">
+              <h2>More from the card</h2>
+              <p className="cd-more">{more}</p>
+            </div>
+          )}
+        </aside>
 
-      <div className="ai-grid">
-        {/* What the user added in the app */}
-        <div className="card">
-          <h2>Follow-up</h2>
-          <div className="profile-facts">
-            <Fact label="Status">{v(r, "Status") ?? "New"}</Fact>
-            <Fact label="Event">{v(r, "Event")}</Fact>
-            <Fact label="Tags">
-              {tags.length ? (
-                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                  {tags.map((t) => (
-                    <span key={t} className="pay">
-                      {t}
-                    </span>
-                  ))}
+        <div className="cd-main">
+          {/* Who's on the card, and how to reach them */}
+          <div className="card">
+            <div className="cd-head">
+              <div style={{ minWidth: 0 }}>
+                <h1>{name}</h1>
+                {role && <p className="cd-role">{role}</p>}
+                <div className="cd-chips">
+                  <span className={st.cls} title={st.title}>
+                    {st.label}
+                  </span>
+                  {category && <span className="pay">{category}</span>}
+                  {source && <span className="pay">via {source}</span>}
                 </div>
-              ) : null}
-            </Fact>
-          </div>
-          <div style={{ marginTop: 14 }}>
-            <Fact label="Conversation note">
-              {v(r, "Conversation Note") ? (
-                <div style={{ whiteSpace: "pre-wrap", fontWeight: 500 }}>
-                  {v(r, "Conversation Note")}
-                </div>
-              ) : null}
-            </Fact>
-          </div>
-        </div>
+              </div>
+              <div className="cd-actions">
+                {phones[0] && (
+                  <a className="cd-btn" href={`tel:${phones[0]}`}>
+                    <Icon d={ICONS.phone} /> Call
+                  </a>
+                )}
+                {emails[0] && (
+                  <a className="cd-btn" href={`mailto:${emails[0]}`}>
+                    <Icon d={ICONS.mail} /> Email
+                  </a>
+                )}
+              </div>
+            </div>
 
-        {/* Where it came from */}
-        <div className="card">
-          <h2>Record</h2>
-          <div className="profile-facts">
-            <Fact label="User">
-              <Link href={`/admin/users/${encodeURIComponent(card.username)}`}>
-                {card.name ? `${card.name} (${card.username})` : card.username}
-              </Link>
-            </Fact>
-            <Fact label="Sent from">
-              {v(r, "Source") === "Chat"
-                ? "Chat"
-                : v(r, "Source") === "Scan"
-                  ? "Camera scan"
-                  : null}
-            </Fact>
-            <Fact label="Date on the card">{v(r, "Date")}</Fact>
-            <Fact label="Scanned (stored on the server)">
-              {when(card.created)}
-            </Fact>
-            <Fact label="Saved in the app">
-              {when(card.savedAt) ??
-                (card.deletedAt ? null : "Not marked saved")}
-            </Fact>
-            <Fact label="Google Sheet">
-              {card.savedAt
-                ? card.drive === "synced"
-                  ? "In the user's Sheet"
-                  : "Not synced yet"
-                : "Older app versions save it themselves"}
-            </Fact>
-            {card.deletedAt && (
-              <Fact label="Deleted by the user">{when(card.deletedAt)}</Fact>
+            {hasContact ? (
+              <div className="cd-contact">
+                {phones.length > 0 && (
+                  <Row icon={ICONS.phone} label={phones.length > 1 ? "Mobiles" : "Mobile"}>
+                    {phones.map((p) => (
+                      <div key={p}>
+                        <a href={`tel:${p}`}>{p}</a>
+                      </div>
+                    ))}
+                  </Row>
+                )}
+                {emails.length > 0 && (
+                  <Row icon={ICONS.mail} label={emails.length > 1 ? "Emails" : "Email"}>
+                    {emails.map((e) => (
+                      <div key={e}>
+                        <a href={`mailto:${e}`}>{e}</a>
+                      </div>
+                    ))}
+                  </Row>
+                )}
+                {website && (
+                  <Row icon={ICONS.globe} label="Website">
+                    <a
+                      href={/^https?:\/\//i.test(website) ? website : `https://${website}`}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {website}
+                    </a>
+                  </Row>
+                )}
+                {social && (
+                  <Row icon={ICONS.at} label="Social media">
+                    {social}
+                  </Row>
+                )}
+                {address && (
+                  <Row icon={ICONS.pin} label="Address" wide>
+                    {address}
+                  </Row>
+                )}
+              </div>
+            ) : (
+              <p className="muted" style={{ margin: "16px 0 0" }}>
+                No contact details were read from this card.
+              </p>
             )}
           </div>
+
+          <div className="cd-pair">
+            {/* What the user added in the app */}
+            <div className="card">
+              <h2>Follow-up</h2>
+              <dl className="cd-kv">
+                <dt>Status</dt>
+                <dd>
+                  <span className="pay">{v(r, "Status") ?? "New"}</span>
+                </dd>
+                <dt>Event</dt>
+                <dd>{v(r, "Event") ?? <Dash />}</dd>
+                <dt>Tags</dt>
+                <dd>
+                  {tags.length ? (
+                    <span className="cd-chips" style={{ margin: 0 }}>
+                      {tags.map((t) => (
+                        <span key={t} className="pay">
+                          {t}
+                        </span>
+                      ))}
+                    </span>
+                  ) : (
+                    <Dash />
+                  )}
+                </dd>
+              </dl>
+              <div className="cd-note">
+                <span className="fact-label">Conversation note</span>
+                {note ? <p>{note}</p> : <p className="muted">No note added.</p>}
+              </div>
+            </div>
+
+            {/* Where it came from */}
+            <div className="card">
+              <h2>Record</h2>
+              <dl className="cd-kv">
+                <dt>User</dt>
+                <dd>
+                  <Link href={`/admin/users/${encodeURIComponent(card.username)}`}>
+                    {card.name ?? card.username}
+                  </Link>
+                  {card.name && <div className="muted cd-sub">{card.username}</div>}
+                </dd>
+                <dt>Sent from</dt>
+                <dd>{source ?? <Dash />}</dd>
+                <dt>Date on the card</dt>
+                <dd>{v(r, "Date") ?? <Dash />}</dd>
+                <dt>Scanned</dt>
+                <dd>{when(card.created) ?? <Dash />}</dd>
+                <dt>Saved in the app</dt>
+                <dd>{when(card.savedAt) ?? (card.deletedAt ? <Dash /> : "Not marked saved")}</dd>
+                <dt>Google Sheet</dt>
+                <dd>
+                  {card.savedAt
+                    ? card.drive === "synced"
+                      ? "In the user's Sheet"
+                      : "Not synced yet"
+                    : "Older app versions save it themselves"}
+                </dd>
+                {card.deletedAt && (
+                  <>
+                    <dt>Deleted by the user</dt>
+                    <dd>{when(card.deletedAt)}</dd>
+                  </>
+                )}
+              </dl>
+            </div>
+          </div>
         </div>
       </div>
-
-      {v(r, "Notes") && (
-        <div className="card">
-          <h2>More from the card</h2>
-          <p style={{ whiteSpace: "pre-wrap", margin: 0 }}>{v(r, "Notes")}</p>
-        </div>
-      )}
     </section>
+  );
+}
+
+const Dash = () => <span className="muted">—</span>;
+
+/** Simple line icons (24×24, stroked). */
+const ICONS = {
+  phone:
+    "M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z",
+  mail: "M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm18 2-10 7L2 6",
+  globe:
+    "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z",
+  pin: "M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0zM12 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
+  at: "M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.9 7.9M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",
+};
+
+function Icon({ d }: { d: string }) {
+  return (
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
+      strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={d} />
+    </svg>
+  );
+}
+
+/** A contact detail with its icon. */
+function Row({
+  icon,
+  label,
+  wide,
+  children,
+}: {
+  icon: string;
+  label: string;
+  wide?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className={wide ? "cd-row wide" : "cd-row"}>
+      <span className="cd-ico">
+        <Icon d={icon} />
+      </span>
+      <div style={{ minWidth: 0 }}>
+        <span className="fact-label">{label}</span>
+        <div className="cd-val">{children}</div>
+      </div>
+    </div>
   );
 }
 
@@ -260,8 +354,8 @@ function Photos({
       <div
         className="muted"
         style={{
-          width: 300,
-          height: 190,
+          width: "100%",
+          aspectRatio: "16 / 10",
           display: "grid",
           placeItems: "center",
           background: "var(--bg)",
@@ -277,7 +371,7 @@ function Photos({
     card.hasBack ? { label: "Back", src: back } : null,
   ].filter((x): x is { label: string; src: string | null } => !!x);
   return (
-    <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+    <div style={{ display: "grid", gap: 12 }}>
       {shown.map((p) => (
         <figure key={p.label} style={{ margin: 0 }}>
           {p.src ? (
@@ -292,8 +386,7 @@ function Photos({
                 src={p.src}
                 alt={`Card ${p.label.toLowerCase()}`}
                 style={{
-                  width: 320,
-                  maxWidth: "100%",
+                  width: "100%",
                   borderRadius: 12,
                   display: "block",
                   border: "1px solid var(--line, #ddd)",
@@ -304,8 +397,8 @@ function Photos({
             <div
               className="muted"
               style={{
-                width: 320,
-                height: 200,
+                width: "100%",
+                aspectRatio: "16 / 10",
                 display: "grid",
                 placeItems: "center",
                 background: "var(--bg)",
@@ -322,23 +415,6 @@ function Photos({
           )}
         </figure>
       ))}
-    </div>
-  );
-}
-
-function Fact({
-  label,
-  children,
-}: {
-  label: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="fact">
-      <span className="fact-label">{label}</span>
-      <span className="fact-value" style={{ whiteSpace: "normal" }}>
-        {children ?? "—"}
-      </span>
     </div>
   );
 }

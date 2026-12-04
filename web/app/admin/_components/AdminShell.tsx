@@ -67,7 +67,7 @@ export default function AdminShell({ children }: { children: ReactNode }) {
       <>
         <header className="bar">
           <div className="brand">
-            <span className="logo">N</span> NoKard admin
+            <span className="logo">N</span> NoKard
           </div>
         </header>
         <main>
@@ -82,7 +82,7 @@ export default function AdminShell({ children }: { children: ReactNode }) {
       <div className="shell">
         <aside className="sidebar">
           <div className="brand">
-            <span className="logo">N</span> NoKard admin
+            <span className="logo">N</span> NoKard
           </div>
           <nav aria-label="Admin">
             {NAV.map((item) => {

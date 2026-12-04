@@ -29,8 +29,11 @@ export const GET = route(async (req) => {
 
 /**
  * Saves a card: form fields "record" (JSON), "front" and "back" (photos, optional), "scanId" (the cardId /scan gave,
- * to save that stored scan instead of making a new card). Always kept, Drive or not.
+ * to save that stored scan instead of making a new card; its photos are already here). Always kept, Drive or not.
  */
+/** Answer when the app saved a scan without photos but the stored scan wasn't found: it sends them again. */
+const SEND_PHOTOS = "The scan wasn't found on the server. Send the photos.";
+
 export const POST = route(async (req) => {
   const user = await requireUser(req);
   if (Number(req.headers.get("content-length") ?? 0) > 2 * MAX_BYTES + 1024 * 1024)
@@ -50,8 +53,10 @@ export const POST = route(async (req) => {
   const [front, back] = await Promise.all([photo(form.get("front")), photo(form.get("back"))]);
   // Saving a card the server stored when it was scanned: that one becomes the saved card (no second copy).
   const scanId = String(form.get("scanId") ?? "");
-  const card =
-    (validCardId(scanId) ? await deps.cards.confirm(user.id, scanId, record, front, back) : undefined) ??
-    (await deps.cards.create(user.id, record, front, back));
+  // The app leaves the photos out when it has a scanId (the server stored them at scan time). If that scan is gone,
+  // it's told to send them (409, SEND_PHOTOS), so a card is never saved without its photo.
+  const confirmed = validCardId(scanId) ? await deps.cards.confirm(user.id, scanId, record, front, back) : undefined;
+  if (!confirmed && !front) throw new HttpError(409, SEND_PHOTOS);
+  const card = confirmed ?? (await deps.cards.create(user.id, record, front, back));
   return json({ card }, 201);
 });

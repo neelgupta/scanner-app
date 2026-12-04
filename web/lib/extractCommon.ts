@@ -15,7 +15,11 @@ export const CARD_RULES = `Rules:
 - Only fill a field when the card shows it. Use null (or an empty list) rather than guessing,
   except category: infer the type of business from the card (e.g. Real Estate, Jewellery, Textiles,
   IT Services, Doctor, Restaurant, Wedding Invitation) even if it isn't written as such.
-- business = the company or brand name as shown (including a letter that is part of the logo), never a slogan
+- business: almost every business card shows a company, shop or brand name, often the largest text, or the name in
+  or beside the logo. Fill it whenever one is shown, even if it's stylised or only in the logo. When the logo is hard
+  to read, the website or email domain usually spells the same name (securehomesolutions.in → "Secure Home
+  Solutions"): use it to read the logo, but not for gmail.com-style addresses.
+  business = the company or brand name as shown (including a letter that is part of the logo), never a slogan
   or tagline such as "Since 2017" or "Smart Technologies Supporting You!". A side printed in Hindi or another
   language often spells the brand name: use it to confirm.
 - Split the address: street/area in address; city, state, country and zip_code in their own fields.

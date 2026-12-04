@@ -10,13 +10,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../api.dart';
 import '../app_state.dart';
 import '../main.dart';
+import '../scan_queue.dart';
 import '../theme.dart';
 import '../ui.dart';
 import 'card_scanned_screen.dart';
 import 'plans_screen.dart';
 
-/// Quick scan: in-app camera with a card frame. Takes the front (and the back when "Front + back" is on),
-/// reads the card on the server, then opens the Card scanned screen.
+/// Quick scan: in-app camera with a card frame. Takes the front (and the back when "Front + back" is on).
+/// With "Keep scanning" (the default) each card goes to the background queue (scan_queue.dart) and the camera is
+/// ready for the next one straight away; the cards are read and saved meanwhile and show up in Chat and Contacts.
+/// With it off, the card is read while you wait and the Card scanned screen opens (tags, note, edits).
 ///
 /// With `backOnly`, it takes one photo and returns its path (used by "Scan back side").
 class ScanScreen extends StatefulWidget {
@@ -35,6 +38,8 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
   CameraLensDirection _lens = CameraLensDirection.back;
   bool _hasFrontCamera = false;
   bool _frontBack = false;
+  // Keep scanning: read cards in the background instead of waiting for each one.
+  bool _background = true;
   String? _frontPath; // set while waiting for the back side
   bool _busy = false;
   // The photos being read, shown on the "scanning" screen.
@@ -51,6 +56,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
       if (!mounted) return;
       setState(() {
         _frontBack = p.getBool('scan.frontBack') ?? false;
+        _background = p.getBool('scan.background') ?? true;
         if (p.getBool('scan.frontCamera') ?? false) _lens = CameraLensDirection.front;
       });
       _startCamera();
@@ -126,6 +132,33 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _setBackground(bool v) async {
+    setState(() => _background = v);
+    (await SharedPreferences.getInstance()).setBool('scan.background', v);
+  }
+
+  /// A card is ready (front, and back if taken): into the background queue, or read now for review.
+  Future<void> _done(String front, String? back) => _background ? _queue(front, back) : _read(front, back);
+
+  /// Keep scanning: the card is read and saved in the background; the camera is ready for the next one.
+  Future<void> _queue(String front, String? back) async {
+    final s = AppScope.read(context);
+    if (s.plan?.canScan == false) {
+      await openPage<void>(context, PlansScreen(message: s.plan!.blockedMessage));
+      return;
+    }
+    await s.queue.addCard(front, back: back);
+    if (!mounted) return;
+    setState(() => _frontPath = null);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(const SnackBar(
+        content: Text('Card added. Reading it in the background…'),
+        duration: Duration(milliseconds: 1400),
+        behavior: SnackBarBehavior.floating,
+      ));
+  }
+
   Future<void> _setFrontBack(bool v) async {
     setState(() => (_frontBack = v, _frontPath = v ? _frontPath : null));
     (await SharedPreferences.getInstance()).setBool('scan.frontBack', v);
@@ -147,21 +180,21 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
     } else if (_frontBack && !_waitingForBack) {
       setState(() => _frontPath = shot.path);
     } else if (_waitingForBack) {
-      await _read(_frontPath!, shot.path);
+      await _done(_frontPath!, shot.path);
     } else {
-      await _read(shot.path, null);
+      await _done(shot.path, null);
     }
   }
 
   Future<void> _pickPhoto() async {
-    final photo = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 2000, maxHeight: 2000, imageQuality: 90);
+    final photo = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 1600, maxHeight: 1600, imageQuality: 85);
     if (photo == null || !mounted) return;
     if (widget.backOnly) {
       Navigator.pop(context, photo.path);
     } else if (_waitingForBack) {
-      await _read(_frontPath!, photo.path);
+      await _done(_frontPath!, photo.path);
     } else {
-      await _read(photo.path, null);
+      await _done(photo.path, null);
     }
   }
 
@@ -356,6 +389,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
                     ],
                   ),
                 ),
+                if (!widget.backOnly) _QueueChip(onOpen: () => Navigator.pop(context, 'chat')),
                 const SizedBox(height: 14),
                 Expanded(child: _viewfinder()),
                 Padding(
@@ -363,7 +397,9 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
                   child: Text(
                     _waitingForBack
                         ? 'Front saved. Turn the card over and take the back.'
-                        : 'Fit the card in the frame. Tags and a note open right after capture.',
+                        : _background
+                            ? 'Fit the card in the frame and keep going: each card is read and saved in the background.'
+                            : 'Fit the card in the frame. Tags and a note open right after capture.',
                     textAlign: TextAlign.center,
                     style: const TextStyle(color: Color(0xFFC5CDE0), fontSize: 14, height: 1.4),
                   ),
@@ -374,25 +410,46 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
                     child: Container(
                       padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
                       decoration: BoxDecoration(color: AppColors.navySoft, borderRadius: BorderRadius.circular(14)),
-                      child: Row(
+                      child: Column(
                         children: [
-                          const Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text('Front + back',
-                                    style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 15)),
-                                Text('Capture both sides in one go', style: TextStyle(color: Color(0xFFA7B1C8), fontSize: 12.5)),
-                              ],
-                            ),
+                          Row(
+                            children: [
+                              const Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text('Keep scanning',
+                                        style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 15)),
+                                    Text('Read in the background · off to review each card',
+                                        style: TextStyle(color: Color(0xFFA7B1C8), fontSize: 12.5)),
+                                  ],
+                                ),
+                              ),
+                              Switch(value: _background, onChanged: _waitingForBack ? null : _setBackground),
+                            ],
                           ),
-                          if (_waitingForBack)
-                            TextButton(
-                              onPressed: () => _read(_frontPath!, null),
-                              child: const Text('Skip back'),
-                            )
-                          else
-                            Switch(value: _frontBack, onChanged: _setFrontBack),
+                          const Divider(color: Color(0xFF2E3A57), height: 14),
+                          Row(
+                            children: [
+                              const Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text('Front + back',
+                                        style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 15)),
+                                    Text('Capture both sides in one go', style: TextStyle(color: Color(0xFFA7B1C8), fontSize: 12.5)),
+                                  ],
+                                ),
+                              ),
+                              if (_waitingForBack)
+                                TextButton(
+                                  onPressed: () => _done(_frontPath!, null),
+                                  child: const Text('Skip back'),
+                                )
+                              else
+                                Switch(value: _frontBack, onChanged: _setFrontBack),
+                            ],
+                          ),
                         ],
                       ),
                     ),
@@ -602,6 +659,54 @@ class _ReadingOverlayState extends State<_ReadingOverlay> with SingleTickerProvi
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Cards from this screen still being read in the background ("3 reading"), or that couldn't be read. Tap: Chat.
+class _QueueChip extends StatelessWidget {
+  const _QueueChip({required this.onOpen});
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final q = AppScope.of(context).queue;
+    return ListenableBuilder(
+      listenable: q,
+      builder: (context, _) {
+        final mine = q.items.where((i) => i.fromScan);
+        final reading = mine.where((i) => i.status != QueueStatus.failed).length;
+        final failed = mine.where((i) => i.status == QueueStatus.failed).length;
+        if (reading == 0 && failed == 0) return const SizedBox.shrink();
+        final text = [if (reading > 0) '$reading reading', if (failed > 0) "$failed couldn't be read"].join(' · ');
+        return Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: Material(
+            color: failed > 0 ? const Color(0xFF4A1D1D) : AppColors.navySoft,
+            shape: const StadiumBorder(side: BorderSide(color: Color(0xFF2E3A57))),
+            child: InkWell(
+              customBorder: const StadiumBorder(),
+              onTap: onOpen,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (reading > 0)
+                      const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                    else
+                      const Icon(Icons.error_outline_rounded, size: 15, color: Color(0xFFFCA5A5)),
+                    const SizedBox(width: 8),
+                    Text(text, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13)),
+                    const SizedBox(width: 6),
+                    const Text('See in Chat ›', style: TextStyle(color: Color(0xFF93A8F5), fontSize: 13)),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

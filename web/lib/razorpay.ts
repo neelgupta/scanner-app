@@ -25,6 +25,8 @@ export type PaymentProvider = {
   keyId: string;
   createLink: (req: LinkRequest) => Promise<{ id: string; url: string }>;
   fetchLink: (id: string) => Promise<LinkState>;
+  /** Tries the keys with a harmless read (lists one payment): "ok", or Razorpay's reason. */
+  check: () => Promise<{ ok: boolean; message: string }>;
   /** Checks the signature on the redirect back from Razorpay. */
   verifyReturn: (q: { linkId: string; referenceId: string; status: string; paymentId: string; signature: string }) => boolean;
 };
@@ -76,6 +78,24 @@ export function razorpay(keyId: string, keySecret: string): PaymentProvider {
       const d = await call("GET", `/payment_links/${encodeURIComponent(id)}`);
       const paid = (d.payments as { payment_id: string; status: string }[] | null)?.find((p) => p.status === "captured");
       return { status: d.status, amountPaid: Number(d.amount_paid ?? 0), paymentId: paid?.payment_id };
+    },
+
+    async check() {
+      if (!keyId || !keySecret) return { ok: false, message: "Add the key ID and key secret first." };
+      try {
+        await call("GET", "/payments?count=1");
+        return { ok: true, message: `Connected (${keyId.startsWith("rzp_live_") ? "live" : "test"} mode).` };
+      } catch (e) {
+        const m = (e as Error).message.replace(/^Razorpay: /, "");
+        if (/authentication failed/i.test(m)) return { ok: false, message: "Razorpay says the key ID or secret is wrong (Authentication failed)." };
+        if (/access denied/i.test(m))
+          return {
+            ok: false,
+            message:
+              "Razorpay accepted the keys but refused access (Access Denied). Check IP whitelisting and that API access is enabled for this account in the Razorpay Dashboard.",
+          };
+        return { ok: false, message: m };
+      }
     },
 
     verifyReturn({ linkId, referenceId, status, paymentId, signature }) {

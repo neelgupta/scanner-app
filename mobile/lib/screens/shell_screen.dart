@@ -113,6 +113,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
             onScan: () async {
               final result = await openScanner(context);
               if (result == 'contacts') _go(1);
+              if (result == 'chat') _go(4);
             },
           ),
         ),

@@ -34,11 +34,13 @@ export function toGeminiSchema(node: unknown): unknown {
 
 export const RESPONSE_SCHEMA = toGeminiSchema(z.toJSONSchema(CardData));
 
-let client: GoogleGenAI | undefined;
+let client: { key: string; ai: GoogleGenAI } | undefined;
 function getClient(): GoogleGenAI {
-  if (!config.geminiApiKey) throw new ExtractionError("GEMINI_API_KEY is not set in web/.env.", 500);
+  if (!config.geminiApiKey) throw new ExtractionError("The Gemini API key isn't set (admin panel → Plans → Settings → API keys).", 500);
+  // Made again when the admin changes the key.
   // JSON-schema output (responseJsonSchema) is only available on v1beta; v1 rejects it with a 400.
-  return (client ??= new GoogleGenAI({ apiKey: config.geminiApiKey, apiVersion: "v1beta" }));
+  if (client?.key !== config.geminiApiKey) client = { key: config.geminiApiKey, ai: new GoogleGenAI({ apiKey: config.geminiApiKey, apiVersion: "v1beta" }) };
+  return client.ai;
 }
 
 /** Per-model time limit. Kept short so all fallbacks finish before the app (90 s) gives up. */

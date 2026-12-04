@@ -1,4 +1,4 @@
-/// The Chat tab's background scanning: photos are queued on the phone and read in batches (up to 3 at once) while
+/// Background scanning, for the Chat tab and the Scan screen's "Keep scanning" mode: photos are queued on the phone and read in batches (up to 3 at once) while
 /// the user carries on. Each read card is saved (on our server, and in the user's Google Sheet when Drive is connected), with any notes
 /// sent after it. The queue and its photos are kept on the phone, so they continue after the app is reopened.
 library;
@@ -63,13 +63,19 @@ class ChatEvent {
 String contactKey(Contact c) => '${c['Date']}|${c.title}';
 
 class QueueItem {
-  QueueItem({required this.id, required this.photoPath, required this.created, List<String>? notes})
+  QueueItem({required this.id, required this.photoPath, required this.created, List<String>? notes, this.backPath, this.fromScan = false})
       : notes = notes ?? [];
 
   final String id;
 
   /// The card photo, copied into the app's own storage.
   final String photoPath;
+
+  /// The back of the card, when it was taken too (Scan screen with Front + back).
+  final String? backPath;
+
+  /// Taken on the Scan screen ("Keep scanning"), not sent in the chat: saved with Source "Scan".
+  final bool fromScan;
   final DateTime created;
 
   /// Notes sent after this photo (typed or spoken). Optional.
@@ -85,7 +91,8 @@ class QueueItem {
   /// When it failed (the AI's "couldn't read" reply is shown then).
   DateTime? failedAt;
 
-  Map<String, dynamic> toJson() => {'id': id, 'photo': photoPath, 'created': created.toIso8601String(), 'notes': notes,
+  Map<String, dynamic> toJson() => {'id': id, 'photo': photoPath, 'back': ?backPath, 'scan': fromScan,
+        'created': created.toIso8601String(), 'notes': notes,
         'failed': status == QueueStatus.failed ? error : null, 'needsPlan': needsPlan,
         'failedAt': failedAt?.toIso8601String()};
 
@@ -95,6 +102,8 @@ class QueueItem {
       photoPath: j['photo'] as String,
       created: DateTime.parse(j['created'] as String),
       notes: [for (final n in j['notes'] as List? ?? []) n as String],
+      backPath: j['back'] as String?,
+      fromScan: j['scan'] as bool? ?? false,
     );
     if (j['failed'] != null) {
       item
@@ -199,6 +208,20 @@ class ScanQueue extends ChangeNotifier {
     pump();
   }
 
+  /// One card from the Scan screen ("Keep scanning"): the front and, if taken, the back. Returns straight away.
+  Future<void> addCard(String front, {String? back}) async {
+    final dir = await _folder();
+    final id = '${DateTime.now().microsecondsSinceEpoch}';
+    final copy = await File(front).copy('${dir.path}/$id.jpg');
+    final backCopy = back == null ? null : await File(back).copy('${dir.path}/${id}_back.jpg');
+    final now = DateTime.now();
+    items.add(QueueItem(id: id, photoPath: copy.path, backPath: backCopy?.path, created: now, fromScan: true));
+    _log(ChatEvent(kind: ChatKind.photo, at: now, queueId: id));
+    notifyListeners();
+    await _persist();
+    pump();
+  }
+
   /// A note for the latest card: the newest one still in the queue, or else the newest saved contact.
   /// Returns who it went to, or null when there's no card yet.
   Future<String?> addNote(String text) async {
@@ -251,9 +274,15 @@ class ScanQueue extends ChangeNotifier {
     items.remove(item);
     notifyListeners();
     await _persist();
-    try {
-      await File(item.photoPath).delete();
-    } catch (_) {}
+    await _deletePhotos(item);
+  }
+
+  Future<void> _deletePhotos(QueueItem item) async {
+    for (final p in [item.photoPath, ?item.backPath]) {
+      try {
+        await File(p).delete();
+      } catch (_) {}
+    }
   }
 
   /// Starts reading queued cards, up to 3 at a time. Waits while the user is out of scans. Cards are saved on our
@@ -275,15 +304,16 @@ class ScanQueue extends ChangeNotifier {
     item.status = QueueStatus.reading;
     notifyListeners();
     try {
-      final result = await Api.scanCard(_state.session, item.photoPath);
+      final result = await Api.scanCard(_state.session, item.photoPath, backPath: item.backPath);
       _state.setPlan(result.plan);
       item.status = QueueStatus.saving;
       notifyListeners();
       final saved = await _state.saveCard(
         result.fields,
         frontPath: item.photoPath,
+        backPath: item.backPath,
         note: item.notes.isEmpty ? null : item.notes.join('\n'),
-        fromChat: true,
+        fromChat: !item.fromScan,
         scanId: result.cardId,
       );
       // Notes sent while it was being saved go onto the saved contact.
@@ -296,9 +326,7 @@ class ScanQueue extends ChangeNotifier {
       _log(ChatEvent(kind: ChatKind.reply, at: DateTime.now(), queueId: item.id, cardId: saved.record[cardIdColumn]));
       items.remove(item);
       await _persist();
-      try {
-        await File(item.photoPath).delete();
-      } catch (_) {}
+      await _deletePhotos(item);
     } on PaymentRequired catch (e) {
       _fail(item, e.message, needsPlan: true);
     } on SessionExpired catch (e) {

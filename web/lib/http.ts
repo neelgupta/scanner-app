@@ -10,6 +10,7 @@ import { type Db, postgres } from "./db";
 import { draftFollowUp } from "./draft";
 import { ExtractionError, extractCard } from "./extract";
 import { type PaymentProvider, razorpay } from "./razorpay";
+import { SecretStore, applySecrets } from "./secrets";
 import { readSessionInfo } from "./session";
 import { StatsStore } from "./stats";
 import { type UserRecord, UserStore } from "./users";
@@ -25,6 +26,7 @@ export const deps = {
   billing: new BillingStore(db),
   cards: new CardStore(db),
   aiUsage: new AiUsageStore(db),
+  secrets: new SecretStore(db),
   payments: razorpay(config.razorpay.keyId, config.razorpay.keySecret) as PaymentProvider,
   publicUrl: config.publicUrl,
   sessionSecret: config.sessionSecret,
@@ -33,6 +35,24 @@ export const deps = {
   scansPerHour: config.scansPerHour,
   apkPath: config.apkPath,
 };
+
+/** The Razorpay client made from the admin panel's keys (replaced when they change; tests may swap deps.payments). */
+let ownPayments = deps.payments;
+
+/**
+ * Loads the API keys from the admin panel (Plans → Settings) into `config`, at most every 15 seconds per server
+ * (right away after the admin saves them). Every route runs this first, so a change needs no restart.
+ */
+const keysState = globalThis as { __cardScannerKeysAt?: number };
+export async function syncApiKeys(force = false): Promise<void> {
+  if (!force && Date.now() - (keysState.__cardScannerKeysAt ?? 0) < 15_000) return;
+  const { values } = await deps.secrets.load();
+  keysState.__cardScannerKeysAt = Date.now();
+  const razorpayChanged = applySecrets(values);
+  if ((razorpayChanged || ownPayments.keyId !== config.razorpay.keyId) && deps.payments === ownPayments) {
+    deps.payments = ownPayments = razorpay(config.razorpay.keyId, config.razorpay.keySecret);
+  }
+}
 
 // Every AI call is written to the ai_usage table (through deps, so tests or a swap of the store still work).
 setAiUsageSink((row) => deps.aiUsage.record(row));
@@ -52,6 +72,7 @@ export const json = (data: unknown, status = 200, headers?: HeadersInit) => Resp
 export function route<A extends unknown[]>(fn: (req: Request, ...rest: A) => Promise<Response> | Response) {
   return async (req: Request, ...rest: A): Promise<Response> => {
     try {
+      await syncApiKeys().catch((e) => console.warn(`Couldn't load the API keys: ${(e as Error).message}`));
       return await fn(req, ...rest);
     } catch (e) {
       if (e instanceof HttpError || e instanceof ExtractionError) return json({ detail: e.message }, e.status);

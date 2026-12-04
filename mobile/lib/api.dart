@@ -421,16 +421,29 @@ class Api {
 
   /// Saves a card (details and photos). Returns its id.
   /// `scanId`: the cardId the scan returned (the server already has it; this marks it saved).
+  /// Saves a card. With a `scanId` the server already has the front photo (stored when it was scanned), so it isn't
+  /// uploaded again (much quicker on mobile data); if the server no longer has that scan, it's sent after all.
   static Future<String> createCard(Session session, Map<String, String?> record,
       {String? frontPath, String? backPath, String? scanId}) async {
-    final req = http.MultipartRequest('POST', await _uri('/cards'))
-      ..headers['Authorization'] = 'Bearer ${session.token}'
-      ..fields['record'] = jsonEncode(record);
-    if (scanId != null) req.fields['scanId'] = scanId;
-    if (frontPath != null) req.files.add(await http.MultipartFile.fromPath('front', frontPath, filename: 'card.jpg'));
-    if (backPath != null) req.files.add(await http.MultipartFile.fromPath('back', backPath, filename: 'back.jpg'));
-    final json = await _send(req, const Duration(seconds: 90)) as Map;
-    return (json['card'] as Map)['id'] as String;
+    Future<String> send({required bool withFront}) async {
+      final req = http.MultipartRequest('POST', await _uri('/cards'))
+        ..headers['Authorization'] = 'Bearer ${session.token}'
+        ..fields['record'] = jsonEncode(record);
+      if (scanId != null) req.fields['scanId'] = scanId;
+      if (withFront && frontPath != null) req.files.add(await http.MultipartFile.fromPath('front', frontPath, filename: 'card.jpg'));
+      // The back may have been added after the scan (Scan back side), so it's always sent.
+      if (backPath != null) req.files.add(await http.MultipartFile.fromPath('back', backPath, filename: 'back.jpg'));
+      final json = await _send(req, const Duration(seconds: 90)) as Map;
+      return (json['card'] as Map)['id'] as String;
+    }
+
+    if (scanId == null || frontPath == null) return send(withFront: true);
+    try {
+      return await send(withFront: false);
+    } on ApiException catch (e) {
+      if (!e.message.contains('Send the photos')) rethrow;
+      return send(withFront: true);
+    }
   }
 
   /// The user's saved cards; `notSynced` for only the ones not in their Google Sheet yet.

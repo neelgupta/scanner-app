@@ -70,7 +70,15 @@ class HomeTab extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 16),
-          _Hero(onScan: () => openScanner(context), onQr: () => openPage(context, const MyCardScreen())),
+          _Hero(
+            onScan: () async {
+              // The scanner can ask to go on to Contacts or Chat ("See in Chat" while cards are being read).
+              final next = await openScanner(context);
+              if (next == 'contacts') onGo(1);
+              if (next == 'chat') onGo(4);
+            },
+            onQr: () => openPage(context, const MyCardScreen()),
+          ),
           if (s.plan != null) _PlanStrip(plan: s.plan!),
           if (s.restoring)
             const Padding(

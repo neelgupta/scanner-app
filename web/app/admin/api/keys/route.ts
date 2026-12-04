@@ -1,0 +1,36 @@
+import { z } from "zod";
+import { cardReader } from "@/lib/config";
+import { HttpError, deps, json, readJson, requireAdmin, route, syncApiKeys } from "@/lib/http";
+import { SECRET_NAMES } from "@/lib/secrets";
+
+export const dynamic = "force-dynamic";
+
+/** Plans → Settings → API keys: which keys are set (secrets only as ••••1234) and which AI reads cards. */
+export const GET = route(async (req) => {
+  await requireAdmin(req);
+  return json({ ...(await deps.secrets.view()), reader: cardReader() });
+});
+
+const value = z.string().trim().max(2000).nullable();
+const KeysIn = z
+  .object(Object.fromEntries(SECRET_NAMES.map((n) => [n, value.optional()])) as Record<(typeof SECRET_NAMES)[number], z.ZodOptional<typeof value>>)
+  .strict();
+
+/** Saves keys: a string sets one, null clears it, a key not sent stays as it is. In use within seconds. */
+export const PUT = route(async (req) => {
+  const me = await requireAdmin(req);
+  const parsed = KeysIn.safeParse(await readJson(req));
+  if (!parsed.success) throw new HttpError(400, "Invalid keys.");
+  const k = parsed.data;
+  if (k.razorpayKeyId && !/^rzp_(test|live)_[A-Za-z0-9]{6,}$/.test(k.razorpayKeyId))
+    throw new HttpError(400, "The Razorpay key ID looks like rzp_test_… or rzp_live_….");
+  if (k.openaiModel && !/^[\w.:-]{2,100}$/.test(k.openaiModel))
+    throw new HttpError(400, "The OpenAI model is a name like gpt-4.1-mini (letters, numbers, dots and dashes).");
+  if (k.azureEndpoint && !/^https:\/\/[^\s/]+/i.test(k.azureEndpoint))
+    throw new HttpError(400, "The Azure endpoint is an https:// address, like https://your-resource.cognitiveservices.azure.com/.");
+  await deps.secrets.update(k, me.username);
+  await syncApiKeys(true);
+  const names = Object.keys(k).join(", ");
+  console.log(`admin ${me.username} updated API keys: ${names}`);
+  return json({ ...(await deps.secrets.view()), reader: cardReader() });
+});

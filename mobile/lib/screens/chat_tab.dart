@@ -77,7 +77,9 @@ List<_Msg> _messages(AppState s) {
     if (i.status == QueueStatus.failed) out.add(_ReplyMsg(i, i.failedAt ?? i.created));
   }
 
-  for (final c in s.contacts.where((c) => c.fromChat)) {
+  // Cards sent in the chat, and those read in the background from the Scan screen ("Keep scanning").
+  final readHere = {for (final e in q.log) if (e.kind == ChatKind.reply && e.cardId != null) e.cardId};
+  for (final c in s.contacts.where((c) => c.fromChat || readHere.contains(c.cardId))) {
     final id = c.cardId;
     final key = contactKey(c);
     final reply = id == null ? null : q.log.where((e) => e.kind == ChatKind.reply && e.cardId == id).firstOrNull;
@@ -255,8 +257,8 @@ class _ChatTabState extends State<ChatTab> {
     final s = AppScope.read(context);
     final picker = ImagePicker();
     final List<XFile> files = source == ImageSource.camera
-        ? [?await picker.pickImage(source: ImageSource.camera, maxWidth: 2000, maxHeight: 2000, imageQuality: 90)]
-        : await picker.pickMultiImage(maxWidth: 2000, maxHeight: 2000, imageQuality: 90, limit: 20);
+        ? [?await picker.pickImage(source: ImageSource.camera, maxWidth: 1600, maxHeight: 1600, imageQuality: 85)]
+        : await picker.pickMultiImage(maxWidth: 1600, maxHeight: 1600, imageQuality: 85, limit: 20);
     if (files.isEmpty) return;
     await s.queue.add([for (final f in files) f.path]);
     if (mounted && files.length > 1) snack(context, '${files.length} cards queued. They are read in the background.', kind: Toast.info);
@@ -547,7 +549,7 @@ class _Quote extends StatelessWidget {
   }
 }
 
-/// A card photo you sent; while it's being read, its status is in the corner.
+/// A card photo you sent (front, and back when both sides were taken); while it's being read, its status is in the corner.
 class _PhotoBubble extends StatelessWidget {
   const _PhotoBubble({required this.target, required this.at, this.highlight = false});
   final Object target;
@@ -559,9 +561,15 @@ class _PhotoBubble extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = target;
-    final Widget photo = t is QueueItem
-        ? ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.file(File(t.photoPath), width: 220, fit: BoxFit.cover))
-        : _DrivePhoto(link: (t as Contact)['Card']!);
+    Widget local(String path) =>
+        ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.file(File(path), width: 220, fit: BoxFit.cover));
+    // Front, and the back under it when both sides were taken (Front + back).
+    final photos = t is QueueItem
+        ? [local(t.photoPath), if (t.backPath != null) local(t.backPath!)]
+        : [_DrivePhoto(link: (t as Contact)['Card']!), if (t['Card Back'] != null) _DrivePhoto(link: t['Card Back']!)];
+    final Widget photo = photos.length == 1
+        ? photos.first
+        : Column(mainAxisSize: MainAxisSize.min, children: [photos[0], const SizedBox(height: 4), photos[1]]);
     final stamp = switch (t) {
       QueueItem(status: QueueStatus.queued) => _Stamp(at, onDark: true, icon: Icons.schedule_rounded, label: 'Queued'),
       QueueItem(status: QueueStatus.reading) => _Stamp(at, onDark: true, busy: true, label: 'Reading…'),

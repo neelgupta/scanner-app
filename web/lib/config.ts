@@ -15,7 +15,11 @@ export const config = {
     .split(/[,\s]+/)
     .map((s) => s.trim())
     .filter(Boolean),
-  /** Razorpay API keys, for buying plans in the app. Without them, only the admin can give plans. */
+  /**
+   * Razorpay API keys, for buying plans in the app. Without them, only the admin can give plans.
+   * This and the Gemini, OpenAI and Azure keys below are set in the admin panel (lib/secrets.ts): the .env values
+   * are only imported once, the first time.
+   */
   razorpay: {
     keyId: process.env.RAZORPAY_KEY_ID?.trim() ?? "",
     keySecret: process.env.RAZORPAY_KEY_SECRET?.trim() ?? "",
@@ -52,9 +56,9 @@ export const config = {
 /** Settings the Azure reader still needs (Document Intelligence for the text, OpenAI to sort it). */
 export function missingAzureSettings(): string[] {
   return Object.entries({
-    AZURE_DOCINTEL_ENDPOINT: config.azure.docIntel.endpoint,
-    AZURE_DOCINTEL_KEY: config.azure.docIntel.key,
-    OPENAI_API_KEY: config.openai.apiKey,
+    "Azure endpoint": config.azure.docIntel.endpoint,
+    "Azure key": config.azure.docIntel.key,
+    "OpenAI API key": config.openai.apiKey,
   })
     .filter(([, v]) => !v)
     .map(([k]) => k);
