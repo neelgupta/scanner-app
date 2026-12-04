@@ -1,12 +1,14 @@
 import 'dart:io';
-import 'dart:typed_data';
+import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
 import '../app_state.dart';
+import '../phone_contact.dart';
 import '../records.dart';
 import '../scan_queue.dart';
 import '../theme.dart';
@@ -121,6 +123,50 @@ class _ChatTabState extends State<ChatTab> {
   /// The card being replied to (a saved Contact or a QueueItem), like a WhatsApp reply. Null: the latest card.
   Object? _replyTo;
 
+  final _scroll = ScrollController();
+
+  /// Each card photo's bubble, so tapping a reply or note can scroll to it. By [_photoId].
+  final _photoKeys = <String, GlobalKey>{};
+
+  /// The photo just scrolled to: highlighted for a moment, like WhatsApp.
+  String? _flash;
+
+  String _photoId(Object target) => switch (target) {
+        Contact c => 'c|${_key(c)}',
+        QueueItem i => 'q|${i.id}',
+        _ => '',
+      };
+
+  /// Scrolls up to the photo a reply or note is about and highlights it. Photos are always older than their
+  /// replies and notes, so it's further up; if it isn't built yet, scroll up until it is.
+  Future<void> _showPhoto(Object target) async {
+    final id = _photoId(target);
+    final key = _photoKeys[id];
+    if (key == null) return;
+    for (var i = 0; i < 60 && key.currentContext == null && _scroll.hasClients; i++) {
+      final p = _scroll.position;
+      if (p.pixels >= p.maxScrollExtent) break;
+      _scroll.jumpTo((p.pixels + p.viewportDimension * 0.8).clamp(0, p.maxScrollExtent));
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+    }
+    final ctx = key.currentContext;
+    if (ctx == null || !ctx.mounted) return;
+    await Scrollable.ensureVisible(ctx, alignment: 0.3, duration: const Duration(milliseconds: 350), curve: Curves.easeOutCubic);
+    if (!mounted) return;
+    setState(() => _flash = id);
+    await Future<void>.delayed(const Duration(milliseconds: 1400));
+    if (mounted && _flash == id) setState(() => _flash = null);
+  }
+
+  Future<void> _saveToPhone(Contact c) async {
+    try {
+      if (await saveToPhoneContacts(c) && mounted) snack(context, '${c.title} saved to your phone contacts.', kind: Toast.success);
+    } on PlatformException catch (e) {
+      if (mounted) snack(context, "Couldn't open Contacts: ${e.message ?? e.code}", kind: Toast.error);
+    }
+  }
+
   /// Long-press on a card: Reply, Open contact, Delete.
   Future<void> _actions(Object target) async {
     final s = AppScope.read(context);
@@ -201,6 +247,7 @@ class _ChatTabState extends State<ChatTab> {
     if (_listening) _speech.stop();
     _text.dispose();
     _focus.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -275,11 +322,29 @@ class _ChatTabState extends State<ChatTab> {
     );
   }
 
-  Widget _bubble(_Msg m, bool deleting) => switch (m) {
-        _PhotoMsg() => _PhotoBubble(target: m.target, at: m.at),
-        _ReplyMsg() => _ReplyBubble(target: m.target, at: m.at, deleting: deleting),
-        _NoteMsg(:final text) => _NoteBubble(target: m.target, at: m.at, text: text),
-      };
+  Widget _bubble(_Msg m, bool deleting) {
+    final t = m.target;
+    final hasPhoto = t is QueueItem || (t is Contact && t['Card'] != null);
+    final VoidCallback? showPhoto = hasPhoto ? () => _showPhoto(t) : null;
+    return switch (m) {
+      _PhotoMsg() => KeyedSubtree(
+          key: _photoKeys.putIfAbsent(_photoId(t), GlobalKey.new),
+          child: _PhotoBubble(
+            target: t,
+            at: m.at,
+            highlight: _flash == _photoId(t),
+          ),
+        ),
+      _ReplyMsg() => _ReplyBubble(
+          target: t,
+          at: m.at,
+          deleting: deleting,
+          onShowPhoto: showPhoto,
+          onSave: t is Contact ? () => _saveToPhone(t) : null,
+        ),
+      _NoteMsg(:final text) => _NoteBubble(target: t, at: m.at, text: text, onShowPhoto: showPhoto),
+    };
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -342,6 +407,7 @@ class _ChatTabState extends State<ChatTab> {
                   : entries.isEmpty
                   ? const _Empty()
                   : ListView.builder(
+                      controller: _scroll,
                       reverse: true,
                       padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
                       itemCount: entries.length,
@@ -483,9 +549,12 @@ class _Quote extends StatelessWidget {
 
 /// A card photo you sent; while it's being read, its status is in the corner.
 class _PhotoBubble extends StatelessWidget {
-  const _PhotoBubble({required this.target, required this.at});
+  const _PhotoBubble({required this.target, required this.at, this.highlight = false});
   final Object target;
   final DateTime at;
+
+  /// Just scrolled to from its reply or a note.
+  final bool highlight;
 
   @override
   Widget build(BuildContext context) {
@@ -500,18 +569,38 @@ class _PhotoBubble extends StatelessWidget {
       QueueItem(status: QueueStatus.failed) => _Stamp(at, onDark: true, icon: Icons.error_outline_rounded),
       _ => _Stamp(at, onDark: true, icon: Icons.done_all_rounded),
     };
-    return _Mine(
-      child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [photo, stamp]),
+    final bubble = _Mine(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          photo,
+          stamp,
+        ],
+      ),
+    );
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 300),
+      decoration: BoxDecoration(
+        color: highlight ? AppColors.primary.withValues(alpha: 0.12) : Colors.transparent,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: bubble,
     );
   }
 }
 
-/// The AI's reply to a photo: what it read (tap to open the contact), or why it couldn't.
+/// The AI's reply to a photo: what it read (tap to scroll to the photo), or why it couldn't.
 class _ReplyBubble extends StatelessWidget {
-  const _ReplyBubble({required this.target, required this.at, this.deleting = false});
+  const _ReplyBubble({required this.target, required this.at, this.deleting = false, this.onShowPhoto, this.onSave});
   final Object target;
   final DateTime at;
   final bool deleting;
+
+  /// Tap: scroll to the photo this was read from.
+  final VoidCallback? onShowPhoto;
+
+  /// Saved cards: "Save contact" to the phone's contacts.
+  final VoidCallback? onSave;
 
   @override
   Widget build(BuildContext context) {
@@ -523,7 +612,7 @@ class _ReplyBubble extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _Quote(target: t, line: 'Photo you sent at ${_hm(t.created)}'),
+            GestureDetector(onTap: onShowPhoto, child: _Quote(target: t, line: 'Photo you sent at ${_hm(t.created)}')),
             const SizedBox(height: 8),
             Row(
               mainAxisSize: MainAxisSize.min,
@@ -558,12 +647,21 @@ class _ReplyBubble extends StatelessWidget {
     }
     final c = t as Contact;
     return _Theirs(
-      onTap: () => openPage(context, ContactScreen(contact: c)),
+      onTap: onShowPhoto,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (c['Card'] != null) ...[_Quote(target: c, line: 'Photo you sent'), const SizedBox(height: 8)],
-          _ContactSummary(contact: c),
+          _ContactSummary(contact: c, canShowPhoto: onShowPhoto != null),
+          if (onSave != null && !deleting) ...[
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: onSave,
+              style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
+              icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
+              label: const Text('Save contact'),
+            ),
+          ],
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -582,10 +680,13 @@ class _ReplyBubble extends StatelessWidget {
 
 /// A note you sent, quoting the card it went to.
 class _NoteBubble extends StatelessWidget {
-  const _NoteBubble({required this.target, required this.at, required this.text});
+  const _NoteBubble({required this.target, required this.at, required this.text, this.onShowPhoto});
   final Object target;
   final DateTime at;
   final String text;
+
+  /// Tap the quoted card: scroll to its photo.
+  final VoidCallback? onShowPhoto;
 
   @override
   Widget build(BuildContext context) {
@@ -593,7 +694,7 @@ class _NoteBubble extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          _Quote(target: target, onDark: true),
+          GestureDetector(onTap: onShowPhoto, child: _Quote(target: target, onDark: true)),
           Align(alignment: Alignment.centerLeft, child: _NoteText(text)),
           _Stamp(at, onDark: true),
         ],
@@ -632,8 +733,9 @@ class _DayLine extends StatelessWidget {
 }
 
 class _ContactSummary extends StatelessWidget {
-  const _ContactSummary({required this.contact});
+  const _ContactSummary({required this.contact, this.canShowPhoto = false});
   final Contact contact;
+  final bool canShowPhoto;
 
   @override
   Widget build(BuildContext context) {
@@ -664,7 +766,10 @@ class _ContactSummary extends StatelessWidget {
         if (c.phone != null) line(Icons.call_rounded, c.phone!),
         if (c.email != null) line(Icons.mail_rounded, c.email!),
         const SizedBox(height: 4),
-        const Text('Saved · tap to open the contact', style: TextStyle(color: AppColors.primary, fontSize: 12, fontWeight: FontWeight.w700)),
+        Text(
+          canShowPhoto ? 'Saved · tap to see the card photo' : 'Saved',
+          style: const TextStyle(color: AppColors.primary, fontSize: 12, fontWeight: FontWeight.w700),
+        ),
       ],
     );
   }
@@ -851,6 +956,9 @@ class _DrivePhoto extends StatefulWidget {
 class _DrivePhotoState extends State<_DrivePhoto> {
   late final Future<Uint8List> _bytes = AppScope.read(context).photo(widget.link);
 
+  /// Already downloaded (e.g. the same photo is in a bubble above): shown in the first frame.
+  late final Uint8List? _ready = AppScope.read(context).cachedPhoto(widget.link);
+
   @override
   Widget build(BuildContext context) {
     return ClipRRect(
@@ -860,8 +968,16 @@ class _DrivePhotoState extends State<_DrivePhoto> {
         height: widget.height,
         child: FutureBuilder<Uint8List>(
           future: _bytes,
+          initialData: _ready,
           builder: (context, snap) => snap.hasData
-              ? Image.memory(snap.data!, fit: BoxFit.cover)
+              ? Image.memory(
+                  snap.data!,
+                  fit: BoxFit.cover,
+                  gaplessPlayback: true,
+                  // Decode at the size shown, not the full ~2000 px photo. Card photos are wider than tall,
+                  // so size by the wider of the two (up to 1.8:1) to still cover the box sharply.
+                  cacheWidth: (math.max(widget.width, widget.height * 1.8) * MediaQuery.devicePixelRatioOf(context)).round(),
+                )
               : Container(
                   color: const Color(0x33FFFFFF),
                   child: Center(

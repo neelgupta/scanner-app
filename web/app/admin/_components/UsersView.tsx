@@ -484,7 +484,7 @@ function CredentialsBox({ creds, onDone }: { creds: Credentials; onDone: () => v
   const [copied, setCopied] = useState<string>("Copy");
   async function copy() {
     try {
-      await navigator.clipboard.writeText(`NoCard login\nUsername: ${creds.username}\nPassword: ${creds.password}`);
+      await navigator.clipboard.writeText(`NoKard login\nUsername: ${creds.username}\nPassword: ${creds.password}`);
       setCopied("Copied");
       setTimeout(() => setCopied("Copy"), 1500);
     } catch {

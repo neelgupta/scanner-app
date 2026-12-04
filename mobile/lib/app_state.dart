@@ -200,13 +200,30 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// Card photos by link, for the whole app: one download per photo, however many places show it at once
+  /// (chat bubble, quotes, reply bar, contact page). A failed download is forgotten, so it's tried again.
+  final _photos = <String, Future<Uint8List>>{};
+  final _photoBytes = <String, Uint8List>{};
+
+  /// A photo already downloaded, to show at once (no loading frame).
+  Uint8List? cachedPhoto(String link) => _photoBytes[link];
+
   /// A card's photo: from Google Drive, or from our server for a card not synced yet.
   Future<Uint8List> photo(String link) {
+    final cached = _photos[link];
+    if (cached != null) return cached;
+    final Future<Uint8List> f;
     if (link.startsWith(serverPhotoPrefix)) {
       final ref = link.substring(serverPhotoPrefix.length);
-      return Api.cardPhoto(session, ref.replaceFirst('#back', ''), back: ref.endsWith('#back'));
+      f = Api.cardPhoto(session, ref.replaceFirst('#back', ''), back: ref.endsWith('#back'));
+    } else {
+      f = sheet.photo(link);
     }
-    return sheet.photo(link);
+    _photos[link] = f;
+    f.then((b) => _photoBytes[link] = b, onError: (_) {
+      if (identical(_photos[link], f)) _photos.remove(link);
+    });
+    return f;
   }
 
   // ---------- Syncing to Google Drive ----------

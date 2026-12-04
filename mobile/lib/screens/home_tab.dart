@@ -7,6 +7,7 @@ import '../google_account.dart';
 import '../main.dart';
 import '../records.dart';
 import '../theme.dart';
+import 'auth_layout.dart';
 import '../ui.dart';
 import '../user_sheet.dart';
 import 'contact_screen.dart';
@@ -105,7 +106,7 @@ class HomeTab extends StatelessWidget {
                   label: 'This week',
                   icon: Icons.trending_up_rounded,
                   tone: greenTone,
-                  onTap: () => onGo(3),
+                  // onTap: () => onGo(3), // opened Insights, which is hidden for now
                 ),
               ],
             ),
@@ -281,7 +282,7 @@ class _Hero extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'NOCARD',
+                  'NOKARD',
                   style: TextStyle(
                     color: Color(0xFF93A8F5),
                     fontWeight: FontWeight.w800,
@@ -296,7 +297,7 @@ class _Hero extends StatelessWidget {
                 ),
                 const SizedBox(height: 10),
                 const Text(
-                  'Scan a card. NoCard saves it to your Google Sheet, tags it and drafts the follow-up.',
+                  'Scan a card. NoKard saves it to your Google Sheet, tags it and drafts the follow-up.',
                   style: TextStyle(color: Color(0xFFC5CDE0), fontSize: 14, height: 1.4),
                 ),
                 const SizedBox(height: 18),
@@ -488,18 +489,13 @@ class _ConnectGooglePanelState extends State<ConnectGooglePanel> {
           Text(
             AppScope.of(context).unsynced.isEmpty
                 ? 'Your cards are saved to a "Card Scanner" sheet in your own Google Drive. '
-                    'NoCard can only see the files it creates.'
+                    'NoKard can only see the files it creates.'
                 : '${AppScope.of(context).unsynced.length} saved ${AppScope.of(context).unsynced.length == 1 ? 'card isn\'t' : 'cards aren\'t'} '
                     'in your Google Sheet yet. Connect Google Drive and they sync automatically. '
-                    'NoCard can only see the files it creates.',
+                    'NoKard can only see the files it creates.',
           ),
           const SizedBox(height: 14),
-          FilledButton(
-            onPressed: _busy ? null : _connect,
-            child: _busy
-                ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5))
-                : const Text('Connect Google Drive'),
-          ),
+          GoogleButton(label: 'Connect Google Drive', onPressed: _connect, busy: _busy),
         ],
       ),
     );
@@ -679,8 +675,10 @@ Future<void> showAccountSheet(BuildContext context) {
                     Navigator.pop(sheetContext);
                     final ok = await confirm(
                       context,
+                      icon: Icons.link_off_rounded,
                       title: 'Disconnect Google?',
-                      message: 'Your sheet and photos stay in ${s.googleEmail}. You can connect again later.',
+                      message: 'NoKard will stop saving cards to your Google Sheet. Your sheet and photos stay in '
+                          '${s.googleEmail}, and you can connect again any time.',
                       confirmLabel: 'Disconnect',
                       danger: true,
                     );
@@ -690,8 +688,17 @@ Future<void> showAccountSheet(BuildContext context) {
               ListTile(
                 leading: const Icon(Icons.logout),
                 title: const Text('Log out'),
-                onTap: () {
+                onTap: () async {
                   Navigator.pop(sheetContext);
+                  final ok = await confirm(
+                    context,
+                    icon: Icons.logout_rounded,
+                    title: 'Log out?',
+                    message: 'Your cards stay saved. Log in again any time to see them.',
+                    confirmLabel: 'Log out',
+                    danger: true,
+                  );
+                  if (!ok || !context.mounted) return;
                   s.forgetGoogle();
                   goToLogin(context);
                 },

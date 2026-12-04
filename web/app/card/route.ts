@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 
 /**
  * Public "My card" page. The details are in the link itself (?d=…); nothing is stored. When the link names the
- * NoCard user, their current profile photo is shown (a removed user's isn't).
+ * NoKard user, their current profile photo is shown (a removed user's isn't).
  */
 export const GET = route(async (req) => {
   const d = new URL(req.url).searchParams.get("d");

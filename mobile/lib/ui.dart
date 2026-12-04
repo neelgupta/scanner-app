@@ -225,22 +225,28 @@ Future<bool> confirm(
       title: Text(title),
       content: Text(message),
       actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+      // Two half-width buttons: little side padding, and the label shrinks rather than wrapping or being cut
+      // ("Disconnect" didn't fit on narrow phones).
       actions: [
         Row(
           children: [
             Expanded(
               child: OutlinedButton(
-                style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48)),
+                style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48), padding: const EdgeInsets.symmetric(horizontal: 10)),
                 onPressed: () => Navigator.pop(c, false),
-                child: Text(cancelLabel),
+                child: FittedBox(fit: BoxFit.scaleDown, child: Text(cancelLabel, maxLines: 1)),
               ),
             ),
             const SizedBox(width: 12),
             Expanded(
               child: FilledButton(
-                style: FilledButton.styleFrom(minimumSize: const Size(0, 48), backgroundColor: danger ? red : null),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, 48),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  backgroundColor: danger ? red : null,
+                ),
                 onPressed: () => Navigator.pop(c, true),
-                child: Text(confirmLabel),
+                child: FittedBox(fit: BoxFit.scaleDown, child: Text(confirmLabel, maxLines: 1)),
               ),
             ),
           ],

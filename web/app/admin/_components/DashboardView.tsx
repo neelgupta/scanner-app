@@ -213,7 +213,7 @@ function ExportMenu({ stats }: { stats: Stats }) {
   const suffix = from === to ? from : `${from}_to_${to}`;
 
   const exportDaily = () => {
-    downloadCsv(`nocard-daily-${suffix}.csv`, [
+    downloadCsv(`nokard-daily-${suffix}.csv`, [
       ["Date", "Scans", "Couldn't be read", "AI drafts", "Active users"],
       ...stats.days.map((d) => [d.date, d.scans, d.scanErrors, d.drafts, d.active]),
       ["Total", stats.totals.scans, stats.totals.scanErrors, stats.totals.drafts, stats.totals.activeUsers],
@@ -223,7 +223,7 @@ function ExportMenu({ stats }: { stats: Stats }) {
 
   const exportUsers = () => {
     const users = [...stats.users].sort((a, b) => a.username.localeCompare(b.username));
-    downloadCsv(`nocard-users-${suffix}.csv`, [
+    downloadCsv(`nokard-users-${suffix}.csv`, [
       ["Username", "Full name", "Account created", "Last active", "Last scan", `Scans ${from} to ${to}`, "Total scans"],
       ...users.map((u) => [
         u.username,

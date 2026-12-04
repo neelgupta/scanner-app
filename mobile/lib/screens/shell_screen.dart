@@ -11,7 +11,8 @@ import 'chat_tab.dart';
 import 'contacts_tab.dart';
 import 'followups_tab.dart';
 import 'home_tab.dart';
-import 'insights_tab.dart';
+// Insights tab hidden for now (not removed): uncomment this, the tab below and its bottom-bar item to bring it back.
+// import 'insights_tab.dart';
 import 'plans_screen.dart';
 
 /// The logged-in app: four tabs and the scan button in the middle of the bottom bar.
@@ -100,7 +101,8 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
                 HomeTab(onGo: _go),
                 ContactsTab(key: _contactsKey),
                 const FollowUpsTab(),
-                InsightsTab(onGo: _go),
+                // InsightsTab(onGo: _go),
+                const SizedBox.shrink(), // 3: Insights, hidden for now. Keeps Chat at 4.
                 const ChatTab(), // 4
               ],
             ),
@@ -177,8 +179,7 @@ class _BottomBar extends StatelessWidget {
                   children: [
                     item(0, Icons.home_outlined, Icons.home_rounded, 'Home'),
                     item(4, Icons.forum_outlined, Icons.forum_rounded, 'Chat'),
-                    item(1, Icons.people_outline, Icons.people_rounded, 'Contacts'),
-                    // The scan button, raised above the bar, between Contacts and Follow-ups.
+                    // The scan button, raised above the bar, between Chat and Contacts (two tabs on each side).
                     SizedBox(
                       width: 66,
                       child: Center(
@@ -205,8 +206,9 @@ class _BottomBar extends StatelessWidget {
                         ),
                       ),
                     ),
+                    item(1, Icons.people_outline, Icons.people_rounded, 'Contacts'),
                     item(2, Icons.schedule_send_outlined, Icons.schedule_send_rounded, 'Follow-ups'),
-                    item(3, Icons.bar_chart_outlined, Icons.bar_chart_rounded, 'Insights'),
+                    // item(3, Icons.bar_chart_outlined, Icons.bar_chart_rounded, 'Insights'), // hidden for now
                   ],
                 ),
               ),

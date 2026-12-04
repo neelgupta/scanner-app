@@ -46,7 +46,7 @@ export const POST = route(async (req) => {
     link = await deps.payments.createLink({
       referenceId: payment.id,
       amount: total,
-      description: `NoCard ${plan.name} plan (${plan.durationDays} days), incl. ${plan.gstPercent}% GST`,
+      description: `NoKard ${plan.name} plan (${plan.durationDays} days), incl. ${plan.gstPercent}% GST`,
       customer: { name: user.name, email: user.email, contact: user.phone },
       callbackUrl: `${publicOrigin(req)}/billing/return`,
       expiresAt: new Date(Date.now() + LINK_MINUTES * 60_000),

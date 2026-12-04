@@ -18,7 +18,7 @@ Sheet columns:
 
 `Date | Name | Designation | Business | Address | City | State | Country | Zip Code | Website | Category | Social Media | Notes | Email1 | Email2 | Contact1 | Contact2 | Contact3 | Card | Card Back | Event | Tags | Status | Conversation Note`
 
-The last five columns were added with the NoCard design. They're added to an older sheet's header automatically the first time the new app saves to it.
+The last five columns were added with the NoKard design. They're added to an older sheet's header automatically the first time the new app saves to it.
 
 How they're filled:
 - **Date** is a real date and time.

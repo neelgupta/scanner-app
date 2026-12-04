@@ -81,7 +81,7 @@ export async function invoicePdf(payment: Payment, details: InvoiceDetails): Pro
   pen.text("Taxable value (INR)", cols.value, y, { size: 8, bold: true, align: "right" });
   y -= 22;
   pen.text("1", cols.no, y, { size: 10 });
-  const after = pen.wrapped(`NoCard ${payment.planName} plan subscription`, cols.desc, y, 280, 10);
+  const after = pen.wrapped(`NoKard ${payment.planName} plan subscription`, cols.desc, y, 280, 10);
   pen.text(seller.sac, cols.sac, y, { size: 10 });
   pen.text("1", cols.qty, y, { size: 10 });
   pen.text(money(t.taxable), cols.value, y, { size: 10, align: "right" });

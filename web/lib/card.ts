@@ -12,7 +12,7 @@ export const MyCard = z.object({
   p: field, // phone
   e: field, // email
   w: field, // website
-  u: z.string().trim().max(64).optional(), // the NoCard username: the page shows their current profile photo
+  u: z.string().trim().max(64).optional(), // the NoKard username: the page shows their current profile photo
 });
 export type MyCard = z.infer<typeof MyCard>;
 
@@ -157,6 +157,6 @@ h1{margin:14px 0 4px;font-size:24px;line-height:1.2}
     ${actions.length ? `<div class="grid">${actions.join("")}</div>` : ""}
   </div>
 </div>
-<div class="foot">Shared with <b>NoCard</b></div>
+<div class="foot">Shared with <b>NoKard</b></div>
 </main></body></html>`;
 }

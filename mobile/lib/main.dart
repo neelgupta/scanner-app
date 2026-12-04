@@ -18,7 +18,7 @@ class CardScannerApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'NoCard',
+      title: 'NoKard',
       debugShowCheckedModeBanner: false,
       theme: buildTheme(),
       home: session == null ? const LoginScreen() : ShellScreen(session: session!),

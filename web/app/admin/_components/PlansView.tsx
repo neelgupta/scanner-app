@@ -84,7 +84,7 @@ export default function PlansView() {
 
   const exportPayments = () => {
     if (!data) return;
-    downloadCsv("nocard-payments.csv", [
+    downloadCsv("nokard-payments.csv", [
       ["Date", "Username", "Plan", "Amount (₹)", "GST (₹)", "Total (₹)", "Status", "Razorpay payment ID", "Invoice no.", "Our reference"],
       ...data.payments.map((p) => [
         csvTime(p.paidAt ?? p.created),

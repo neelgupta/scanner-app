@@ -165,7 +165,7 @@ export default function CardsView() {
         "GET",
         `/admin/api/cards?${query({ all: "1" })}`,
       );
-      downloadCsv(`nocard-cards-${new Date().toISOString().slice(0, 10)}.csv`, [
+      downloadCsv(`nokard-cards-${new Date().toISOString().slice(0, 10)}.csv`, [
         ["User", "Full name", ...COLUMNS, "State", "Stored on server"],
         ...all.cards.map((c) => [
           c.username,

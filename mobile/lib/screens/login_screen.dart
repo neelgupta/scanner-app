@@ -132,7 +132,7 @@ class _LoginScreenState extends State<LoginScreen> {
             const Expanded(child: Divider()),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Text('New to NoCard?', style: Theme.of(context).textTheme.bodySmall),
+              child: Text('New to NoKard?', style: Theme.of(context).textTheme.bodySmall),
             ),
             const Expanded(child: Divider()),
           ],

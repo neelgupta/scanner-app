@@ -35,8 +35,8 @@ export async function GET(req: Request) {
 
   if (ret.status === "paid") {
     if (await deps.billing.markPaid(payment.id, ret.paymentId)) console.log(`payment ${payment.id}: ${payment.username} bought ${payment.planName}`);
-    return page("Payment received", `Your ${payment.planName} plan is active. Go back to the NoCard app to keep scanning.`, true);
+    return page("Payment received", `Your ${payment.planName} plan is active. Go back to the NoKard app to keep scanning.`, true);
   }
   await syncPayment(payment);
-  return page("Payment not completed", "The payment didn't go through. Go back to the NoCard app and try again.", false);
+  return page("Payment not completed", "The payment didn't go through. Go back to the NoKard app and try again.", false);
 }

@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import AiUsageView from "../_components/AiUsageView";
 
-export const metadata = { title: "AI usage · NoCard admin" };
+export const metadata = { title: "AI usage · NoKard admin" };
 
 export default function AiUsagePage() {
   // AiUsageView reads ?range=&user=&provider=&purpose= from the address, which needs a Suspense boundary.

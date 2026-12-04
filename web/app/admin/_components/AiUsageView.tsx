@@ -122,7 +122,7 @@ export default function AiUsageView() {
           : "No AI set up";
 
   const exportCalls = () =>
-    downloadCsv(`nocard-ai-calls-${data.range.from}-to-${data.range.to}.csv`, [
+    downloadCsv(`nokard-ai-calls-${data.range.from}-to-${data.range.to}.csv`, [
       ["Time", "User", "Purpose", "Service", "Model", "OCR pages", "Photos", "Input tokens", "Output tokens", "Seconds", "Worked", "Error", "Cost (USD)", "Cost (INR)"],
       ...data.recent.map((c) => [
         csvTime(c.at),

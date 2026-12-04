@@ -239,13 +239,9 @@ class UserSheet {
 
   // ---------- Photos ----------
 
-  final _photoCache = <String, Uint8List>{};
-
   /// A card photo saved to Drive (by its link in the sheet), downloaded with the user's Google login.
-  /// Kept in memory, so opening the same contact again is instant.
+  /// Not cached here: a new UserSheet is made on every `AppState.sheet`, so AppState.photo keeps them.
   Future<Uint8List> photo(String link) async {
-    final cached = _photoCache[link];
-    if (cached != null) return cached;
     final id = RegExp(r'/d/([\w-]+)').firstMatch(link)?.group(1) ?? Uri.tryParse(link)?.queryParameters['id'];
     if (id == null) throw GoogleApiException("This photo link isn't a Google Drive file.");
     for (var attempt = 0; attempt < 2; attempt++) {
@@ -261,7 +257,7 @@ class UserSheet {
       if (res.statusCode == 401 && attempt == 0) continue;
       if (res.statusCode == 404) throw GoogleApiException('This photo is no longer in Google Drive.', 404);
       if (res.statusCode >= 400) throw GoogleApiException("Couldn't load the photo (${res.statusCode}).", res.statusCode);
-      return _photoCache[link] = res.bodyBytes;
+      return res.bodyBytes;
     }
     throw GoogleApiException('Google sign-in expired. Reconnect Google Drive.', 401);
   }

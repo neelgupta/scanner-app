@@ -4,6 +4,7 @@ library;
 import 'dart:convert';
 
 import 'package:google_sign_in/google_sign_in.dart';
+import 'package:google_sign_in_platform_interface/google_sign_in_platform_interface.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -16,8 +17,8 @@ const driveScopes = ['https://www.googleapis.com/auth/drive.file'];
 const _webClientId = String.fromEnvironment('GOOGLE_WEB_CLIENT_ID');
 
 /// Shown when the user left Drive access unticked on Google's permission screen.
-const driveAccessMissing = "NoCard wasn't allowed to use your Google Drive. Connect Google Drive again and, on "
-    "Google's screen, tick the box to let NoCard see and edit the files it creates.";
+const driveAccessMissing = "NoKard wasn't allowed to use your Google Drive. Connect Google Drive again and, on "
+    "Google's screen, tick the box to let NoKard see and edit the files it creates.";
 
 /// True unless Google says this token is missing Drive access (offline or unsure: assume it's fine).
 Future<bool> hasDriveAccess(String? token) async {
@@ -48,7 +49,6 @@ class GoogleAccount {
   bool _initialized = false;
   String? _email;
   String? _accessToken;
-  GoogleSignInAccount? _account;
 
   /// The connected Google email for this app user, if any.
   String? get email => _email;
@@ -65,34 +65,36 @@ class GoogleAccount {
 
   static String _key(String appUser) => 'google.email|$appUser';
 
-  /// Restores this app user's earlier connection silently (no UI). Returns the Google email or null.
+  /// Restores this app user's earlier connection (no UI). Returns the Google email or null.
+  ///
+  /// No Google sign-in here: we already know which account was connected, and Drive tokens are asked for that
+  /// email directly (see [accessToken]). Google's "lightweight" sign-in shows Android's account picker on every
+  /// launch when the phone has more than one Google account that has used the app.
   Future<String?> restore(String appUser) async {
     _email = null;
     _accessToken = null;
-    _account = null;
     final p = await SharedPreferences.getInstance();
     final saved = p.getString(_key(appUser));
     if (saved == null || !configured) return null;
-    try {
-      await _init();
-      final account = await GoogleSignIn.instance.attemptLightweightAuthentication();
-      if (account != null && account.email.toLowerCase() != saved.toLowerCase()) {
-        // The phone is signed in to a different Google account (another app user connected theirs).
-        return null;
-      }
-      _account = account;
-    } catch (_) {
-      // Offline or similar: keep the saved connection; a token is requested when saving.
-    }
     _email = saved;
     return _email;
+  }
+
+  /// A Drive token for exactly the connected account ([_email]), without an account picker.
+  /// With [prompt], Google's consent screen may show (for that account) if access lapsed.
+  Future<String?> _tokenFor(String email, {required bool prompt}) async {
+    final t = await GoogleSignInPlatform.instance.clientAuthorizationTokensForScopes(
+      ClientAuthorizationTokensForScopesParameters(
+        request: AuthorizationRequestDetails(scopes: driveScopes, userId: null, email: email, promptIfUnauthorized: prompt),
+      ),
+    );
+    return t?.accessToken;
   }
 
   /// App logout: forget it in memory only. The connection stays saved for this app user.
   void forget() {
     _email = null;
     _accessToken = null;
-    _account = null;
   }
 
   /// "Continue with Google" (logging in to the app): pick a Google account; returns the ID token our server checks.
@@ -125,7 +127,6 @@ class GoogleAccount {
       final authz = await account.authorizationClient.authorizeScopes(driveScopes);
       if (!await hasDriveAccess(authz.accessToken)) return null; // box left unticked: they connect later from Home
       _accessToken = authz.accessToken;
-      _account = account;
       _email = account.email;
       final p = await SharedPreferences.getInstance();
       await p.setString(_key(appUser), account.email);
@@ -150,7 +151,6 @@ class GoogleAccount {
       }
     }
     _accessToken = authz.accessToken;
-    _account = account;
     _email = account.email;
     final p = await SharedPreferences.getInstance();
     await p.setString(_key(appUser), account.email);
@@ -172,15 +172,16 @@ class GoogleAccount {
   Future<String> accessToken({bool forceRefresh = false}) async {
     if (_email == null) throw GoogleNotConnected();
     await _init();
-    final client = _account?.authorizationClient ?? GoogleSignIn.instance.authorizationClient;
     if (forceRefresh && _accessToken != null) {
-      await client.clearAuthorizationToken(accessToken: _accessToken!);
+      await GoogleSignIn.instance.authorizationClient.clearAuthorizationToken(accessToken: _accessToken!);
       _accessToken = null;
     }
     if (_accessToken != null) return _accessToken!;
-    final authz = await client.authorizationForScopes(driveScopes) ?? await client.authorizeScopes(driveScopes);
-    _accessToken = authz.accessToken;
-    return _accessToken!;
+    final email = _email!;
+    final token = await _tokenFor(email, prompt: false) ?? await _tokenFor(email, prompt: true);
+    if (token == null) throw GoogleNotConnected('Google Drive access lapsed. Connect Google Drive again.');
+    _accessToken = token;
+    return token;
   }
 
   /// The user's sheet/photos, remembered per app user and Google account.
