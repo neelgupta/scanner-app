@@ -1,6 +1,9 @@
 "use client";
 
-/** Users page: add, reset password, rename and remove app users; see their plan and give or end one. */
+/**
+ * Users page: add, reset password, rename and remove app users; see their plan and give or end one; make them staff
+ * (they can then log in to this panel). Staff see the page too, but can only add users and edit regular users.
+ */
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
@@ -20,6 +23,7 @@ const FILTERS = [
   { key: "free", label: "Free scans" },
   { key: "noscans", label: "Out of scans" },
   { key: "overlimit", label: "Over fair use" },
+  { key: "staff", label: "Staff" },
   { key: "removed", label: "Removed" },
 ] as const;
 type FilterKey = (typeof FILTERS)[number]["key"];
@@ -50,7 +54,7 @@ function planGroup(u: User): FilterKey | null {
 const inFilter = (u: User, f: FilterKey, now: number) =>
   f === "removed"
     ? !!u.removedAt
-    : !u.removedAt && (f === "all" || activity(u, now) === f || planGroup(u) === f || (f === "overlimit" && !!u.plan?.limitReached));
+    : !u.removedAt && (f === "all" || (f === "staff" && !!u.staff) || activity(u, now) === f || planGroup(u) === f || (f === "overlimit" && !!u.plan?.limitReached));
 
 export default function UsersView() {
   const { me, onExpired } = useAdmin();
@@ -117,7 +121,7 @@ export default function UsersView() {
 
   const now = Date.now();
   const counts = useMemo(() => {
-    const c: Record<FilterKey, number> = { all: 0, active: 0, inactive: 0, never: 0, paid: 0, free: 0, noscans: 0, overlimit: 0, removed: 0 };
+    const c: Record<FilterKey, number> = { all: 0, active: 0, inactive: 0, never: 0, paid: 0, free: 0, noscans: 0, overlimit: 0, staff: 0, removed: 0 };
     for (const u of users ?? []) {
       if (u.removedAt) {
         c.removed++;
@@ -129,6 +133,7 @@ export default function UsersView() {
       const p = planGroup(u);
       if (p) c[p]++;
       if (u.plan?.limitReached) c.overlimit++;
+      if (u.staff) c.staff++;
     }
     return c;
   }, [users, now]);
@@ -232,6 +237,34 @@ export default function UsersView() {
       },
     });
   };
+  const setStaff = (u: User, staff: boolean) =>
+    setDialog(
+      staff
+        ? {
+            title: `Make ${u.username} staff?`,
+            message:
+              "They can log in to this admin panel with their own username and password and see the dashboard, users, cards and AI usage. They can add users and edit regular users' details, but can't give or end plans, remove users, or open Plans and settings. Their app keeps working as before.",
+            confirmLabel: "Make staff",
+            onConfirm: async () => {
+              await act(async () => {
+                await api("POST", `${path(u)}/staff`);
+                await load();
+              });
+            },
+          }
+        : {
+            title: `Remove ${u.username} from staff?`,
+            message: "They can't open the admin panel any more. They stay an app user with their plan and cards.",
+            confirmLabel: "Remove from staff",
+            danger: true,
+            onConfirm: async () => {
+              await act(async () => {
+                await api("DELETE", `${path(u)}/staff`);
+                await load();
+              });
+            },
+          },
+    );
   const endPlan = (u: User) =>
     setDialog({
       title: `End ${u.username}'s plan?`,
@@ -367,6 +400,8 @@ export default function UsersView() {
             )}
             {visible.map((u) => {
               const isMe = u.username === me.username;
+              // Staff can only change regular users (not admins, other staff or themselves).
+              const canEdit = me.admin || (!u.admin && !u.staff);
               return (
                 <tr key={u.username}>
                   <td>
@@ -390,7 +425,9 @@ export default function UsersView() {
                         REMOVED
                       </span>
                     ) : (
-                      <span className={u.admin ? "badge admin" : "badge"}>{u.admin ? "ADMIN" : "USER"}</span>
+                      <span className={u.admin ? "badge admin" : u.staff ? "badge staff" : "badge"}>
+                        {u.admin ? "ADMIN" : u.staff ? "STAFF" : "USER"}
+                      </span>
                     )}
                   </td>
                   <td>{u.plan ? <PlanCell plan={u.plan} /> : "—"}</td>
@@ -401,16 +438,19 @@ export default function UsersView() {
                       label={`Actions for ${u.username}`}
                       items={u.removedAt ? [
                         { label: "View details", onSelect: () => router.push(`/admin/users/${encodeURIComponent(u.username)}`) },
-                        { label: "Restore user", onSelect: () => restore(u) },
+                        ...(me.admin ? [{ label: "Restore user", onSelect: () => restore(u) }] : []),
                       ] : [
                         { label: "View details", onSelect: () => router.push(`/admin/users/${encodeURIComponent(u.username)}`) },
-                        ...(!u.admin ? [{ label: "Give plan", onSelect: () => givePlan(u) }] : []),
-                        ...(u.plan?.planName && u.plan.expiresAt && Date.parse(u.plan.expiresAt) > now
+                        ...(me.admin && !u.admin ? [{ label: "Give plan", onSelect: () => givePlan(u) }] : []),
+                        ...(me.admin && u.plan?.planName && u.plan.expiresAt && Date.parse(u.plan.expiresAt) > now
                           ? [{ label: "End plan", onSelect: () => endPlan(u) }]
                           : []),
-                        { label: "Reset password", onSelect: () => resetPassword(u) },
-                        { label: "Edit details", onSelect: () => edit(u) },
-                        ...(!isMe && !u.admin ? [{ label: "Remove user", onSelect: () => remove(u), danger: true }] : []),
+                        ...(canEdit ? [{ label: "Reset password", onSelect: () => resetPassword(u) }] : []),
+                        ...(canEdit ? [{ label: "Edit details", onSelect: () => edit(u) }] : []),
+                        ...(me.admin && !u.admin
+                          ? [u.staff ? { label: "Remove from staff", onSelect: () => setStaff(u, false) } : { label: "Make staff", onSelect: () => setStaff(u, true) }]
+                          : []),
+                        ...(me.admin && !isMe && !u.admin ? [{ label: "Remove user", onSelect: () => remove(u), danger: true }] : []),
                       ] satisfies MenuItem[]}
                     />
                   </td>

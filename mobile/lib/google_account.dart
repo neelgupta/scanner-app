@@ -3,6 +3,8 @@ library;
 
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show debugPrint;
+
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:google_sign_in_platform_interface/google_sign_in_platform_interface.dart';
 import 'package:http/http.dart' as http;
@@ -12,6 +14,16 @@ import 'user_sheet.dart';
 
 /// Only files this app creates; the app can't see anything else in the user's Drive.
 const driveScopes = ['https://www.googleapis.com/auth/drive.file'];
+
+/// Hands Google's one-time Gmail code to our server (see EmailApi.connectGmail).
+typedef GmailHandoff = Future<void> Function(String serverCode);
+
+/// Sending template emails from the user's Gmail (and knowing which address it is).
+const gmailScopes = [
+  'https://www.googleapis.com/auth/gmail.send',
+  'openid',
+  'https://www.googleapis.com/auth/userinfo.email',
+];
 
 /// Web OAuth client ID from Google Cloud Console (required by Google Sign-In on Android).
 const _webClientId = String.fromEnvironment('GOOGLE_WEB_CLIENT_ID');
@@ -119,11 +131,13 @@ class GoogleAccount {
 
   /// Right after "Continue with Google": connects Drive with the same Google account (no second account pick;
   /// Google asks once to allow the app's own Drive files). Returns the email, or null if the user said no.
-  Future<String?> connectAfterLogin(String appUser) async {
+  Future<String?> connectAfterLogin(String appUser, {GmailHandoff? withGmail}) async {
     final account = _loginAccount;
     _loginAccount = null;
     if (account == null) return null;
     try {
+      // With [withGmail]: Drive and Gmail on one Google screen (see _askWithGmail).
+      await _askWithGmail(account.email, withGmail);
       final authz = await account.authorizationClient.authorizeScopes(driveScopes);
       if (!await hasDriveAccess(authz.accessToken)) return null; // box left unticked: they connect later from Home
       _accessToken = authz.accessToken;
@@ -137,9 +151,10 @@ class GoogleAccount {
   }
 
   /// Interactive: choose a Google account and allow access to the app's own Drive files.
-  Future<String> connect(String appUser) async {
+  Future<String> connect(String appUser, {GmailHandoff? withGmail}) async {
     await _init();
-    final account = await GoogleSignIn.instance.authenticate(scopeHint: driveScopes);
+    final account = await GoogleSignIn.instance.authenticate(scopeHint: [...driveScopes, if (withGmail != null) ...gmailScopes]);
+    await _askWithGmail(account.email, withGmail);
     var authz = await account.authorizationClient.authorizeScopes(driveScopes);
     if (!await hasDriveAccess(authz.accessToken)) {
       // Drive access left unticked (or an old token without it): forget that token and ask once more.
@@ -155,6 +170,65 @@ class GoogleAccount {
     final p = await SharedPreferences.getInstance();
     await p.setString(_key(appUser), account.email);
     return account.email;
+  }
+
+  /// Connecting Drive with [withGmail]: one Google screen asks for Drive and for sending email, and the Gmail part
+  /// goes to our server (which sends the template emails). The Drive token is then given without asking again.
+  /// A Gmail problem (the box unticked, the server refusing) doesn't stop Drive from connecting.
+  Future<void> _askWithGmail(String email, GmailHandoff? withGmail) async {
+    if (withGmail == null) return;
+    final t = await GoogleSignInPlatform.instance.serverAuthorizationTokensForScopes(
+      ServerAuthorizationTokensForScopesParameters(
+        request: AuthorizationRequestDetails(
+          scopes: [...driveScopes, ...gmailScopes],
+          userId: null,
+          email: email,
+          promptIfUnauthorized: true,
+        ),
+      ),
+    );
+    if (t == null) return;
+    try {
+      await withGmail(t.serverAuthCode);
+    } catch (e) {
+      debugPrint('Gmail not connected with Drive: $e');
+    }
+  }
+
+  /// Gmail for template emails: asks Google to let NoKard send email from an account (one consent screen) and
+  /// returns a one-time code for our server, which keeps the lasting access. Null if the user said no.
+  /// - [pickAccount]: the user chooses any Google account on the phone (to send from a different address);
+  /// - otherwise the account connected for Drive, or else [preferEmail] (the one they logged in with), or else
+  ///   they choose.
+  Future<String?> gmailServerCode({bool pickAccount = false, String? preferEmail}) async {
+    await _init();
+    Future<String?> ask(String email) async {
+      final t = await GoogleSignInPlatform.instance.serverAuthorizationTokensForScopes(
+        ServerAuthorizationTokensForScopesParameters(
+          request: AuthorizationRequestDetails(scopes: gmailScopes, userId: null, email: email, promptIfUnauthorized: true),
+        ),
+      );
+      return t?.serverAuthCode;
+    }
+
+    bool cancelled(GoogleSignInException e) =>
+        e.code == GoogleSignInExceptionCode.canceled || e.code == GoogleSignInExceptionCode.interrupted;
+    try {
+      final known = pickAccount ? null : (_email ?? preferEmail);
+      if (known != null) {
+        try {
+          return await ask(known);
+        } on GoogleSignInException catch (e) {
+          if (cancelled(e)) return null;
+          // That account isn't on this phone (e.g. logged in with a password and a non-Google email): choose one.
+        }
+      }
+      final account = await GoogleSignIn.instance.authenticate(scopeHint: gmailScopes);
+      return await ask(account.email);
+    } on GoogleSignInException catch (e) {
+      if (cancelled(e)) return null;
+      throw GoogleNotConnected("Gmail access didn't work: ${e.description ?? e.code.name}");
+    }
   }
 
   Future<void> disconnect(String appUser) async {

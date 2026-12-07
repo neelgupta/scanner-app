@@ -63,8 +63,15 @@ class ChatEvent {
 String contactKey(Contact c) => '${c['Date']}|${c.title}';
 
 class QueueItem {
-  QueueItem({required this.id, required this.photoPath, required this.created, List<String>? notes, this.backPath, this.fromScan = false})
-      : notes = notes ?? [];
+  QueueItem({
+    required this.id,
+    required this.photoPath,
+    required this.created,
+    List<String>? notes,
+    this.backPath,
+    this.fromScan = false,
+    this.event,
+  }) : notes = notes ?? [];
 
   final String id;
 
@@ -77,6 +84,9 @@ class QueueItem {
   /// Taken on the Scan screen ("Keep scanning"), not sent in the chat: saved with Source "Scan".
   final bool fromScan;
   final DateTime created;
+
+  /// The event chosen when the card was sent ("Saving to"), saved with it even if the choice changes meanwhile.
+  final String? event;
 
   /// Notes sent after this photo (typed or spoken). Optional.
   final List<String> notes;
@@ -91,7 +101,7 @@ class QueueItem {
   /// When it failed (the AI's "couldn't read" reply is shown then).
   DateTime? failedAt;
 
-  Map<String, dynamic> toJson() => {'id': id, 'photo': photoPath, 'back': ?backPath, 'scan': fromScan,
+  Map<String, dynamic> toJson() => {'id': id, 'photo': photoPath, 'back': ?backPath, 'scan': fromScan, 'event': ?event,
         'created': created.toIso8601String(), 'notes': notes,
         'failed': status == QueueStatus.failed ? error : null, 'needsPlan': needsPlan,
         'failedAt': failedAt?.toIso8601String()};
@@ -104,6 +114,7 @@ class QueueItem {
       notes: [for (final n in j['notes'] as List? ?? []) n as String],
       backPath: j['back'] as String?,
       fromScan: j['scan'] as bool? ?? false,
+      event: j['event'] as String?,
     );
     if (j['failed'] != null) {
       item
@@ -200,7 +211,7 @@ class ScanQueue extends ChangeNotifier {
       final id = '${DateTime.now().microsecondsSinceEpoch}';
       final copy = await File(path).copy('${dir.path}/$id.jpg');
       final now = DateTime.now();
-      items.add(QueueItem(id: id, photoPath: copy.path, created: now));
+      items.add(QueueItem(id: id, photoPath: copy.path, created: now, event: _state.currentEvent));
       _log(ChatEvent(kind: ChatKind.photo, at: now, queueId: id));
     }
     notifyListeners();
@@ -215,7 +226,7 @@ class ScanQueue extends ChangeNotifier {
     final copy = await File(front).copy('${dir.path}/$id.jpg');
     final backCopy = back == null ? null : await File(back).copy('${dir.path}/${id}_back.jpg');
     final now = DateTime.now();
-    items.add(QueueItem(id: id, photoPath: copy.path, backPath: backCopy?.path, created: now, fromScan: true));
+    items.add(QueueItem(id: id, photoPath: copy.path, backPath: backCopy?.path, created: now, fromScan: true, event: _state.currentEvent));
     _log(ChatEvent(kind: ChatKind.photo, at: now, queueId: id));
     notifyListeners();
     await _persist();
@@ -315,6 +326,7 @@ class ScanQueue extends ChangeNotifier {
         note: item.notes.isEmpty ? null : item.notes.join('\n'),
         fromChat: !item.fromScan,
         scanId: result.cardId,
+        event: item.event,
       );
       // Notes sent while it was being saved go onto the saved contact.
       final late = item.notes.join('\n');

@@ -180,6 +180,12 @@ export class CardStore {
   }
 
   /** Admin: one card, whoever it belongs to. */
+  /** One of the user's cards (not deleted). */
+  async get(userId: string, id: string): Promise<Card | undefined> {
+    const [r] = await this.db.query(`select ${COLS} from cards where id = $1 and user_id = $2 and deleted_at is null`, [id, userId]);
+    return r ? toCard(r) : undefined;
+  }
+
   async getAny(id: string): Promise<AdminCard | undefined> {
     const [r] = await this.db.query(
       `select ${cols("c")}, u.username, u.name from cards c join users u on u.id = c.user_id where c.id = $1`,

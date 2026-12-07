@@ -1,5 +1,5 @@
 import { cardReader, config } from "@/lib/config";
-import { deps, json, requireAdmin, route } from "@/lib/http";
+import { deps, json, requireStaff, route } from "@/lib/http";
 import { dayKey } from "@/lib/stats";
 
 export const dynamic = "force-dynamic";
@@ -16,7 +16,7 @@ const USD_TO_INR = Number(process.env.USD_TO_INR) || 88;
  * optionally for one user (?user=), service (?provider=) or purpose (?purpose=scan|draft).
  */
 export const GET = route(async (req) => {
-  await requireAdmin(req);
+  await requireStaff(req);
   const q = new URL(req.url).searchParams;
   const today = dayKey();
   let to = q.get("to") ?? "";

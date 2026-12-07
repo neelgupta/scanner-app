@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
+import '../email_api.dart';
 import '../google_account.dart';
 import '../validators.dart';
 import 'auth_layout.dart';
@@ -14,9 +15,10 @@ Future<String?> continueWithGoogle(BuildContext context) async {
     final token = await GoogleAccount.instance.loginToken();
     if (token == null || !context.mounted) return null;
     final r = await Api.googleLogin(token);
-    // Same Google account → connect Drive too, so cards can be saved straight away. Skipped if they decline.
+    // Same Google account → connect Drive too, so cards can be saved straight away, and its Gmail for template
+    // emails (one Google screen for both). Skipped if they decline.
     try {
-      await GoogleAccount.instance.connectAfterLogin(r.session.username);
+      await GoogleAccount.instance.connectAfterLogin(r.session.username, withGmail: await gmailWithDrive(r.session));
     } catch (_) {}
     if (!context.mounted) return null;
     final next = r.needsPhone ? AddPhoneScreen(session: r.session, isNew: r.created) : ShellScreen(session: r.session);

@@ -9,7 +9,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Db } from "./db";
 
-export type Purpose = "scan" | "draft";
+export type Purpose = "scan" | "draft" | "search";
 export type Provider = "azure-ocr" | "openai" | "gemini";
 
 type Context = { username: string; userId: string; purpose: Purpose };

@@ -1,6 +1,8 @@
 /// The sheet's columns and how a scanned card becomes one row.
 library;
 
+import 'search.dart';
+
 const tabTitle = 'Cards';
 
 /// The first 19 are the original columns; the last five were added with the new design.
@@ -194,11 +196,8 @@ class Contact {
     return (first + second).toUpperCase();
   }
 
-  bool matches(String query) {
-    final q = query.trim().toLowerCase();
-    if (q.isEmpty) return true;
-    return record.values.whereType<String>().any((v) => v.toLowerCase().contains(q));
-  }
+  /// Search in plain words ("cards from Turkey"): see search.dart.
+  bool matches(String query) => smartMatch(this, query);
 
   Contact copyWith(Map<String, String?> changes) => Contact({...record, ...changes}, row, synced: synced);
 }

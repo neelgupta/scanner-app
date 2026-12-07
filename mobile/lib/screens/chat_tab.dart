@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -8,12 +9,17 @@ import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
 import '../app_state.dart';
+import '../email_api.dart';
+import '../event_picker.dart';
 import '../phone_contact.dart';
 import '../records.dart';
 import '../scan_queue.dart';
+import '../search.dart';
 import '../theme.dart';
 import '../ui.dart';
 import 'contact_screen.dart';
+import 'email_details.dart';
+import 'email_templates_screen.dart';
 import 'home_tab.dart';
 import 'plans_screen.dart';
 
@@ -21,7 +27,10 @@ import 'plans_screen.dart';
 /// background (see ScanQueue), so you can keep sending; each one ends up as a contact in your Google Sheet.
 /// The history is your saved contacts (photo, what was read, note) plus whatever is still being read.
 class ChatTab extends StatefulWidget {
-  const ChatTab({super.key});
+  const ChatTab({super.key, this.onBack});
+
+  /// The back button at the top left (the chat is full screen, without the bottom bar).
+  final VoidCallback? onBack;
 
   @override
   State<ChatTab> createState() => _ChatTabState();
@@ -132,6 +141,198 @@ class _ChatTabState extends State<ChatTab> {
 
   /// The photo just scrolled to: highlighted for a moment, like WhatsApp.
   String? _flash;
+
+  /// Filter (header button): which cards the chat shows. A card's photo, reply and notes show or hide together.
+  bool _showFilters = false;
+  _Show _show = _Show.all;
+
+  /// Null: every event; '': cards with no event; else that event.
+  String? _eventFilter;
+  final _search = TextEditingController();
+
+  bool get _filtering => _show != _Show.all || _eventFilter != null || _search.text.trim().isNotEmpty;
+
+  /// "Search with AI" on the search box's text ([_aiFor]): dropped when the text changes.
+  SearchPlan? _ai;
+  String? _aiFor;
+  bool _aiBusy = false;
+
+  bool get _aiOn => _ai != null && _aiFor == _search.text.trim();
+
+  Future<void> _askAi() async {
+    final q = _search.text.trim();
+    if (q.isEmpty || _aiBusy) return;
+    final s = AppScope.read(context);
+    FocusScope.of(context).unfocus();
+    setState(() => _aiBusy = true);
+    try {
+      final plan = await aiSearch(
+        s.session,
+        q,
+        events: {...s.events, for (final c in s.contacts) ?c.event},
+        tags: {for (final c in s.contacts) ...c.tags, ...s.allTags},
+      );
+      if (mounted && _search.text.trim() == q) {
+        setState(() {
+          _ai = plan;
+          _aiFor = q;
+        });
+      }
+    } catch (e) {
+      if (mounted) await showError(context, "Couldn't search with AI", e);
+    } finally {
+      if (mounted) setState(() => _aiBusy = false);
+    }
+  }
+
+  void _clearFilters() => setState(() {
+        _ai = null;
+        _show = _Show.all;
+        _eventFilter = null;
+        _search.clear();
+      });
+
+  bool _matches(Object t, Set<Object> withNotes) {
+    final c = t is Contact ? t : null;
+    final i = t is QueueItem ? t : null;
+    final emails = c?.cardId == null ? const <SentEmail>[] : (_emails[c!.cardId] ?? const <SentEmail>[]);
+    final ok = switch (_show) {
+      _Show.all => true,
+      _Show.saved => c != null,
+      _Show.reading => i != null && i.status != QueueStatus.failed,
+      _Show.failed => i != null && i.status == QueueStatus.failed,
+      _Show.hot => c?.isHot ?? false,
+      _Show.emailed => emails.any((e) => e.status == 'sent'),
+      // Saved with an address, and no email sent or on its way (failed or cancelled ones don't count).
+      _Show.notEmailed => c != null && c.email != null && !emails.any((e) => e.status != 'failed' && e.status != 'cancelled'),
+      _Show.notes => withNotes.contains(t),
+    };
+    if (!ok) return false;
+    if (_eventFilter != null) {
+      final ev = (c?.event ?? i?.event ?? '').trim().toLowerCase();
+      if (_eventFilter!.isEmpty ? ev.isNotEmpty : ev != _eventFilter!.toLowerCase()) return false;
+    }
+    final q = _search.text.trim().toLowerCase();
+    if (q.isNotEmpty && (c == null || !(_aiOn ? _ai!.matches(c) : c.matches(q)))) return false;
+    return true;
+  }
+
+  Future<void> _pickEventFilter(List<String> events) async {
+    const all = '\u0000all';
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (c) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(c).height * 0.7),
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
+                child: Text('Show cards from', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+              ),
+              ListTile(
+                leading: const Icon(Icons.all_inclusive_rounded),
+                title: const Text('All events'),
+                selected: _eventFilter == null,
+                onTap: () => Navigator.pop(c, all),
+              ),
+              ListTile(
+                leading: const Icon(Icons.block),
+                title: const Text('No event'),
+                selected: _eventFilter == '',
+                onTap: () => Navigator.pop(c, ''),
+              ),
+              for (final e in events)
+                ListTile(
+                  leading: const Icon(Icons.event_outlined),
+                  title: Text(e),
+                  selected: e == _eventFilter,
+                  onTap: () => Navigator.pop(c, e),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _eventFilter = picked == all ? null : picked);
+  }
+
+  /// Template emails per saved card (by card id), shown under each reply: sent, scheduled, waiting.
+  Map<String, List<SentEmail>> _emails = {};
+  Set<String> _emailCards = {};
+  Timer? _emailPoll;
+
+  /// Keeps [_emails] for the cards in the chat: loads when the cards change, and every 15 s while one is on its way.
+  void _watchEmails(Set<String> ids) {
+    if (ids.length == _emailCards.length && ids.containsAll(_emailCards)) return;
+    _emailCards = ids;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadEmails());
+  }
+
+  Future<void> _loadEmails() async {
+    _emailPoll?.cancel();
+    if (_emailCards.isEmpty || !mounted) return;
+    try {
+      final list = await EmailApi(AppScope.read(context).session).outboxFor(_emailCards);
+      if (!mounted) return;
+      final byCard = <String, List<SentEmail>>{};
+      for (final e in list) {
+        (byCard[e.cardId] ??= []).add(e);
+      }
+      setState(() => _emails = byCard);
+      final moving = list.any((e) => e.status == 'sending' || (e.status == 'pending' && !e.sendAt.isAfter(DateTime.now())));
+      // A card just saved gets its automatic email a moment later: look again soon after new cards too.
+      _emailPoll = Timer(Duration(seconds: moving ? 5 : 15), _loadEmails);
+    } catch (_) {
+      _emailPoll = Timer(const Duration(seconds: 30), _loadEmails);
+    }
+  }
+
+  /// "Email" on a reply: pick one of the user's templates and send it to this person now.
+  Future<void> _email(Contact c) async {
+    final api = EmailApi(AppScope.read(context).session);
+    EmailSetup setup;
+    try {
+      setup = await api.setup();
+    } catch (e) {
+      if (mounted) await showError(context, "Couldn't load your templates", e);
+      return;
+    }
+    if (!mounted) return;
+    final sent = _emails[c.cardId] ?? const <SentEmail>[];
+    final picked = await showModalBottomSheet<EmailTemplate>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (sheet) => _EmailSheet(contact: c, setup: setup, sent: sent),
+    );
+    if (picked == null || !mounted) return;
+    if (picked.id == null) {
+      // "Create a template" / "Connect Gmail": the Email templates page.
+      await openPage(context, const EmailTemplatesScreen());
+      return;
+    }
+    try {
+      final e = await api.sendNow(cardId: c.cardId!, templateId: picked.id!);
+      if (!mounted) return;
+      snack(
+        context,
+        e.status == 'waiting_gmail'
+            ? 'Saved. It goes to ${c.email} once you connect Gmail (Profile → Email templates).'
+            : 'Sending "${picked.title}" to ${c.email}…',
+        kind: e.status == 'waiting_gmail' ? Toast.info : Toast.success,
+      );
+      setState(() => (_emails[c.cardId!] ??= []).insert(0, e));
+      _emailPoll?.cancel();
+      _emailPoll = Timer(const Duration(seconds: 4), _loadEmails);
+    } catch (e) {
+      if (mounted) await showError(context, "Couldn't send the email", e);
+    }
+  }
 
   String _photoId(Object target) => switch (target) {
         Contact c => 'c|${_key(c)}',
@@ -250,6 +451,8 @@ class _ChatTabState extends State<ChatTab> {
     _text.dispose();
     _focus.dispose();
     _scroll.dispose();
+    _emailPoll?.cancel();
+    _search.dispose();
     super.dispose();
   }
 
@@ -344,6 +547,9 @@ class _ChatTabState extends State<ChatTab> {
           onShowPhoto: showPhoto,
           onSave: t is Contact ? () => _saveToPhone(t) : null,
           onNote: () => _reply(t),
+          // Email: saved cards with an address (and on the server, so the email can be filled in from them).
+          onEmail: t is Contact && t.email != null && t.cardId != null ? () => _email(t) : null,
+          emails: t is Contact ? _emails[t.cardId] ?? const [] : const [],
         ),
       _NoteMsg(:final text) => _NoteBubble(target: t, at: m.at, text: text, onShowPhoto: showPhoto),
     };
@@ -358,9 +564,24 @@ class _ChatTabState extends State<ChatTab> {
         final q = s.queue;
         // Oldest first with a date line where the day changes; then reversed, so the list opens at the bottom.
         final msgs = _messages(s);
+        _watchEmails({
+          for (final m in msgs)
+            if (m is _ReplyMsg && m.target is Contact && (m.target as Contact).cardId != null) (m.target as Contact).cardId!,
+        });
+        final filtering = _filtering;
+        final withNotes = Set<Object>.identity()..addAll([for (final m in msgs) if (m is _NoteMsg) m.target]);
+        final match = Map<Object, bool>.identity();
+        final shown = filtering ? msgs.where((m) => match[m.target] ??= _matches(m.target, withNotes)).toList() : msgs;
+        final matched = match.values.where((v) => v).length;
+        // Events to filter by: the ones chosen before and the ones the chat's cards were saved under.
+        final events = <String>{
+          ...s.events,
+          for (final m in msgs)
+            if (m is _ReplyMsg) ?(switch (m.target) { Contact c => c.event, QueueItem i => i.event, _ => null })?.trim(),
+        }.where((e) => e.isNotEmpty).toList();
         final rows = <Object>[];
         DateTime? day;
-        for (final m in msgs) {
+        for (final m in shown) {
           final d = DateTime(m.at.year, m.at.month, m.at.day);
           if (d != day) rows.add(day = d);
           rows.add(m);
@@ -371,9 +592,17 @@ class _ChatTabState extends State<ChatTab> {
           children: [
             // Header
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
+              padding: EdgeInsets.fromLTRB(widget.onBack != null ? 6 : 20, 12, 20, 8),
               child: Row(
                 children: [
+                  if (widget.onBack != null) ...[
+                    IconButton(
+                      tooltip: 'Back',
+                      icon: const Icon(Icons.arrow_back_rounded),
+                      onPressed: widget.onBack,
+                    ),
+                    const SizedBox(width: 2),
+                  ],
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -389,9 +618,53 @@ class _ChatTabState extends State<ChatTab> {
                     ),
                   ),
                   if (busy > 0) const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.5)),
+                  IconButton(
+                    tooltip: 'Filter',
+                    onPressed: () => setState(() => _showFilters = !_showFilters),
+                    icon: Badge(
+                      isLabelVisible: filtering,
+                      smallSize: 9,
+                      backgroundColor: AppColors.primary,
+                      child: Icon(
+                        Icons.filter_list_rounded,
+                        color: filtering || _showFilters ? AppColors.primary : AppColors.text,
+                      ),
+                    ),
+                  ),
                 ],
               ),
             ),
+            // Saving to: the event new cards go under (same choice as on the Scan screen).
+            _EventBar(event: s.currentEvent, onTap: () => chooseEvent(context)),
+            if (_showFilters || filtering)
+              _FilterBar(
+                open: _showFilters,
+                search: _search,
+                show: _show,
+                event: _eventFilter,
+                filtering: filtering,
+                count: matched,
+                onShow: (v) => setState(() => _show = v),
+                onEvent: () => _pickEventFilter(events),
+                onSearch: () => setState(() {}),
+                onOpen: () => setState(() => _showFilters = true),
+                onClear: _clearFilters,
+                // A sentence and Enter: the AI search.
+                onSubmit: (q) {
+                  if (q.trim().split(RegExp(r'\s+')).length >= 3 || matched == 0) _askAi();
+                },
+                ai: _search.text.trim().isEmpty
+                    ? null
+                    : AiSearchRow(
+                        on: _aiOn,
+                        busy: _aiBusy,
+                        label: _aiOn ? _ai!.label : null,
+                        count: matched,
+                        query: _search.text.trim(),
+                        onAsk: _askAi,
+                        onOff: () => setState(() => _ai = null),
+                      ),
+              ),
             if (!s.connected && !s.restoring)
               const Padding(padding: EdgeInsets.fromLTRB(20, 0, 20, 8), child: ConnectGooglePanel()),
             Expanded(
@@ -407,6 +680,8 @@ class _ChatTabState extends State<ChatTab> {
                         ],
                       ),
                     )
+                  : entries.isEmpty && filtering
+                  ? _NoMatch(onClear: _clearFilters)
                   : entries.isEmpty
                   ? const _Empty()
                   : ListView.builder(
@@ -607,10 +882,18 @@ class _ReplyBubble extends StatelessWidget {
     this.onShowPhoto,
     this.onSave,
     this.onNote,
+    this.onEmail,
+    this.emails = const [],
   });
   final Object target;
   final DateTime at;
   final bool deleting;
+
+  /// "Email": send one of the user's templates to this person.
+  final VoidCallback? onEmail;
+
+  /// Template emails for this card (newest first): automatic or sent from here.
+  final List<SentEmail> emails;
 
   /// Tap: scroll to the photo this was read from.
   final VoidCallback? onShowPhoto;
@@ -673,7 +956,8 @@ class _ReplyBubble extends StatelessWidget {
         children: [
           if (c['Card'] != null) ...[_Quote(target: c, line: 'Photo you sent'), const SizedBox(height: 8)],
           _ContactSummary(contact: c, canShowPhoto: onShowPhoto != null),
-          if (!deleting && (onSave != null || onNote != null)) ...[
+          if (emails.isNotEmpty) ...[const SizedBox(height: 8), _EmailStatus(emails: emails)],
+          if (!deleting && (onSave != null || onNote != null || onEmail != null)) ...[
             const SizedBox(height: 8),
             Wrap(
               spacing: 8,
@@ -692,6 +976,13 @@ class _ReplyBubble extends StatelessWidget {
                     style: _smallButton,
                     icon: const Icon(Icons.edit_note_rounded, size: 18),
                     label: const Text('Add note'),
+                  ),
+                if (onEmail != null)
+                  OutlinedButton.icon(
+                    onPressed: onEmail,
+                    style: _smallButton,
+                    icon: const Icon(Icons.mail_outline_rounded, size: 18),
+                    label: const Text('Email'),
                   ),
               ],
             ),
@@ -807,12 +1098,215 @@ class _ContactSummary extends StatelessWidget {
         if (c.roleLine.isNotEmpty) Text(c.roleLine, style: const TextStyle(color: AppColors.muted, fontSize: 13)),
         if (c.phone != null) line(Icons.call_rounded, c.phone!),
         if (c.email != null) line(Icons.mail_rounded, c.email!),
+        if (c.event != null) line(Icons.event_outlined, c.event!),
         const SizedBox(height: 4),
         Text(
           canShowPhoto ? 'Saved · tap to see the card photo' : 'Saved',
           style: const TextStyle(color: AppColors.primary, fontSize: 12, fontWeight: FontWeight.w700),
         ),
       ],
+    );
+  }
+}
+
+/// What the chat's filter shows.
+enum _Show {
+  all('All'),
+  saved('Saved', Icons.check_circle_outline_rounded),
+  reading('Reading', Icons.hourglass_top_rounded),
+  failed("Couldn't read", Icons.error_outline_rounded),
+  hot('Hot leads', Icons.local_fire_department_rounded),
+  emailed('Emailed', Icons.mark_email_read_outlined),
+  notEmailed('Not emailed', Icons.unsubscribe_outlined),
+  notes('With notes', Icons.sticky_note_2_outlined);
+
+  const _Show(this.label, [this.icon]);
+  final String label;
+  final IconData? icon;
+
+  Tone? get tone => switch (this) {
+        _Show.saved || _Show.emailed => greenTone,
+        _Show.failed || _Show.hot => redTone,
+        _Show.reading => amberTone,
+        _Show.notEmailed || _Show.notes => blueTone,
+        _Show.all => null,
+      };
+}
+
+/// Under the event bar: search, what to show and which event. Closed (header button) while filtering: a line saying
+/// so, with Clear.
+class _FilterBar extends StatelessWidget {
+  const _FilterBar({
+    required this.open,
+    required this.search,
+    required this.show,
+    required this.event,
+    required this.filtering,
+    required this.count,
+    required this.onShow,
+    required this.onEvent,
+    required this.onSearch,
+    required this.onOpen,
+    required this.onClear,
+    required this.onSubmit,
+    required this.ai,
+  });
+  final ValueChanged<String> onSubmit;
+
+  /// "Search with AI" (or what it found), under the search box when something is typed.
+  final Widget? ai;
+  final bool open;
+  final TextEditingController search;
+  final _Show show;
+  final String? event;
+  final bool filtering;
+  final int count;
+  final ValueChanged<_Show> onShow;
+  final VoidCallback onEvent;
+  final VoidCallback onSearch;
+  final VoidCallback onOpen;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    final summary = Row(
+      children: [
+        Expanded(
+          child: Text(
+            '$count ${count == 1 ? 'card' : 'cards'} shown',
+            style: const TextStyle(color: AppColors.muted, fontSize: 13, fontWeight: FontWeight.w600),
+          ),
+        ),
+        TextButton(onPressed: onClear, child: const Text('Clear')),
+      ],
+    );
+    if (!open) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(20, 0, 8, 0),
+        child: InkWell(onTap: onOpen, child: summary),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            controller: search,
+            textInputAction: TextInputAction.search,
+            onChanged: (_) => onSearch(),
+            onSubmitted: onSubmit,
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: 'Search, or ask: "cards from Turkey"',
+              prefixIcon: const Icon(Icons.search_rounded),
+              suffixIcon: search.text.isEmpty
+                  ? null
+                  : IconButton(
+                      icon: const Icon(Icons.close),
+                      onPressed: () {
+                        search.clear();
+                        onSearch();
+                      },
+                    ),
+            ),
+          ),
+          ?ai,
+          const SizedBox(height: 8),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                FilterPill(
+                  event == null ? 'All events' : (event!.isEmpty ? 'No event' : event!),
+                  on: event != null,
+                  tone: followUpTone,
+                  icon: Icons.calendar_month_outlined,
+                  onTap: onEvent,
+                ),
+                for (final v in _Show.values)
+                  FilterPill(v.label, on: show == v, tone: v.tone, icon: v.icon, onTap: () => onShow(v)),
+              ],
+            ),
+          ),
+          if (filtering) summary,
+        ],
+      ),
+    );
+  }
+}
+
+/// The filter matches no card.
+class _NoMatch extends StatelessWidget {
+  const _NoMatch({required this.onClear});
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) => Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.filter_alt_off_outlined, size: 40, color: AppColors.muted),
+            const SizedBox(height: 10),
+            const Text('No cards match this filter.', style: TextStyle(color: AppColors.muted)),
+            TextButton(onPressed: onClear, child: const Text('Show all cards')),
+          ],
+        ),
+      );
+}
+
+/// "Saving to [event]" under the chat's title: tap to choose the event new cards are saved under.
+class _EventBar extends StatelessWidget {
+  const _EventBar({required this.event, required this.onTap});
+  final String? event;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final on = event != null;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Material(
+        color: on ? AppColors.primarySoft : AppColors.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: on ? AppColors.primary.withValues(alpha: 0.35) : AppColors.border),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            child: Row(
+              children: [
+                Icon(Icons.calendar_month_outlined, size: 19, color: on ? AppColors.primary : AppColors.muted),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text.rich(
+                    TextSpan(children: [
+                      TextSpan(
+                        text: on ? 'Saving to  ' : 'No event',
+                        style: TextStyle(color: AppColors.muted, fontSize: 13, fontWeight: on ? FontWeight.w500 : FontWeight.w600),
+                      ),
+                      TextSpan(
+                        text: on ? event : '  ·  tap to choose one',
+                        style: TextStyle(
+                          color: on ? AppColors.primary : AppColors.muted,
+                          fontWeight: on ? FontWeight.w800 : FontWeight.w400,
+                          fontSize: 14,
+                        ),
+                      ),
+                    ]),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                Icon(Icons.keyboard_arrow_down_rounded, color: on ? AppColors.primary : AppColors.muted),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -1152,4 +1646,165 @@ String timeLabelShort(DateTime d) {
   if (day == today) return 'Today $t';
   if (day == today.subtract(const Duration(days: 1))) return 'Yesterday $t';
   return '${shortDate(d)} $t';
+}
+
+// ---------- Template emails on a reply ----------
+
+/// Under a reply: each template email for this card, e.g. "✉ Thank you · Sent 4:41 PM". Tap one for the email.
+class _EmailStatus extends StatelessWidget {
+  const _EmailStatus({required this.emails});
+  final List<SentEmail> emails;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
+      decoration: BoxDecoration(color: AppColors.background, borderRadius: BorderRadius.circular(10)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final e in emails.take(5))
+            InkWell(
+              // Tap: the whole email (to, subject, message, files, when).
+              onTap: () => showEmailDetails(context, e),
+              borderRadius: BorderRadius.circular(6),
+              child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 3),
+              child: Builder(builder: (context) {
+                final (label, icon, color) = emailState(e);
+                return Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.mail_outline_rounded, size: 14, color: AppColors.muted),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        e.templateTitle ?? e.subject,
+                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Icon(icon, size: 13, color: color),
+                    const SizedBox(width: 3),
+                    Text(label, style: TextStyle(fontSize: 12, color: color, fontWeight: FontWeight.w700)),
+                    const Icon(Icons.chevron_right_rounded, size: 16, color: AppColors.muted),
+                  ],
+                );
+              }),
+            ),
+            ),
+          if (emails.length > 5)
+            Text('+${emails.length - 5} more: see them on the contact page',
+                style: const TextStyle(fontSize: 12, color: AppColors.muted)),
+        ],
+      ),
+    );
+  }
+}
+
+/// "Email" on a reply: the user's templates to choose from, with which were already sent to this person.
+/// Pops the chosen template; a template without an id means "open Email templates" (create one, connect Gmail).
+class _EmailSheet extends StatelessWidget {
+  const _EmailSheet({required this.contact, required this.setup, required this.sent});
+  final Contact contact;
+  final EmailSetup setup;
+  final List<SentEmail> sent;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final c = contact;
+    final manage = EmailTemplate();
+    return SafeArea(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.8),
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.fromLTRB(0, 0, 0, 12),
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
+              child: Text('Email ${c.title}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Text(
+                setup.gmail == null ? 'To ${c.email}' : 'To ${c.email} · from ${setup.gmail}',
+                style: theme.textTheme.bodySmall,
+              ),
+            ),
+            if (setup.gmail == null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Panel(
+                  color: AppColors.hotSoft,
+                  padding: const EdgeInsets.all(12),
+                  onTap: () => Navigator.pop(context, manage),
+                  child: const Row(
+                    children: [
+                      Icon(Icons.mail_lock_outlined, color: AppColors.hot),
+                      SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'Gmail isn\'t connected: the email waits until it is. Tap to connect.',
+                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            if (setup.templates.isEmpty)
+              ListTile(
+                leading: const Icon(Icons.add_circle_outline_rounded, color: AppColors.primary),
+                title: const Text('Create a template'),
+                subtitle: const Text('Write it once, send it to anyone you meet'),
+                onTap: () => Navigator.pop(context, manage),
+              )
+            else ...[
+              for (final t in setup.templates)
+                Builder(builder: (context) {
+                  final before = sent.where((e) => e.templateId == t.id && e.status != 'cancelled').toList();
+                  final last = before.firstOrNull;
+                  return ListTile(
+                    leading: Icon(Icons.mail_outline_rounded, color: t.active ? AppColors.primary : AppColors.muted),
+                    title: Text(t.title, overflow: TextOverflow.ellipsis),
+                    subtitle: Text(
+                      [
+                        t.subject,
+                        if (last != null) emailState(last).$1,
+                        if (!t.active) 'Off (not sent automatically)',
+                      ].join(' · '),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    trailing: last != null && last.status == 'sent'
+                        ? const Icon(Icons.done_all_rounded, color: AppColors.good, size: 20)
+                        : const Icon(Icons.send_rounded, size: 20),
+                    onTap: () async {
+                      if (last != null) {
+                        final again = await confirm(
+                          context,
+                          title: 'Send "${t.title}" again?',
+                          message: '${c.title} already has this email (${emailState(last).$1.toLowerCase()}).',
+                          confirmLabel: 'Send again',
+                        );
+                        if (!again || !context.mounted) return;
+                      }
+                      Navigator.pop(context, t);
+                    },
+                  );
+                }),
+              ListTile(
+                leading: const Icon(Icons.tune_rounded),
+                title: const Text('Manage templates'),
+                onTap: () => Navigator.pop(context, manage),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
 }

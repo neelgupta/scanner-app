@@ -58,5 +58,12 @@ export const POST = route(async (req) => {
   const confirmed = validCardId(scanId) ? await deps.cards.confirm(user.id, scanId, record, front, back) : undefined;
   if (!confirmed && !front) throw new HttpError(409, SEND_PHOTOS);
   const card = confirmed ?? (await deps.cards.create(user.id, record, front, back));
-  return json({ card }, 201);
+  // The user's email template for this card (its event), sent from their Gmail now or at the template's time.
+  let email = null;
+  try {
+    email = await deps.email.queueForCard(user, card);
+  } catch (e) {
+    console.warn(`Email template for card ${card.id}: ${(e as Error).message}`);
+  }
+  return json({ card, email: email && { status: email.status, sendAt: email.sendAt, to: email.toEmail } }, 201);
 });

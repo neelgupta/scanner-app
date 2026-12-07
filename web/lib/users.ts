@@ -21,6 +21,8 @@ export type UserRecord = {
   phone?: string;
   /** Can use the admin panel (/admin). */
   admin?: boolean;
+  /** An app user an admin made staff: can see the admin panel, but not change plans, settings or remove users. */
+  staff?: boolean;
   /** When the password was last set; logins from before then are signed out. */
   passwordChanged?: string;
   /** The linked Google account ("Continue with Google"). */
@@ -28,7 +30,7 @@ export type UserRecord = {
   /** Set when the admin removed the user (soft delete). */
   removedAt?: string;
 };
-export type PublicUser = Pick<UserRecord, "username" | "name" | "created" | "admin" | "email" | "phone"> & {
+export type PublicUser = Pick<UserRecord, "username" | "name" | "created" | "admin" | "staff" | "email" | "phone"> & {
   /** When the profile photo last changed (ms), or null without one. */
   photoV: number | null;
   /** When the user was removed, or null for an active user. */
@@ -72,6 +74,7 @@ function toUser(r: Row): UserRecord {
     ...(r.email != null ? { email: r.email } : {}),
     ...(r.phone != null ? { phone: r.phone } : {}),
     ...(r.admin ? { admin: true } : {}),
+    ...(r.staff ? { staff: true } : {}),
     ...(r.password_changed != null ? { passwordChanged: isoOrUndef(r.password_changed) } : {}),
     ...(r.google_sub != null ? { googleSub: r.google_sub } : {}),
     ...(r.removed_at != null ? { removedAt: iso(r.removed_at) } : {}),
@@ -83,14 +86,14 @@ export class UserStore {
 
   async list(): Promise<PublicUser[]> {
     const rows = await this.db.query(
-      `select u.username, u.name, u.created, u.admin, coalesce(u.email, u.removed_email) as email, u.phone, u.removed_at,
+      `select u.username, u.name, u.created, u.admin, u.staff, coalesce(u.email, u.removed_email) as email, u.phone, u.removed_at,
          p.updated as photo_updated
        from users u left join user_photos p using (username) order by u.created, u.username`,
     );
     return rows.map((r) => {
-      const { username, name, created, admin, email, phone } = toUser({ ...r, salt: "", hash: "" });
+      const { username, name, created, admin, staff, email, phone } = toUser({ ...r, salt: "", hash: "" });
       const photoV = r.photo_updated ? new Date(r.photo_updated).getTime() : null;
-      return { username, name, created, admin: !!admin, email, phone, photoV, removedAt: r.removed_at ? iso(r.removed_at) : null };
+      return { username, name, created, admin: !!admin, staff: !!staff, email, phone, photoV, removedAt: r.removed_at ? iso(r.removed_at) : null };
     });
   }
 
@@ -186,10 +189,10 @@ export class UserStore {
     return password;
   }
 
-  /** Changes the full name, email or mobile (null or "" clears it) and/or the admin flag. */
+  /** Changes the full name, email or mobile (null or "" clears it) and/or the admin and staff flags. */
   async update(
     username: string,
-    changes: { name?: string | null; email?: string | null; phone?: string | null; admin?: boolean },
+    changes: { name?: string | null; email?: string | null; phone?: string | null; admin?: boolean; staff?: boolean },
   ): Promise<boolean> {
     const sets: string[] = [];
     const params: unknown[] = [normalizeUsername(username)];
@@ -198,9 +201,10 @@ export class UserStore {
       params.push(changes[col]?.trim() || null);
       sets.push(`${col} = $${params.length}`);
     }
-    if (changes.admin !== undefined) {
-      params.push(changes.admin);
-      sets.push(`admin = $${params.length}`);
+    for (const col of ["admin", "staff"] as const) {
+      if (changes[col] === undefined) continue;
+      params.push(changes[col]);
+      sets.push(`${col} = $${params.length}`);
     }
     if (!sets.length) return !!(await this.find(username));
     const rows = await this.db.query(`update users set ${sets.join(", ")} where username = $1 returning username`, params);

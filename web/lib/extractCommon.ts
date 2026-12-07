@@ -27,8 +27,21 @@ export const CARD_RULES = `Rules:
   Fill country only if printed or clearly implied (e.g. an Indian state or +91 number means India).
 - Phone numbers in E.164 (e.g. +919876543210) when the country is clear; otherwise as printed.
   List every number on the card in phones, main/mobile number first.
-- The card may be in Hindi, Gujarati or another language, or mix scripts. Give values in English
+- The card may be in Hindi, Gujarati, Arabic or another language, or mix scripts. Give values in English
   (transliterate names).
+- Digits may be printed in the card's own script (Arabic ٠١٢٣٤٥٦٧٨٩, Hindi ०१२३४५६७८९, Gujarati ૦૧૨૩૪૫૬૭૮૯):
+  convert them to 0-9 digit by digit, never guess. In Arabic text a phone number's groups can appear right to left
+  ("٥٣١٨-٩٥٦-٢٠٢-١+" is +1 202 956 5318).
+- Give an address written in another script as it would be written in English, not word by word: a transliterated
+  English name goes back to that name (Arabic "كاي ستريت، نورث وست" is "K Street NW", "جناح" is Suite,
+  "واشنطن العاصمة" is Washington, DC). Don't invent a street, city or zip code the card doesn't show.
+- An international prefix before the country code means "+": 011 (dialled from the US) or 00, so "011-966-53-735-2783"
+  is +966537352783. A "(0)" after the country code isn't dialled: "+966 (0)53 735 2783" is +966537352783. Keep the
+  country code printed on the number, even if the address is in another country.
+- City and state: in "Ridge Street, Rome, New York 13440" the city is Rome and the state New York; never use the state
+  as the city. A transliterated place name is the real place (Arabic روم is Rome, not "Room").
+- Phone labels: Arabic مكتب = office, نقال / جوال / موبايل = mobile, فاكس = fax; Hindi मोबाइल / मो. = mobile.
+  List the mobile first, and leave out fax numbers' label but keep the number.
 - For an invitation: name = the hosts, business = the event (e.g. "Wedding of Riya & Aman"),
   and put the event date, time and venue in notes.
 - category = the type of business in 1-4 words, judged from what it sells or does (e.g. "CCTV & Security Systems"),

@@ -1,13 +1,13 @@
 "use client";
 
 /**
- * The admin panel frame: login screen until an admin is signed in, then a sidebar (Dashboard, Users, AI usage, Plans)
- * beside the current page. Pages: /admin (dashboard), /admin/users and /admin/plans.
+ * The admin panel frame: login screen until an admin or staff member is signed in, then a sidebar (Dashboard, Users,
+ * Cards, AI usage, Plans) beside the current page. Staff don't get Plans (payments, settings and API keys).
  */
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from "react";
-import { AdminCtx, Expired, type Me, api, readToken, saveToken } from "./client";
+import { AdminCtx, Expired, type Me, api, readToken, saveToken, useAdmin } from "./client";
 
 const NAV = [
   { href: "/admin", label: "Dashboard", icon: "M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z" },
@@ -29,6 +29,7 @@ const NAV = [
   {
     href: "/admin/plans",
     label: "Plans",
+    adminOnly: true,
     icon: "M20 4H4c-1.11 0-1.99.89-1.99 2L2 18c0 1.11.89 2 2 2h16c1.11 0 2-.89 2-2V6c0-1.11-.89-2-2-2zm0 14H4v-6h16v6zm0-10H4V6h16v2z",
   },
 ];
@@ -50,8 +51,8 @@ export default function AdminShell({ children }: { children: ReactNode }) {
       if (!readToken()) return setChecking(false);
       try {
         const m = await api<Me>("GET", "/me");
-        if (m.admin) setMe(m);
-        else logout("This account isn't an admin.");
+        if (m.admin || m.staff) setMe(m);
+        else logout("This account doesn't have access to the admin panel.");
       } catch (e) {
         logout(e instanceof Expired ? e.message : undefined);
       } finally {
@@ -85,7 +86,7 @@ export default function AdminShell({ children }: { children: ReactNode }) {
             <span className="logo">N</span> NoKard
           </div>
           <nav aria-label="Admin">
-            {NAV.map((item) => {
+            {NAV.filter((item) => me.admin || !item.adminOnly).map((item) => {
               const active = item.href === "/admin" ? pathname === "/admin" : pathname.startsWith(item.href);
               return (
                 <Link key={item.href} href={item.href} className={active ? "nav-item active" : "nav-item"} aria-current={active ? "page" : undefined}>
@@ -98,7 +99,10 @@ export default function AdminShell({ children }: { children: ReactNode }) {
             })}
           </nav>
           <div className="sidebar-foot">
-            <span>{me.name || me.username}</span>
+            <span>
+              {me.name || me.username}
+              {!me.admin && <span className="badge staff">STAFF</span>}
+            </span>
             <button className="link" onClick={() => logout()}>
               Log out
             </button>
@@ -120,7 +124,8 @@ function Login({ error, onLogin, onError }: { error: string | null; onLogin: (m:
     setBusy(true);
     try {
       const r = await api<{ token: string; user: Me }>("POST", "/login", { username, password });
-      if (!r.user.admin) return onError("This account isn't an admin. Ask an admin to give it admin access.");
+      if (!r.user.admin && !r.user.staff)
+        return onError("This account doesn't have access to the admin panel. Ask an admin to make it staff.");
       saveToken(r.token);
       setPassword("");
       onError(null);
@@ -135,7 +140,7 @@ function Login({ error, onLogin, onError }: { error: string | null; onLogin: (m:
   return (
     <section className="card narrow">
       <h1>Admin login</h1>
-      <p className="muted">Use an admin username and password.</p>
+      <p className="muted">Use an admin or staff username and password.</p>
       <form onSubmit={submit} autoComplete="on">
         <label>
           Username
@@ -157,6 +162,18 @@ function Login({ error, onLogin, onError }: { error: string | null; onLogin: (m:
           Log in
         </button>
       </form>
+    </section>
+  );
+}
+
+/** A page only admins can open (staff see a short note instead). */
+export function AdminOnly({ children }: { children: ReactNode }) {
+  const { me } = useAdmin();
+  if (me.admin) return <>{children}</>;
+  return (
+    <section className="card narrow">
+      <h1>Admins only</h1>
+      <p className="muted">Plans, payments and settings can only be opened by an admin.</p>
     </section>
   );
 }

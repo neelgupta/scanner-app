@@ -1,5 +1,6 @@
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../api.dart';
 import '../app_state.dart';
@@ -11,6 +12,7 @@ import 'auth_layout.dart';
 import '../ui.dart';
 import '../user_sheet.dart';
 import 'contact_screen.dart';
+import 'email_templates_screen.dart';
 import 'follow_up_screen.dart';
 import 'my_card_screen.dart';
 import '../profile_photo.dart';
@@ -619,7 +621,7 @@ String _planLine(PlanStatus p) {
   ].join(' · ');
 }
 
-/// Account menu: plan, purchases, card, sheet, Google connection, log out.
+/// Account menu: plan, purchases, card, email templates, sheet, Google connection, share the app (staff), log out.
 Future<void> showAccountSheet(BuildContext context) {
   final s = AppScope.read(context);
   return showModalBottomSheet<void>(
@@ -666,6 +668,15 @@ Future<void> showAccountSheet(BuildContext context) {
                   openPage(context, const MyCardScreen());
                 },
               ),
+              ListTile(
+                leading: const Icon(Icons.mark_email_read_outlined),
+                title: const Text('Email templates'),
+                subtitle: const Text('Emails sent to the people you meet'),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  openPage(context, const EmailTemplatesScreen());
+                },
+              ),
               if (s.connected)
                 ListTile(
                   leading: const Icon(Icons.table_chart_outlined),
@@ -685,12 +696,23 @@ Future<void> showAccountSheet(BuildContext context) {
                       context,
                       icon: Icons.link_off_rounded,
                       title: 'Disconnect Google?',
-                      message: 'NoKard will stop saving cards to your Google Sheet. Your sheet and photos stay in '
-                          '${s.googleEmail}, and you can connect again any time.',
+                      message: 'NoKard will stop saving cards to your Google Sheet and sending template emails from '
+                          'this Gmail. Your sheet and photos stay in ${s.googleEmail}, and you can connect again any time.',
                       confirmLabel: 'Disconnect',
                       danger: true,
                     );
                     if (ok) await s.disconnectGoogle();
+                  },
+                ),
+              // Staff (made in the admin panel) can send people the link to the latest app.
+              if (s.session.appLink != null)
+                ListTile(
+                  leading: const Icon(Icons.share_outlined),
+                  title: const Text('Share app'),
+                  subtitle: const Text('Send the download link on WhatsApp'),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    shareAppOnWhatsApp(context, s.session.appLink!);
                   },
                 ),
               ListTile(
@@ -718,4 +740,16 @@ Future<void> showAccountSheet(BuildContext context) {
       ),
     ),
   );
+}
+
+/// Opens WhatsApp with a message holding the link to the latest app; the user picks who to send it to.
+Future<void> shareAppOnWhatsApp(BuildContext context, String link) async {
+  final text = 'Download the NoKard app (Android) to scan business cards and save them as contacts:\n$link\n\n'
+      'If you have an older NoKard, install this one over it. If the phone says it can\'t install, uninstall the old '
+      'NoKard first, then open the link again.';
+  final message = Uri.encodeComponent(text);
+  // The WhatsApp app if it's installed; otherwise wa.me, which opens WhatsApp (or WhatsApp Web) in the browser.
+  final app = Uri.parse('whatsapp://send?text=$message');
+  if (await canLaunchUrl(app) && await launchUrl(app, mode: LaunchMode.externalApplication)) return;
+  if (context.mounted) await openLink(context, Uri.parse('https://wa.me/?text=$message'));
 }

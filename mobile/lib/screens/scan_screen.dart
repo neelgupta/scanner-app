@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api.dart';
 import '../app_state.dart';
+import '../event_picker.dart';
 import '../main.dart';
 import '../scan_queue.dart';
 import '../theme.dart';
@@ -231,49 +232,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _chooseEvent() async {
-    final s = AppScope.read(context);
-    final picked = await showModalBottomSheet<String>(
-      context: context,
-      showDragHandle: true,
-      builder: (c) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
-              child: Text('Save new cards to', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-            ),
-            ListTile(
-              leading: const Icon(Icons.add),
-              title: const Text('New event…'),
-              onTap: () => Navigator.pop(c, '\u0000new'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.block),
-              title: const Text('No event'),
-              selected: s.currentEvent == null,
-              onTap: () => Navigator.pop(c, ''),
-            ),
-            for (final e in s.events)
-              ListTile(
-                leading: const Icon(Icons.event_outlined),
-                title: Text(e),
-                selected: e == s.currentEvent,
-                onTap: () => Navigator.pop(c, e),
-              ),
-          ],
-        ),
-      ),
-    );
-    if (picked == null || !mounted) return;
-    if (picked == '\u0000new') {
-      final name = await askText(context, title: 'Event name', hint: 'e.g. Solar Expo 2026 · Dec 1–2');
-      if (name != null && name.isNotEmpty) await s.setEvent(name);
-    } else {
-      await s.setEvent(picked);
-    }
-  }
+  Future<void> _chooseEvent() => chooseEvent(context);
 
   @override
   Widget build(BuildContext context) {

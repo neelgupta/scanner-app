@@ -16,6 +16,11 @@ export const config = {
     .map((s) => s.trim())
     .filter(Boolean),
   /**
+   * Sending template emails from users' Gmail: the OAuth web client and its secret, used to turn the sign-in code the
+   * app gets into a Gmail refresh token. Set in the admin panel (Plans → Settings → API keys).
+   */
+  google: { webClientId: "", clientSecret: "" },
+  /**
    * Razorpay API keys, for buying plans in the app. Without them, only the admin can give plans.
    * This and the Gemini, OpenAI and Azure keys below are set in the admin panel (lib/secrets.ts): the .env values
    * are only imported once, the first time.
@@ -51,6 +56,11 @@ export const config = {
   },
   /** The Android app, offered for download at /app.apk (no login needed). */
   apkPath: fromBackend(process.env.APK_PATH ?? "../release/card-scanner.apk"),
+  /**
+   * The link staff share (on WhatsApp, from the app) so people can download the latest app. Empty: this server's
+   * /app.apk (PUBLIC_URL, or the address the app reached it at, which is localhost while developing).
+   */
+  appDownloadUrl: process.env.APP_DOWNLOAD_URL?.trim() ?? "",
 };
 
 /** Settings the Azure reader still needs (Document Intelligence for the text, OpenAI to sort it). */

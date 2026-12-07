@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { cardReader } from "@/lib/config";
+import { cardReader, config } from "@/lib/config";
 import { HttpError, deps, json, readJson, requireAdmin, route, syncApiKeys } from "@/lib/http";
 import { SECRET_NAMES } from "@/lib/secrets";
 
@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 /** Plans → Settings → API keys: which keys are set (secrets only as ••••1234) and which AI reads cards. */
 export const GET = route(async (req) => {
   await requireAdmin(req);
-  return json({ ...(await deps.secrets.view()), reader: cardReader() });
+  return json({ ...(await deps.secrets.view()), reader: cardReader(), googleDefaultClientId: config.googleClientIds[0] ?? null });
 });
 
 const value = z.string().trim().max(2000).nullable();
@@ -32,5 +32,5 @@ export const PUT = route(async (req) => {
   await syncApiKeys(true);
   const names = Object.keys(k).join(", ");
   console.log(`admin ${me.username} updated API keys: ${names}`);
-  return json({ ...(await deps.secrets.view()), reader: cardReader() });
+  return json({ ...(await deps.secrets.view()), reader: cardReader(), googleDefaultClientId: config.googleClientIds[0] ?? null });
 });

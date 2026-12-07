@@ -36,6 +36,7 @@ type Detail = {
     email: string | null;
     phone: string | null;
     admin: boolean;
+    staff: boolean;
     created: string;
     passwordChanged: string | null;
     google: boolean;
@@ -87,7 +88,7 @@ const n = (v: number) => v.toLocaleString("en-IN");
 const shortDay = (date: string) => new Date(`${date}T00:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 
 export default function UserDetailView({ username }: { username: string }) {
-  const { onExpired } = useAdmin();
+  const { me, onExpired } = useAdmin();
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
@@ -160,20 +161,22 @@ export default function UserDetailView({ username }: { username: string }) {
             <strong>Removed on {fmtDate(u.removedAt)}.</strong> They can't log in. Everything below is kept, and counts in the
             Dashboard and AI usage totals.
           </div>
-          <button
-            className="primary"
-            onClick={async () => {
-              try {
-                await api("POST", `/admin/api/users/${encodeURIComponent(u.username)}`);
-                await load();
-              } catch (e) {
-                if (e instanceof Expired) onExpired(e.message);
-                else setError((e as Error).message);
-              }
-            }}
-          >
-            Restore user
-          </button>
+          {me.admin && (
+            <button
+              className="primary"
+              onClick={async () => {
+                try {
+                  await api("POST", `/admin/api/users/${encodeURIComponent(u.username)}`);
+                  await load();
+                } catch (e) {
+                  if (e instanceof Expired) onExpired(e.message);
+                  else setError((e as Error).message);
+                }
+              }}
+            >
+              Restore user
+            </button>
+          )}
         </div>
       )}
       {error && <p className="error">{error}</p>}
@@ -186,6 +189,7 @@ export default function UserDetailView({ username }: { username: string }) {
           <p className="muted">
             @{u.username}
             {u.admin && <span className="badge admin">ADMIN</span>}
+            {u.staff && <span className="badge staff">STAFF</span>}
             {u.google && <span className="badge google">GOOGLE</span>}
           </p>
           <div className="profile-facts">
@@ -215,6 +219,7 @@ export default function UserDetailView({ username }: { username: string }) {
           <option value="">All AI purposes</option>
           <option value="scan">Card scans</option>
           <option value="draft">Follow-up drafts</option>
+          <option value="search">AI search</option>
         </select>
         <select value={status} onChange={(e) => setParams({ status: e.target.value || null })} aria-label="Payment status">
           <option value="">All payments</option>

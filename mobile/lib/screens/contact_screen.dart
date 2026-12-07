@@ -5,12 +5,14 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
 import '../app_state.dart';
+import '../email_api.dart';
 import '../main.dart';
 import '../phone_contact.dart';
 import '../records.dart';
 import '../theme.dart';
 import '../ui.dart';
 import '../voice_note.dart';
+import 'email_details.dart';
 import 'follow_up_screen.dart';
 
 /// One saved contact: quick actions, status, tags, note, the card photos and everything read from the card.
@@ -29,6 +31,25 @@ class _ContactScreenState extends State<ContactScreen> {
   // Unsaved edits.
   late String _status = _c.status;
   late Set<String> _tags = _c.tags.toSet();
+
+  /// Template emails sent (or waiting) to this person, newest first. Null while loading or for a card not on the
+  /// server.
+  List<SentEmail>? _emails;
+
+  Future<void> _loadEmails() async {
+    final id = _c.cardId;
+    if (id == null) return;
+    try {
+      final list = await EmailApi(AppScope.read(context).session).outboxFor([id]);
+      if (mounted) setState(() => _emails = list);
+    } catch (_) {}
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadEmails());
+  }
   bool _saving = false;
   // 'whatsapp' / 'email' while that message is being written.
   String? _writing;
@@ -359,6 +380,10 @@ class _ContactScreenState extends State<ContactScreen> {
                     if (_c['Card Back'] != null) (_c['Card Back']!, 'Back'),
                   ],
                 ),
+              ],
+              if (_emails?.isNotEmpty ?? false) ...[
+                SectionHeader('Emails (${_emails!.length})'),
+                EmailList(emails: _emails!),
               ],
               const SectionHeader('Details'),
               Panel(

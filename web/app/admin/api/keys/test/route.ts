@@ -4,7 +4,7 @@ import { HttpError, deps, json, readJson, requireAdmin, route, syncApiKeys } fro
 
 export const dynamic = "force-dynamic";
 
-const TestIn = z.object({ service: z.enum(["razorpay", "openai", "gemini", "azure"]) });
+const TestIn = z.object({ service: z.enum(["razorpay", "openai", "gemini", "azure", "google"]) });
 
 /** Tries the saved key for one service with a harmless read (lists models / payments): ok, or the service's reason. */
 export const POST = route(async (req) => {
@@ -29,8 +29,29 @@ async function get(url: string, headers: Record<string, string>): Promise<{ stat
 const reason = (b: Record<string, any>, status: number) =>
   String(b.error?.message ?? b.error?.description ?? b.error?.innererror?.message ?? b.message ?? `error ${status}`);
 
-async function test(service: "razorpay" | "openai" | "gemini" | "azure"): Promise<Result> {
+async function test(service: "razorpay" | "openai" | "gemini" | "azure" | "google"): Promise<Result> {
   if (service === "razorpay") return deps.payments.check();
+
+  if (service === "google") {
+    const { webClientId, clientSecret } = config.google;
+    if (!webClientId || !clientSecret) return { ok: false, message: "Add the web client ID and the client secret first." };
+    // A made-up code: Google says "invalid_grant" when the client ID and secret are right, "invalid_client" when not.
+    try {
+      const res = await fetch("https://oauth2.googleapis.com/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ code: "nokard-test", client_id: webClientId, client_secret: clientSecret, grant_type: "authorization_code", redirect_uri: "" }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      const body = (await res.json().catch(() => ({}))) as { error?: string; error_description?: string };
+      if (body.error === "invalid_grant") return { ok: true, message: "The client ID and secret are right. Users can connect Gmail in the app." };
+      if (body.error === "invalid_client" || body.error === "unauthorized_client")
+        return { ok: false, message: "Google doesn't accept this client ID and secret together. Copy both from the same Web client." };
+      return { ok: false, message: `Google: ${body.error_description ?? body.error ?? res.status}` };
+    } catch (e) {
+      return { ok: false, message: `Couldn't reach Google: ${(e as Error).message}` };
+    }
+  }
 
   if (service === "openai") {
     if (!config.openai.apiKey) return { ok: false, message: "Add the OpenAI API key first." };

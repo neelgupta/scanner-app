@@ -8,6 +8,7 @@
  * Anything the OCR doesn't have is left as the AI read it. A company the AI missed is taken from an OCR line that
  * spells the email or website domain.
  */
+import { parsePhoneNumberFromString } from "libphonenumber-js/max";
 import type { CardData } from "./schema";
 
 /** Edit distance (insertions, deletions, substitutions). */
@@ -24,6 +25,54 @@ export function distance(a: string, b: string): number {
 
 const digits = (s: string) => s.replace(/\D/g, "");
 
+/** The "0" of each script's own digits: Arabic-Indic, Persian, Devanagari, Bengali, Gurmukhi, Gujarati, Odia, Tamil,
+ * Telugu, Kannada, Malayalam, Thai, and full-width. */
+const ZEROS = [0x0660, 0x06f0, 0x0966, 0x09e6, 0x0a66, 0x0ae6, 0x0b66, 0x0be6, 0x0c66, 0x0ce6, 0x0d66, 0x0e50, 0xff10];
+const NATIVE_RANGE = `[${ZEROS.map((z) => `\\u{${z.toString(16)}}-\\u{${(z + 9).toString(16)}}`).join("")}]`;
+const NATIVE_DIGIT = new RegExp(NATIVE_RANGE, "gu");
+const HAS_NATIVE_DIGIT = new RegExp(NATIVE_RANGE, "u");
+const RTL_LINE = /[\p{Script=Arabic}\p{Script=Hebrew}]/u;
+
+/**
+ * OCR text with every script's digits as 0-9 (٢٠٢ → 202, ૯૮ → 98), and phone numbers on right-to-left lines put back
+ * in order: Arabic text gives "+1-202-956-5318" as "5318-956-202-1+" (the "+" at the end shows it), and
+ * "011-966-53-735-2783" as "2783-735-53-966-011" (an international prefix, 011 or 00, at the end shows it).
+ */
+export function normalizeOcrText(text: string): string {
+  const ascii = text.replace(NATIVE_DIGIT, (ch) => {
+    const cp = ch.codePointAt(0)!;
+    const zero = ZEROS.find((z) => cp >= z && cp <= z + 9)!;
+    return String(cp - zero);
+  });
+  return ascii
+    .split("\n")
+    .map((line) =>
+      RTL_LINE.test(line)
+        ? line
+            // "(٠)" (a trunk zero that isn't dialled) comes out as "0153)": the "(" read as an Arabic one (١), which
+            // looks just like it. A group with a ")" but no "(" that starts with "01" is "(0)" and the rest.
+            .replace(/(?<![(\d])01(\d+)\)/g, "(0)$1")
+            .replace(/(\d[\d\s-]*\d)\s*\+(?!\s*\d)/g, (_, num: string) => `+${num.split(/[\s-]+/).filter(Boolean).reverse().join("-")}`)
+            .replace(/(?<![\d+)])((?:\(0\))?\d{2,5}(?:\s*-\s*(?:\(0\))?\d+){2,}\s*-\s*(?:011|00))(?![\d-])/g, (num: string) =>
+              num.split(/[\s-]+/).filter(Boolean).reverse().join("-"),
+            )
+        : line,
+    )
+    .join("\n");
+}
+
+/**
+ * Whether the card is printed mostly in a non-Latin script (Arabic, Hindi, Gujarati…) or uses that script's digits.
+ * The AI misreads those from the photo alone, so such cards are read from the OCR text instead.
+ */
+export function needsOcrText(text: string): boolean {
+  if (HAS_NATIVE_DIGIT.test(text)) return true;
+  const letters = text.match(/\p{L}/gu) ?? [];
+  if (letters.length < 20) return false;
+  const other = letters.filter((c) => !/\p{Script=Latin}/u.test(c)).length;
+  return other / letters.length >= 0.3;
+}
+
 /** Phone-like runs in the OCR text, e.g. "+91 98250 12345" or "(079) 2658-1234", as printed and as digits. */
 function ocrPhones(text: string): { printed: string; digits: string }[] {
   const out: { printed: string; digits: string }[] = [];
@@ -32,7 +81,10 @@ function ocrPhones(text: string): { printed: string; digits: string }[] {
     for (const part of line.split(/[\/,|]|\s{3,}/)) {
       for (const m of part.matchAll(/\+?\d[\d\s\-().]{5,}\d/g)) {
         const d = digits(m[0]);
-        if (d.length >= 7 && d.length <= 15) out.push({ printed: m[0].trim(), digits: d });
+        // A number the OCR broke up ("+102-0-2-0-95605318", from blurry right-to-left text) isn't worth trusting:
+        // more than one lone digit (a country code like "1" is fine) means its digits are out of order.
+        const lone = m[0].split(/[^\d]+/).filter((g) => g.length === 1).length;
+        if (d.length >= 7 && d.length <= 15 && lone <= 1) out.push({ printed: m[0].trim(), digits: d });
       }
     }
   }
@@ -59,6 +111,24 @@ function checkPhone(ai: string, ocr: { printed: string; digits: string }[]): str
   return best.printed.startsWith("+") ? `+${best.digits}` : best.digits;
 }
 
+/**
+ * A +number that can't exist (wrong length or pattern for its country) with one digit too many, usually a misread
+ * bracket or a doubled digit: "+966 153 735 2783" for +966 53 735 2783. Fixed only when exactly one number made by
+ * dropping a single digit after the country code is valid; otherwise left as it is.
+ */
+function fixImpossible(phone: string): string {
+  const p = parsePhoneNumberFromString(phone);
+  if (!p || p.isValid()) return phone;
+  const cc = p.countryCallingCode;
+  const rest = digits(phone).slice(cc.length);
+  const valid = new Set<string>();
+  for (let i = 0; i < rest.length; i++) {
+    const n = `+${cc}${rest.slice(0, i)}${rest.slice(i + 1)}`;
+    if (parsePhoneNumberFromString(n)?.isValid()) valid.add(n);
+  }
+  return valid.size === 1 ? [...valid][0] : phone;
+}
+
 const EMAIL = /[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/gi;
 const SITE = /(?:https?:\/\/)?(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:\/[^\s]*)?/gi;
 const bareSite = (s: string) => s.toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/+$/, "");
@@ -83,7 +153,8 @@ function checkText(ai: string, found: string[], norm: (s: string) => string, max
 }
 
 /** The AI's card with phones, emails and website checked against the OCR text. Returns the card and what changed. */
-export function checkAgainstOcr(card: CardData, ocrText: string): { card: CardData; fixed: string[] } {
+export function checkAgainstOcr(card: CardData, rawText: string): { card: CardData; fixed: string[] } {
+  const ocrText = normalizeOcrText(rawText);
   // OCR sometimes puts spaces inside emails and web addresses ("name @ site.com"): look at the text without them too.
   const tight = ocrText.replace(/\s*([@.])\s*/g, "$1");
   // "www.name@site.com" happens when OCR joins two lines: the email is what's after "www.".
@@ -102,7 +173,7 @@ export function checkAgainstOcr(card: CardData, ocrText: string): { card: CardDa
   };
   const out: CardData = {
     ...card,
-    phones: card.phones.map((p) => note("phone", p, checkPhone(p, phones))),
+    phones: card.phones.map((p) => note("phone", p, fixImpossible(checkPhone(p, phones)))),
     emails: card.emails.map((e) => note("email", e, checkText(e, emails, (s) => s.toLowerCase(), 3, confirmed))),
     website: card.website ? note("website", card.website, checkText(card.website, sites, bareSite, 2, confirmed)) : card.website,
   };

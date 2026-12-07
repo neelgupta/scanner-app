@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { HttpError, deps, json, limits, publicOrigin, readJson, route } from "@/lib/http";
+import { HttpError, appLinkFor, deps, json, limits, publicOrigin, readJson, route } from "@/lib/http";
 import { avatarUrl } from "@/lib/profile";
 import { createSession } from "@/lib/session";
 
@@ -25,6 +25,8 @@ export const POST = route(async (req) => {
       email: user.email ?? null,
       phone: user.phone ?? null,
       admin: !!user.admin,
+      staff: !!user.staff,
+      ...appLinkFor(req, user),
       photoUrl: photo ? avatarUrl(publicOrigin(req), user.username, photo.v, deps.sessionSecret) : null,
     },
     ...(user.admin ? {} : { plan: await deps.billing.status(user.username) }),

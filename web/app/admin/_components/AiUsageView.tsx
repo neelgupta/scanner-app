@@ -177,6 +177,7 @@ export default function AiUsageView() {
           <option value="">All purposes</option>
           <option value="scan">Card scans</option>
           <option value="draft">Follow-up drafts</option>
+          <option value="search">AI search</option>
         </select>
         {filtered && (
           <button className="link" onClick={() => setParams({ user: null, provider: null, purpose: null })}>

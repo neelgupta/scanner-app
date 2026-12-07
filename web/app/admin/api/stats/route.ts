@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { cardReader, config } from "@/lib/config";
-import { deps, json, requireAdmin, route } from "@/lib/http";
+import { deps, json, requireStaff, route } from "@/lib/http";
 import { dayKey } from "@/lib/stats";
 
 export const dynamic = "force-dynamic";
@@ -25,7 +25,7 @@ function datesBetween(from: string, to: string): string[] {
  * totals, one entry per day, per-user activity and server status.
  */
 export const GET = route(async (req) => {
-  await requireAdmin(req);
+  await requireStaff(req);
   const [stats, allUsers] = await Promise.all([deps.stats.snapshot(), deps.users.list()]);
   // Removed users still count in the history (scans per day, activity), just not as current app users.
   const appUsers = allUsers.filter((u) => !u.admin);

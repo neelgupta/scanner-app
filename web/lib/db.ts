@@ -223,6 +223,82 @@ export const MIGRATIONS: string[] = [
   update cards set saved_at = created;
   create index cards_created on cards (created desc);
   `,
+  // 11: staff: app users an admin lets into the admin panel to look around (no plans, settings or removing users).
+  `
+  alter table users add column staff boolean not null default false;
+  `,
+  // 12: email templates (up to 5 per user) sent from the user's own Gmail when they save a card: right away ("auto")
+  // or at a time of day ("scheduled"). gmail_accounts keeps the Gmail sign-in (refresh token, encrypted); email_outbox
+  // is every email to send or sent, one per card and template.
+  `
+  create table email_templates (
+    id uuid primary key default gen_random_uuid(),
+    user_id uuid not null,
+    title text not null,
+    subject text not null,
+    body text not null,
+    active boolean not null default true,
+    event text,
+    mode text not null check (mode in ('auto', 'scheduled')),
+    send_time text,
+    tz text not null default 'Asia/Kolkata',
+    created timestamptz not null default now(),
+    updated timestamptz not null default now()
+  );
+  create index email_templates_user on email_templates (user_id);
+
+  create table email_attachments (
+    id uuid primary key default gen_random_uuid(),
+    template_id uuid not null references email_templates (id) on delete cascade,
+    filename text not null,
+    mime text not null,
+    size integer not null,
+    data bytea not null,
+    created timestamptz not null default now()
+  );
+  create index email_attachments_template on email_attachments (template_id);
+
+  create table gmail_accounts (
+    user_id uuid primary key,
+    email text not null,
+    refresh_token text not null,
+    connected_at timestamptz not null default now()
+  );
+
+  create table email_outbox (
+    id uuid primary key default gen_random_uuid(),
+    user_id uuid not null,
+    template_id uuid references email_templates (id) on delete set null,
+    card_id uuid not null,
+    to_email text not null,
+    to_name text,
+    subject text not null,
+    body text not null,
+    send_at timestamptz not null,
+    status text not null check (status in ('waiting_gmail', 'pending', 'sending', 'sent', 'failed', 'cancelled')),
+    error text,
+    attempts integer not null default 0,
+    sent_at timestamptz,
+    created timestamptz not null default now(),
+    unique (card_id, template_id)
+  );
+  create index email_outbox_due on email_outbox (status, send_at);
+  create index email_outbox_user on email_outbox (user_id, created desc);
+  `,
+  // 13: a template can be sent to a card more than once (sent again by hand from the chat); the automatic one still
+  // goes once per card (checked when it's queued).
+  `
+  alter table email_outbox drop constraint email_outbox_card_id_template_id_key;
+  create index email_outbox_card on email_outbox (card_id, created desc);
+  `,
+  // 14: what an email actually went out with: the Gmail address it was sent from and the files attached then
+  // (the template's files can change later).
+  `
+  alter table email_outbox add column from_email text;
+  alter table email_outbox add column attachments jsonb;
+  update email_outbox o set from_email = g.email from gmail_accounts g
+   where g.user_id = o.user_id and o.status = 'sent' and o.error is null;
+  `,
 ];
 
 /** Applies the migrations that haven't run yet. Safe if two servers start at once (advisory lock). */

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
+
 import 'dart:async';
 
 import '../app_state.dart';
@@ -92,29 +93,40 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
     return AppScope(
       state: _state,
       child: Builder(
-        builder: (context) => Scaffold(
-          body: SafeArea(
-            bottom: false,
-            child: IndexedStack(
-              index: _tab,
-              children: [
-                HomeTab(onGo: _go),
-                ContactsTab(key: _contactsKey),
-                const FollowUpsTab(),
-                // InsightsTab(onGo: _go),
-                const SizedBox.shrink(), // 3: Insights, hidden for now. Keeps Chat at 4.
-                const ChatTab(), // 4
-              ],
+        builder: (context) => PopScope(
+          // On Chat (full screen, no bottom bar), the back gesture goes to Home.
+          canPop: _tab != 4,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop && _tab == 4) _go(0);
+          },
+          child: Scaffold(
+            body: SafeArea(
+              // Chat covers the whole screen (no bottom bar), so it keeps clear of the system bar itself.
+              bottom: _tab == 4,
+              child: IndexedStack(
+                index: _tab,
+                children: [
+                  HomeTab(onGo: _go),
+                  ContactsTab(key: _contactsKey),
+                  const FollowUpsTab(),
+                  // InsightsTab(onGo: _go),
+                  const SizedBox.shrink(), // 3: Insights, hidden for now. Keeps Chat at 4.
+                  ChatTab(onBack: () => _go(0)), // 4
+                ],
+              ),
             ),
-          ),
-          bottomNavigationBar: _BottomBar(
-            current: _tab,
-            onTab: (i) => _go(i),
-            onScan: () async {
-              final result = await openScanner(context);
-              if (result == 'contacts') _go(1);
-              if (result == 'chat') _go(4);
-            },
+            // Chat is full screen: no bottom bar; its back button returns to Home and brings the bar back.
+            bottomNavigationBar: _tab == 4
+                ? null
+                : _BottomBar(
+                    current: _tab,
+                    onTab: (i) => _go(i),
+                    onScan: () async {
+                      final result = await openScanner(context);
+                      if (result == 'contacts') _go(1);
+                      if (result == 'chat') _go(4);
+                    },
+                  ),
           ),
         ),
       ),
@@ -198,7 +210,9 @@ class _BottomBar extends StatelessWidget {
                                   color: AppColors.primary,
                                   borderRadius: BorderRadius.circular(20),
                                   border: Border.all(color: Colors.white, width: 4),
-                                  boxShadow: const [BoxShadow(color: Color(0x553459E6), blurRadius: 18, offset: Offset(0, 6))],
+                                  boxShadow: const [
+                                    BoxShadow(color: Color(0x553459E6), blurRadius: 18, offset: Offset(0, 6)),
+                                  ],
                                 ),
                                 child: const Icon(Icons.crop_free_rounded, color: Colors.white, size: 28),
                               ),

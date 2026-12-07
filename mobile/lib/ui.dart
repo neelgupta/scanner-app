@@ -289,3 +289,130 @@ VoidCallback showBusy(BuildContext context, String message) {
     }
   };
 }
+
+/// A filter choice (Contacts, Chat): white, or filled with its colour when selected.
+class FilterPill extends StatelessWidget {
+  const FilterPill(this.label, {super.key, required this.on, required this.onTap, this.tone, this.icon});
+  final String label;
+  final bool on;
+  final VoidCallback onTap;
+
+  /// The filter's colour (its icon, and the whole chip when selected). "All" stays dark.
+  final Tone? tone;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: Material(
+        color: on ? (tone?.strong ?? AppColors.navy) : AppColors.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: on ? (tone?.strong ?? AppColors.navy) : AppColors.border),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (icon != null) ...[
+                  Icon(icon, size: 16, color: on ? Colors.white : (tone?.strong ?? AppColors.text)),
+                  const SizedBox(width: 5),
+                ],
+                Text(label,
+                    style: TextStyle(color: on ? Colors.white : AppColors.text, fontWeight: FontWeight.w600, fontSize: 14)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Under the search box: "Search with AI" for the text typed, or what the AI search is showing (with ✕ to go back to
+/// the plain search).
+class AiSearchRow extends StatelessWidget {
+  const AiSearchRow({
+    super.key,
+    required this.on,
+    required this.busy,
+    required this.label,
+    required this.count,
+    required this.query,
+    required this.onAsk,
+    required this.onOff,
+  });
+  final bool on;
+  final bool busy;
+  final String? label;
+  final int count;
+  final String query;
+  final VoidCallback onAsk;
+  final VoidCallback onOff;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Material(
+        color: AppColors.primarySoft,
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: on || busy ? null : onAsk,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+            child: Row(
+              children: [
+                busy
+                    ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.auto_awesome, size: 18, color: AppColors.primary),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text.rich(
+                    on
+                        ? TextSpan(children: [
+                            TextSpan(text: label, style: const TextStyle(fontWeight: FontWeight.w800)),
+                            TextSpan(
+                              text: '  ·  $count found by AI',
+                              style: const TextStyle(color: AppColors.muted, fontWeight: FontWeight.w500),
+                            ),
+                          ])
+                        : TextSpan(children: [
+                            TextSpan(
+                              text: busy ? 'Searching with AI…' : 'Search with AI  ',
+                              style: const TextStyle(fontWeight: FontWeight.w800),
+                            ),
+                            if (!busy)
+                              TextSpan(
+                                text: '"$query"',
+                                style: const TextStyle(color: AppColors.muted, fontWeight: FontWeight.w500),
+                              ),
+                          ]),
+                    style: const TextStyle(color: AppColors.primary, fontSize: 13.5),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (on)
+                  IconButton(
+                    tooltip: 'Back to the plain search',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.close, size: 18, color: AppColors.primary),
+                    onPressed: onOff,
+                  )
+                else
+                  const SizedBox(width: 8),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

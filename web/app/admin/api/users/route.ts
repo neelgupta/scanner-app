@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { statusOf } from "@/lib/billing";
-import { HttpError, deps, json, publicOrigin, readJson, requireAdmin, route } from "@/lib/http";
+import { HttpError, deps, json, publicOrigin, readJson, requireStaff, route } from "@/lib/http";
 import { ProfileFields, avatarUrl, firstIssue, toAvatar } from "@/lib/profile";
 
 export const dynamic = "force-dynamic";
@@ -17,7 +17,7 @@ const NewUserIn = z.object({
 
 /** All users (no password hashes), sorted by username, with their photo, when each was last active and their plan. */
 export const GET = route(async (req) => {
-  await requireAdmin(req);
+  await requireStaff(req);
   const [snapshot, accounts, settings, list] = await Promise.all([
     deps.stats.snapshot(),
     deps.billing.accounts(),
@@ -37,9 +37,9 @@ export const GET = route(async (req) => {
   return json({ users });
 });
 
-/** Creates an app user; returns the password once (generated unless given). Admins are only made by `npm run seed`. */
+/** Creates an app user; returns the password once (generated unless given). Admins are only made by `npm run seed`. Staff can add users too. */
 export const POST = route(async (req) => {
-  const me = await requireAdmin(req);
+  const me = await requireStaff(req);
   const parsed = NewUserIn.safeParse(await readJson(req, 5 * 1024 * 1024));
   if (!parsed.success) throw new HttpError(400, firstIssue(parsed.error));
   const { username, name, email, phone, password, photo } = parsed.data;

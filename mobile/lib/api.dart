@@ -208,7 +208,7 @@ class ServerConfig {
 }
 
 /// The account as the server has it now (from /me).
-typedef Account = ({PlanStatus? plan, String? name, String? photoUrl, String? email, String? phone});
+typedef Account = ({PlanStatus? plan, String? name, String? photoUrl, String? email, String? phone, String? appLink});
 
 /// The logged-in app user.
 class Session {
@@ -226,6 +226,9 @@ class Session {
   String? email;
   String? phone;
 
+  /// Staff only: the link to the latest app, to share on WhatsApp from the account menu. Null for other users.
+  String? appLink;
+
   String get displayName => (name?.isNotEmpty ?? false) ? name! : username;
 
   static Future<Session?> load() async {
@@ -236,7 +239,8 @@ class Session {
     return Session(token, username, p.getString('session.name'))
       ..photoUrl = p.getString('session.photo')
       ..email = p.getString('session.email')
-      ..phone = p.getString('session.phone');
+      ..phone = p.getString('session.phone')
+      ..appLink = p.getString('session.appLink');
   }
 
   Future<void> save() async {
@@ -247,11 +251,12 @@ class Session {
     photoUrl == null ? await p.remove('session.photo') : await p.setString('session.photo', photoUrl!);
     email == null ? await p.remove('session.email') : await p.setString('session.email', email!);
     phone == null ? await p.remove('session.phone') : await p.setString('session.phone', phone!);
+    appLink == null ? await p.remove('session.appLink') : await p.setString('session.appLink', appLink!);
   }
 
   static Future<void> clear() async {
     final p = await SharedPreferences.getInstance();
-    for (final k in ['session.token', 'session.username', 'session.name', 'session.photo', 'session.email', 'session.phone']) {
+    for (final k in ['session.token', 'session.username', 'session.name', 'session.photo', 'session.email', 'session.phone', 'session.appLink']) {
       await p.remove(k);
     }
   }
@@ -282,6 +287,10 @@ class Api {
     }
     return jsonDecode(res.body);
   }
+
+  /// For the other API files (email templates): the same request handling and errors.
+  static Future<dynamic> send(http.BaseRequest req, Duration timeout) => _send(req, timeout);
+  static Future<Uri> uri(String path) => _uri(path);
 
   static Future<Uri> _uri(String path) async {
     final base = await ServerConfig.url();
@@ -361,7 +370,8 @@ class Api {
     final session = Session(json['token'] as String, user['username'] as String, user['name'] as String?)
       ..photoUrl = user['photoUrl'] as String?
       ..email = user['email'] as String?
-      ..phone = user['phone'] as String?;
+      ..phone = user['phone'] as String?
+      ..appLink = user['appLink'] as String?;
     await session.save();
     return session;
   }
@@ -517,7 +527,14 @@ class Api {
     final req = http.Request('GET', await _uri('/me'))..headers['Authorization'] = 'Bearer ${session.token}';
     final json = await _send(req, const Duration(seconds: 15));
     if (json is! Map) {
-      return (plan: null, name: session.name, photoUrl: session.photoUrl, email: session.email, phone: session.phone);
+      return (
+        plan: null,
+        name: session.name,
+        photoUrl: session.photoUrl,
+        email: session.email,
+        phone: session.phone,
+        appLink: session.appLink,
+      );
     }
     return (
       plan: PlanStatus.fromJson(json['plan']),
@@ -525,6 +542,7 @@ class Api {
       photoUrl: json['photoUrl'] as String?,
       email: json['email'] as String?,
       phone: json['phone'] as String?,
+      appLink: json['appLink'] as String?,
     );
   }
 

@@ -18,12 +18,14 @@ export const SECRET_NAMES = [
   "openaiModel",
   "azureEndpoint",
   "azureKey",
+  "googleWebClientId",
+  "googleClientSecret",
 ] as const;
 export type SecretName = (typeof SECRET_NAMES)[number];
 export type Secrets = Partial<Record<SecretName, string>>;
 
 /** Shown in full in the admin panel (not secret); the rest only as their last 4 characters. */
-const VISIBLE: SecretName[] = ["razorpayKeyId", "openaiModel", "azureEndpoint"];
+const VISIBLE: SecretName[] = ["razorpayKeyId", "openaiModel", "azureEndpoint", "googleWebClientId"];
 
 /** The OpenAI model when none is set in the admin panel. */
 export const DEFAULT_OPENAI_MODEL = "gpt-4.1-mini";
@@ -60,20 +62,22 @@ const fromEnv: Secrets = {
   openaiModel: process.env.OPENAI_MODEL?.trim() ?? "",
   azureEndpoint: config.azure.docIntel.endpoint,
   azureKey: config.azure.docIntel.key,
+  googleWebClientId: process.env.GOOGLE_WEB_CLIENT_ID?.trim() ?? "",
+  googleClientSecret: process.env.GOOGLE_CLIENT_SECRET?.trim() ?? "",
 };
 
 function cipherKey(): Buffer {
   return createHash("sha256").update(`nokard-api-keys|${config.sessionSecret}`).digest();
 }
 
-function encrypt(text: string): string {
+export function encrypt(text: string): string {
   const iv = randomBytes(12);
   const c = createCipheriv("aes-256-gcm", cipherKey(), iv);
   const data = Buffer.concat([c.update(text, "utf8"), c.final()]);
   return [iv, c.getAuthTag(), data].map((b) => b.toString("base64")).join(".");
 }
 
-function decrypt(blob: string): string | null {
+export function decrypt(blob: string): string | null {
   try {
     const [iv, tag, data] = blob.split(".").map((s) => Buffer.from(s, "base64"));
     const d = createDecipheriv("aes-256-gcm", cipherKey(), iv);
@@ -176,5 +180,8 @@ export function applySecrets(v: Secrets): boolean {
   config.openai.model = v.openaiModel || DEFAULT_OPENAI_MODEL;
   config.azure.docIntel.endpoint = (v.azureEndpoint ?? "").replace(/\/+$/, "");
   config.azure.docIntel.key = v.azureKey ?? "";
+  // The app's web client (GOOGLE_WEB_CLIENT_ID in the app build); without one set, the first GOOGLE_CLIENT_ID.
+  config.google.webClientId = v.googleWebClientId || config.googleClientIds[0] || "";
+  config.google.clientSecret = v.googleClientSecret ?? "";
   return `${config.razorpay.keyId}|${config.razorpay.keySecret}` !== before;
 }

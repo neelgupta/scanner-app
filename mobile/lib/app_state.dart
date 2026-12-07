@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
+import 'email_api.dart';
 import 'google_account.dart';
 import 'my_card.dart';
 import 'records.dart';
@@ -44,12 +45,14 @@ class AppState extends ChangeNotifier {
     if (name != session.name ||
         me.photoUrl != session.photoUrl ||
         me.email != session.email ||
-        me.phone != session.phone) {
+        me.phone != session.phone ||
+        me.appLink != session.appLink) {
       session
         ..name = name
         ..photoUrl = me.photoUrl
         ..email = me.email
-        ..phone = me.phone;
+        ..phone = me.phone
+        ..appLink = me.appLink;
       session.save(); // so the next app start shows it too
     }
     notifyListeners();
@@ -94,7 +97,8 @@ class AppState extends ChangeNotifier {
   }
 
   Future<String> connectGoogle() async {
-    final email = await google.connect(user);
+    // One Google screen for Drive and Gmail (template emails), unless a sending address is already chosen.
+    final email = await google.connect(user, withGmail: await gmailWithDrive(session));
     googleEmail = email;
     driveNotice = null;
     // Shown as loading straight away: finding (or creating) the Sheet takes a few seconds.
@@ -110,7 +114,15 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> disconnectGoogle() async {
+    final drive = googleEmail;
     await google.disconnect(user);
+    // Disconnecting removes all of NoKard's access to that Google account, Gmail sending included: tell the server,
+    // so template emails wait instead of failing. A different sending account stays connected.
+    try {
+      final api = EmailApi(session);
+      final setup = await api.setup();
+      if (drive != null && setup.gmail?.toLowerCase() == drive.toLowerCase()) await api.disconnectGmail();
+    } catch (_) {}
     googleEmail = null;
     _sheetContacts = [];
     notifyListeners();
@@ -312,9 +324,11 @@ class AppState extends ChangeNotifier {
     String? note,
     bool fromChat = false,
     String? scanId,
+    String? event = _currentEvent,
   }) async {
     final base = {
-      ...buildRecord(fields, null, event: currentEvent, tags: tags, note: note),
+      // The event the card was sent with (background queue), or else the one chosen now.
+      ...buildRecord(fields, null, event: identical(event, _currentEvent) ? currentEvent : event, tags: tags, note: note),
       'Source': fromChat ? 'Chat' : 'Scan',
     };
     final id = await Api.createCard(session, base, frontPath: frontPath, backPath: backPath, scanId: scanId);
@@ -459,6 +473,9 @@ class AppState extends ChangeNotifier {
 
   List<String> events = [];
   String? currentEvent;
+
+  /// saveCard's default: the event chosen now.
+  static const _currentEvent = '\u0000current';
   List<String> customTags = [];
   MyCardInfo? myCard;
 

@@ -1,4 +1,4 @@
-import { deps, json, requireAdmin, route } from "@/lib/http";
+import { deps, json, requireStaff, route } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
 
@@ -10,7 +10,7 @@ const KINDS = ["saved", "scanned", "removed"] as const;
  * Date), ?kind=saved|scanned|removed, ?drive=synced|not_synced, ?page= (100 per page), ?all=1 for CSV (up to 5000).
  */
 export const GET = route(async (req) => {
-  await requireAdmin(req);
+  await requireStaff(req);
   const p = new URL(req.url).searchParams;
   const all = p.get("all") === "1";
   const page = Math.max(Number(p.get("page")) || 1, 1);

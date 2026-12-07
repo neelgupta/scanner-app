@@ -1,5 +1,5 @@
 import { validCardId } from "@/lib/cards";
-import { HttpError, deps, requireAdmin, route } from "@/lib/http";
+import { HttpError, deps, requireStaff, route } from "@/lib/http";
 import { thumbnail } from "@/lib/imaging";
 
 export const dynamic = "force-dynamic";
@@ -8,7 +8,7 @@ type Ctx = { params: Promise<{ id: string }> };
 
 /** Admin: a card's photo (JPEG), ?side=front (default) or back; ?thumb=1 for a small preview (the list). */
 export const GET = route(async (req, ctx: Ctx) => {
-  await requireAdmin(req);
+  await requireStaff(req);
   const { id } = await ctx.params;
   const side = new URL(req.url).searchParams.get("side") === "back" ? "back" : "front";
   const image = validCardId(id) ? await deps.cards.photoAny(id, side) : undefined;

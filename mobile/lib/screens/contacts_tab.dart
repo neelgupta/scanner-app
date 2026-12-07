@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app_state.dart';
 import '../records.dart';
+import '../search.dart';
 import '../theme.dart';
 import '../ui.dart';
 import 'contact_screen.dart';
@@ -20,6 +21,38 @@ class ContactsTabState extends State<ContactsTab> {
 
   /// 'all', 'hot', 'due', or `tag:NAME`.
   String _filter = 'all';
+
+  /// "Search with AI": what the AI made of the search box's text ([_aiFor]). Dropped when the text changes.
+  SearchPlan? _ai;
+  String? _aiFor;
+  bool _aiBusy = false;
+
+  bool get _aiOn => _ai != null && _aiFor == _search.text.trim();
+
+  Future<void> _askAi(AppState s) async {
+    final q = _search.text.trim();
+    if (q.isEmpty || _aiBusy) return;
+    FocusScope.of(context).unfocus();
+    setState(() => _aiBusy = true);
+    try {
+      final plan = await aiSearch(
+        s.session,
+        q,
+        events: {...s.events, for (final c in s.contacts) ?c.event},
+        tags: {for (final c in s.contacts) ...c.tags, ...s.allTags},
+      );
+      if (mounted && _search.text.trim() == q) {
+        setState(() {
+          _ai = plan;
+          _aiFor = q;
+        });
+      }
+    } catch (e) {
+      if (mounted) await showError(context, "Couldn't search with AI", e);
+    } finally {
+      if (mounted) setState(() => _aiBusy = false);
+    }
+  }
 
   /// Called when another tab sends the user here (e.g. Home's search bar).
   void show({String? filter, bool focusSearch = false}) {
@@ -42,7 +75,7 @@ class ContactsTabState extends State<ContactsTab> {
         final f when f.startsWith('tag:') => c.tags.contains(f.substring(4)),
         _ => true,
       };
-      return ok && c.matches(_search.text);
+      return ok && (_aiOn ? _ai!.matches(c) : c.matches(_search.text));
     }).toList();
   }
 
@@ -97,8 +130,12 @@ class ContactsTabState extends State<ContactsTab> {
             focusNode: _searchFocus,
             textInputAction: TextInputAction.search,
             onChanged: (_) => setState(() {}),
+            // Enter: a sentence ("CEOs from Turkey") goes to the AI; a word or two is searched as you type.
+            onSubmitted: (q) {
+              if (q.trim().split(RegExp(r'\s+')).length >= 3 || _visible(s.contacts).isEmpty) _askAi(s);
+            },
             decoration: InputDecoration(
-              hintText: 'Search name, company, tag or note',
+              hintText: 'Search, or ask: "cards from Turkey"',
               prefixIcon: const Icon(Icons.auto_awesome_outlined, color: AppColors.primary),
               suffixIcon: _search.text.isEmpty
                   ? null
@@ -108,27 +145,37 @@ class ContactsTabState extends State<ContactsTab> {
                     ),
             ),
           ),
+          if (_search.text.trim().isNotEmpty)
+            AiSearchRow(
+              on: _aiOn,
+              busy: _aiBusy,
+              label: _aiOn ? _ai!.label : null,
+              count: list.length,
+              query: _search.text.trim(),
+              onAsk: () => _askAi(s),
+              onOff: () => setState(() => _ai = null),
+            ),
           const SizedBox(height: 12),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
               children: [
-                _FilterChip('All', on: _filter == 'all', onTap: () => setState(() => _filter = 'all')),
-                _FilterChip(
+                FilterPill('All', on: _filter == 'all', onTap: () => setState(() => _filter = 'all')),
+                FilterPill(
                   'Hot leads',
                   on: _filter == 'hot',
                   tone: redTone,
                   icon: Icons.local_fire_department_rounded,
                   onTap: () => setState(() => _filter = 'hot'),
                 ),
-                _FilterChip(
+                FilterPill(
                   'Follow-up due',
                   on: _filter == 'due',
                   tone: amberTone,
                   icon: Icons.schedule_rounded,
                   onTap: () => setState(() => _filter = 'due'),
                 ),
-                _FilterChip(
+                FilterPill(
                   tagFilter ?? 'Tags',
                   on: tagFilter != null,
                   tone: tagFilter == null ? followUpTone : tagTone(tagFilter),
@@ -160,48 +207,6 @@ class ContactsTabState extends State<ContactsTab> {
   }
 }
 
-class _FilterChip extends StatelessWidget {
-  const _FilterChip(this.label, {required this.on, required this.onTap, this.tone, this.icon});
-  final String label;
-  final bool on;
-  final VoidCallback onTap;
-
-  /// The filter's colour (its icon, and the whole chip when selected). "All" stays dark.
-  final Tone? tone;
-  final IconData? icon;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(right: 8),
-      child: Material(
-        color: on ? (tone?.strong ?? AppColors.navy) : AppColors.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: BorderSide(color: on ? (tone?.strong ?? AppColors.navy) : AppColors.border),
-        ),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(12),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (icon != null) ...[
-                  Icon(icon, size: 16, color: on ? Colors.white : (tone?.strong ?? AppColors.text)),
-                  const SizedBox(width: 5),
-                ],
-                Text(label,
-                    style: TextStyle(color: on ? Colors.white : AppColors.text, fontWeight: FontWeight.w600, fontSize: 14)),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
 
 /// One contact in a list: initials, name, status, role, note and when/where they were met.
 class ContactCard extends StatelessWidget {

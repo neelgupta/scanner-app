@@ -27,6 +27,8 @@ export type User = {
   removedAt?: string | null;
   created: string;
   admin: boolean;
+  /** An app user who can also use the admin panel (with less access than an admin). */
+  staff?: boolean;
   lastSeen?: string | null;
   plan?: PlanStatus | null;
 };
@@ -81,7 +83,8 @@ export function rupees(paise: number): string {
   const r = paise / 100;
   return `₹${r.toLocaleString("en-IN", { minimumFractionDigits: Number.isInteger(r) ? 0 : 2, maximumFractionDigits: 2 })}`;
 }
-export type Me = { username: string; name: string | null; admin: boolean };
+/** admin: everything. staff: an app user an admin let in: sees the panel, but no plans, settings or removing users. */
+export type Me = { username: string; name: string | null; admin: boolean; staff?: boolean };
 
 const TOKEN_KEY = "nocard.admin.token";
 

@@ -8,8 +8,17 @@ import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { Expired, api, timeAgo } from "./client";
 import { Dialog, type DialogSpec } from "./Dialog";
 
-type Name = "razorpayKeyId" | "razorpayKeySecret" | "geminiApiKey" | "openaiApiKey" | "openaiModel" | "azureEndpoint" | "azureKey";
-type Service = "razorpay" | "openai" | "gemini" | "azure";
+type Name =
+  | "razorpayKeyId"
+  | "razorpayKeySecret"
+  | "geminiApiKey"
+  | "openaiApiKey"
+  | "openaiModel"
+  | "azureEndpoint"
+  | "azureKey"
+  | "googleWebClientId"
+  | "googleClientSecret";
+type Service = "razorpay" | "openai" | "gemini" | "azure" | "google";
 type View = {
   keys: Record<Name, { set: boolean; shown: string | null }>;
   updatedAt: string | null;
@@ -17,6 +26,7 @@ type View = {
   importedFromEnv: boolean;
   unreadable: Name[];
   reader: "azure" | "openai" | "gemini" | "none";
+  googleDefaultClientId: string | null;
 };
 
 type Field = { name: Name; label: string; secret: boolean; placeholder: string; optional?: { fallback: string } };
@@ -54,6 +64,22 @@ const GROUPS: Group[] = [
     fields: [
       { name: "azureEndpoint", label: "Endpoint", secret: false, placeholder: "https://your-resource.cognitiveservices.azure.com/" },
       { name: "azureKey", label: "Key", secret: true, placeholder: "Key 1" },
+    ],
+  },
+  {
+    service: "google",
+    title: "Google · Gmail for email templates",
+    help:
+      "Google Cloud Console → APIs & Services → Credentials → the Web client the app signs in with (its ID is the app's GOOGLE_WEB_CLIENT_ID). Also enable the Gmail API and add the gmail.send scope to the OAuth consent screen.",
+    fields: [
+      {
+        name: "googleWebClientId",
+        label: "Web client ID",
+        secret: false,
+        placeholder: "1234-abc.apps.googleusercontent.com",
+        optional: { fallback: "The first GOOGLE_CLIENT_ID in .env" },
+      },
+      { name: "googleClientSecret", label: "Client secret", secret: true, placeholder: "GOCSPX-…" },
     ],
   },
 ];
@@ -112,7 +138,9 @@ export function ApiKeysCard({ onExpired }: { onExpired: (m: string) => void }) {
       message:
         g.service === "razorpay"
           ? "Users won't be able to buy plans in the app until new keys are added. Admins can still give plans."
-          : "Cards won't be read with this service until a new key is added.",
+          : g.service === "google"
+            ? "Template emails stop going out from users' Gmail until it's added again (they wait, they aren't lost)."
+            : "Cards won't be read with this service until a new key is added.",
       confirmLabel: "Remove",
       danger: true,
       onConfirm: async () => {
@@ -204,6 +232,9 @@ export function ApiKeysCard({ onExpired }: { onExpired: (m: string) => void }) {
                     </dl>
                   )}
 
+                  {g.service === "google" && (
+                    <GmailGuide open={!view.keys.googleClientSecret.set} clientId={view.keys.googleWebClientId.shown ?? view.googleDefaultClientId} />
+                  )}
                   {t && !t.busy && t.message && <p className={t.ok ? "keys-test ok" : "keys-test bad"}>{t.message}</p>}
                 </section>
               );
@@ -283,5 +314,52 @@ function KeyForm({
         </button>
       </div>
     </form>
+  );
+}
+
+/**
+ * The one-time Google setup for sending template emails, step by step with direct links (only the app owner does
+ * this; users just tap Connect Gmail in the app). Open until the client secret is saved.
+ */
+function GmailGuide({ open, clientId }: { open: boolean; clientId: string | null }) {
+  const link = (href: string, text: string) => (
+    <a href={href} target="_blank" rel="noreferrer">
+      {text} ↗
+    </a>
+  );
+  return (
+    <details className="keys-guide" open={open}>
+      <summary>Setup steps (once, about 5 minutes). Your users then only tap “Connect Gmail” in the app.</summary>
+      <ol>
+        <li>
+          Open {link("https://console.cloud.google.com/apis/library/gmail.googleapis.com", "Gmail API")} in the Google Cloud
+          project the app signs in with, and click <strong>Enable</strong>.
+        </li>
+        <li>
+          Open {link("https://console.cloud.google.com/auth/scopes", "Data access")} → <strong>Add or remove scopes</strong>,
+          search <code className="inline">gmail.send</code>, tick it, then <strong>Update</strong> and <strong>Save</strong>.
+        </li>
+        <li>
+          Open {link("https://console.cloud.google.com/auth/audience", "Audience")}. While the app is in <em>Testing</em>, add
+          the Gmail address of each person who will send emails under <strong>Test users</strong> (up to 100). To let everyone
+          use it, click <strong>Publish app</strong> and complete Google&apos;s verification (it reviews the gmail.send
+          permission, usually a few days).
+        </li>
+        <li>
+          Open {link("https://console.cloud.google.com/auth/clients", "Clients")} and click the <strong>Web client</strong>
+          {clientId ? (
+            <>
+              {" "}
+              <code className="inline">{clientId.slice(0, 24)}…</code>
+            </>
+          ) : null}
+          . Copy its <strong>Client secret</strong> (it starts with GOCSPX-). If none is shown, click <strong>Add secret</strong>.
+        </li>
+        <li>
+          Back here: click <strong>Add</strong> above, paste the secret into <strong>Client secret</strong>, leave Web client ID
+          empty, and click <strong>Save and test</strong>.
+        </li>
+      </ol>
+    </details>
   );
 }

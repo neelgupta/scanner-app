@@ -251,7 +251,15 @@ class GoogleButton extends StatelessWidget {
               children: [
                 const GoogleLogo(size: 20),
                 const SizedBox(width: 12),
-                Text(label, style: const TextStyle(fontWeight: FontWeight.w500, fontSize: 15, letterSpacing: 0.25)),
+                // A long label (an email address) shrinks to one line instead of overflowing.
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w500, fontSize: 15, letterSpacing: 0.25),
+                  ),
+                ),
               ],
             ),
     );

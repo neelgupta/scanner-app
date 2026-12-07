@@ -70,6 +70,8 @@ td .name{color:var(--muted);font-size:13px}
 .profile-main h1{margin:0}
 .profile-main .badge{margin-left:8px}
 .badge.google{background:#e8f0fe;color:#1a73e8}
+.badge.staff{background:#f3e8ff;color:#7e22ce}
+.sidebar-foot .badge{margin-left:6px;font-size:10px;padding:2px 6px}
 .profile-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px 20px;margin-top:14px}
 .fact{display:flex;flex-direction:column;min-width:0}
 .fact-label{color:var(--muted);font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.4px}
@@ -344,6 +346,10 @@ select.field{display:block;width:100%;margin-top:6px;padding:12px 14px;border:1p
 .keys-head .muted{margin:0;font-size:13px;line-height:1.45}
 .keys-head .row{gap:6px}
 .keys-head button{padding:7px 12px;font-size:14px}
+.keys-guide{margin-top:10px;font-size:13px;line-height:1.55;background:var(--bg);border-radius:10px;padding:10px 14px}
+.keys-guide summary{cursor:pointer;font-weight:700}
+.keys-guide ol{margin:8px 0 2px;padding-left:20px}
+.keys-guide li{margin:4px 0}
 .keys-list{margin:12px 0 0;display:grid;gap:8px}
 .keys-list div{display:grid;grid-template-columns:110px minmax(0,1fr);gap:10px;align-items:baseline}
 .keys-list dt{color:var(--muted);font-size:13px;font-weight:600}
