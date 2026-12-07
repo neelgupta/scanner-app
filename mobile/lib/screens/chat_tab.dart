@@ -343,6 +343,7 @@ class _ChatTabState extends State<ChatTab> {
           deleting: deleting,
           onShowPhoto: showPhoto,
           onSave: t is Contact ? () => _saveToPhone(t) : null,
+          onNote: () => _reply(t),
         ),
       _NoteMsg(:final text) => _NoteBubble(target: t, at: m.at, text: text, onShowPhoto: showPhoto),
     };
@@ -599,7 +600,14 @@ class _PhotoBubble extends StatelessWidget {
 
 /// The AI's reply to a photo: what it read (tap to scroll to the photo), or why it couldn't.
 class _ReplyBubble extends StatelessWidget {
-  const _ReplyBubble({required this.target, required this.at, this.deleting = false, this.onShowPhoto, this.onSave});
+  const _ReplyBubble({
+    required this.target,
+    required this.at,
+    this.deleting = false,
+    this.onShowPhoto,
+    this.onSave,
+    this.onNote,
+  });
   final Object target;
   final DateTime at;
   final bool deleting;
@@ -609,6 +617,9 @@ class _ReplyBubble extends StatelessWidget {
 
   /// Saved cards: "Save contact" to the phone's contacts.
   final VoidCallback? onSave;
+
+  /// "Add note": replies to this card (the note box opens with it selected).
+  final VoidCallback? onNote;
 
   @override
   Widget build(BuildContext context) {
@@ -641,6 +652,7 @@ class _ReplyBubble extends StatelessWidget {
               children: [
                 if (t.needsPlan) TextButton(onPressed: () => openPage(context, const PlansScreen()), child: const Text('See plans')),
                 TextButton(onPressed: () => s.queue.retry(t), child: const Text('Retry')),
+                if (onNote != null) TextButton(onPressed: onNote, child: const Text('Add note')),
                 TextButton(
                   onPressed: () => s.queue.remove(t),
                   style: TextButton.styleFrom(foregroundColor: const Color(0xFFDC2626)),
@@ -661,13 +673,27 @@ class _ReplyBubble extends StatelessWidget {
         children: [
           if (c['Card'] != null) ...[_Quote(target: c, line: 'Photo you sent'), const SizedBox(height: 8)],
           _ContactSummary(contact: c, canShowPhoto: onShowPhoto != null),
-          if (onSave != null && !deleting) ...[
+          if (!deleting && (onSave != null || onNote != null)) ...[
             const SizedBox(height: 8),
-            OutlinedButton.icon(
-              onPressed: onSave,
-              style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
-              icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
-              label: const Text('Save contact'),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                if (onSave != null)
+                  OutlinedButton.icon(
+                    onPressed: onSave,
+                    style: _smallButton,
+                    icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
+                    label: const Text('Save contact'),
+                  ),
+                if (onNote != null)
+                  OutlinedButton.icon(
+                    onPressed: onNote,
+                    style: _smallButton,
+                    icon: const Icon(Icons.edit_note_rounded, size: 18),
+                    label: const Text('Add note'),
+                  ),
+              ],
             ),
           ],
           Row(
@@ -685,6 +711,14 @@ class _ReplyBubble extends StatelessWidget {
     );
   }
 }
+
+/// The reply's buttons: compact and side by side (the theme's outlined buttons are full width).
+final _smallButton = OutlinedButton.styleFrom(
+  minimumSize: const Size(0, 38),
+  padding: const EdgeInsets.symmetric(horizontal: 12),
+  visualDensity: VisualDensity.compact,
+  textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+);
 
 /// A note you sent, quoting the card it went to.
 class _NoteBubble extends StatelessWidget {
