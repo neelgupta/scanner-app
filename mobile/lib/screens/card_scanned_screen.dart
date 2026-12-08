@@ -4,13 +4,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
 import '../app_state.dart';
-import '../google_account.dart';
 import '../main.dart';
 import '../models.dart';
 import '../records.dart';
 import '../theme.dart';
 import '../ui.dart';
-import '../user_sheet.dart';
 import '../voice_note.dart';
 import 'follow_up_screen.dart';
 import 'scan_screen.dart';
@@ -18,8 +16,11 @@ import 'scan_screen.dart';
 /// After a scan: what was read, quick tags and a conversation note, then save.
 /// Pops with 'next' (scan another) or 'done'.
 class CardScannedScreen extends StatefulWidget {
-  const CardScannedScreen({super.key, required this.fields, required this.frontPath, this.backPath});
+  const CardScannedScreen({super.key, required this.fields, required this.frontPath, this.backPath, this.scanId});
   final Map<String, dynamic> fields;
+
+  /// The server's stored copy of this scan (saving marks it saved).
+  final String? scanId;
   final String frontPath;
   final String? backPath;
 
@@ -30,9 +31,11 @@ class CardScannedScreen extends StatefulWidget {
 class _CardScannedScreenState extends State<CardScannedScreen> {
   late Map<String, dynamic> _fields = Map.of(widget.fields);
   late String? _backPath = widget.backPath;
+  late String? _scanId = widget.scanId;
   final _tags = <String>{};
   final _note = TextEditingController();
   bool _saving = false;
+  _Then? _savingAs;
   bool _readingBack = false;
 
   @override
@@ -61,7 +64,7 @@ class _CardScannedScreenState extends State<CardScannedScreen> {
     try {
       final result = await Api.scanCard(s.session, widget.frontPath, backPath: path);
       s.setPlan(result.plan);
-      if (mounted) setState(() => (_fields = result.fields, _backPath = path));
+      if (mounted) setState(() => (_fields = result.fields, _backPath = path, _scanId = result.cardId ?? _scanId));
     } on SessionExpired catch (e) {
       if (mounted) await goToLogin(context, message: e.message);
     } on PaymentRequired catch (e) {
@@ -81,13 +84,10 @@ class _CardScannedScreenState extends State<CardScannedScreen> {
     }
   }
 
-  Future<void> _save({required bool followUp}) async {
+  /// Saves the card, then: back to the app, scan another, or write a follow-up.
+  Future<void> _save(_Then then) async {
     final s = AppScope.read(context);
-    if (!s.connected) {
-      await showError(context, "Can't save yet", 'Connect your Google Drive first (Home screen).');
-      return;
-    }
-    setState(() => _saving = true);
+    setState(() => (_saving = true, _savingAs = then));
     try {
       final note = _note.text.trim();
       final result = await s.saveCard(
@@ -96,10 +96,11 @@ class _CardScannedScreenState extends State<CardScannedScreen> {
         backPath: _backPath,
         tags: _tags.toList(),
         note: note.isEmpty ? null : note,
+        scanId: _scanId,
       );
       if (!mounted) return;
       final message = result.warning ?? 'Saved ${recordTitleOf(result.record)} to your Google Sheet.';
-      if (followUp) {
+      if (then == _Then.followUp) {
         snack(context, message);
         final contact = Contact(result.record, 0);
         // Replace the scan screens with the follow-up screen; Back then returns to the app.
@@ -109,11 +110,9 @@ class _CardScannedScreenState extends State<CardScannedScreen> {
         );
       } else {
         snack(context, message);
-        Navigator.pop(context, 'next');
+        Navigator.pop(context, then == _Then.next ? 'next' : 'done');
       }
-    } on GoogleNotConnected catch (e) {
-      if (mounted) await showError(context, "Couldn't save", e.message);
-    } on GoogleApiException catch (e) {
+    } on ApiException catch (e) {
       if (mounted) await showError(context, "Couldn't save", e.message);
     } catch (e) {
       if (mounted) await showError(context, "Couldn't save", 'Something went wrong: $e');
@@ -159,6 +158,7 @@ class _CardScannedScreenState extends State<CardScannedScreen> {
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
     final theme = Theme.of(context);
+    final busy = _saving || _readingBack;
     final name = _f('name') ?? _f('business') ?? 'Unnamed card';
     final role = [_f('designation'), if (_f('name') != null) _f('business')].whereType<String>().join(' · ');
     // Everything the scan found (name, title and business are in the heading).
@@ -314,25 +314,32 @@ class _CardScannedScreenState extends State<CardScannedScreen> {
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-                child: Row(
+                child: Column(
                   children: [
-                    Expanded(
-                      flex: 4,
-                      child: OutlinedButton(
-                        onPressed: _saving || _readingBack ? null : () => _save(followUp: false),
-                        child: const Text('Scan next'),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton(
+                        onPressed: busy ? null : () => _save(_Then.done),
+                        child: _spinnerOr(_Then.done, 'Save', Colors.white),
                       ),
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      flex: 6,
-                      child: FilledButton(
-                        onPressed: _saving || _readingBack ? null : () => _save(followUp: true),
-                        child: _saving
-                            ? const SizedBox(
-                                width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))
-                            : const Text('Save & follow up'),
-                      ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: busy ? null : () => _save(_Then.next),
+                            child: _spinnerOr(_Then.next, 'Save & scan next', null),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: busy ? null : () => _save(_Then.followUp),
+                            child: _spinnerOr(_Then.followUp, 'Save & follow up', null),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -343,7 +350,15 @@ class _CardScannedScreenState extends State<CardScannedScreen> {
       ),
     );
   }
+
+  /// The pressed button shows a spinner while saving.
+  Widget _spinnerOr(_Then which, String label, Color? color) => _saving && _savingAs == which
+      ? SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: color))
+      : Text(label);
 }
+
+/// After saving: back to the app, scan another card, or write a follow-up.
+enum _Then { done, next, followUp }
 
 String recordTitleOf(SavedRecord r) => Contact(r, 0).title;
 

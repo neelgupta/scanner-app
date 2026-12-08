@@ -1,5 +1,5 @@
 import { cardReader, config } from "@/lib/config";
-import { deps, json, requireAdmin, route } from "@/lib/http";
+import { deps, json, requireStaff, route } from "@/lib/http";
 import { dayKey } from "@/lib/stats";
 
 export const dynamic = "force-dynamic";
@@ -16,7 +16,7 @@ const USD_TO_INR = Number(process.env.USD_TO_INR) || 88;
  * optionally for one user (?user=), service (?provider=) or purpose (?purpose=scan|draft).
  */
 export const GET = route(async (req) => {
-  await requireAdmin(req);
+  await requireStaff(req);
   const q = new URL(req.url).searchParams;
   const today = dayKey();
   let to = q.get("to") ?? "";
@@ -30,7 +30,7 @@ export const GET = route(async (req) => {
   const filter = {
     from,
     to,
-    username: q.get("user") || undefined,
+    userId: q.get("user") || undefined,
     provider: q.get("provider") || undefined,
     purpose: q.get("purpose") || undefined,
   };
@@ -38,7 +38,7 @@ export const GET = route(async (req) => {
   const reader = cardReader();
   return json({
     range: { from, to, earliest },
-    filter: { user: filter.username ?? null, provider: filter.provider ?? null, purpose: filter.purpose ?? null },
+    filter: { user: filter.userId ?? null, provider: filter.provider ?? null, purpose: filter.purpose ?? null },
     usdToInr: USD_TO_INR,
     // What reads cards right now, so the admin knows which services will show up.
     setup: {

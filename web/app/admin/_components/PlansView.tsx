@@ -4,6 +4,7 @@
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { type AdminPlan, type InvoiceSettings, type Payment, Expired, api, rupees, timeAgo, useAdmin } from "./client";
 import { csvTime, downloadCsv } from "./csv";
+import { ApiKeysCard } from "./ApiKeysCard";
 import { Dialog, type DialogSpec } from "./Dialog";
 import { RowMenu } from "./RowMenu";
 
@@ -16,6 +17,9 @@ type Billing = {
   totals: { revenue: number; gst: number; paidCount: number; activeSubscribers: number; outOfScans: number };
 };
 
+type Tab = "plans" | "payments" | "settings";
+const TABS: Tab[] = ["plans", "payments", "settings"];
+
 const STATUS_LABEL: Record<Payment["status"], string> = { paid: "Paid", created: "Waiting", expired: "Not paid", failed: "Failed" };
 
 export default function PlansView() {
@@ -25,6 +29,21 @@ export default function PlansView() {
   const [editing, setEditing] = useState<AdminPlan | "new" | null>(null);
   const [editingInvoice, setEditingInvoice] = useState(false);
   const [dialog, setDialog] = useState<DialogSpec | null>(null);
+  // The open tab, kept in the address (#payments) so a refresh stays on it.
+  const [tab, setTab] = useState<Tab>("plans");
+  useEffect(() => {
+    const read = () => {
+      const h = window.location.hash.slice(1) as Tab;
+      setTab(TABS.includes(h) ? h : "plans");
+    };
+    read();
+    window.addEventListener("hashchange", read);
+    return () => window.removeEventListener("hashchange", read);
+  }, []);
+  const open = (t: Tab) => {
+    setTab(t);
+    window.history.replaceState(null, "", t === "plans" ? window.location.pathname : `#${t}`);
+  };
 
   const act = useCallback(
     async (fn: () => Promise<void>) => {
@@ -84,7 +103,7 @@ export default function PlansView() {
 
   const exportPayments = () => {
     if (!data) return;
-    downloadCsv("nocard-payments.csv", [
+    downloadCsv("nokard-payments.csv", [
       ["Date", "Username", "Plan", "Amount (₹)", "GST (₹)", "Total (₹)", "Status", "Razorpay payment ID", "Invoice no.", "Our reference"],
       ...data.payments.map((p) => [
         csvTime(p.paidAt ?? p.created),
@@ -108,9 +127,11 @@ export default function PlansView() {
           <h1>Plans</h1>
           <p className="muted">What users can buy in the app after their free scans.</p>
         </div>
-        <button className="primary" onClick={() => setEditing("new")}>
-          + Add plan
-        </button>
+        {tab === "plans" && (
+          <button className="primary" onClick={() => setEditing("new")}>
+            + Add plan
+          </button>
+        )}
       </div>
 
       {error && <p className="error">{error}</p>}
@@ -120,9 +141,11 @@ export default function PlansView() {
         <>
           {!data.paymentsEnabled && (
             <div className="card notice">
-              <strong>Online payment is off.</strong> Users can see the plans but can't pay in the app yet. Add{" "}
-              <code className="inline">RAZORPAY_KEY_ID</code> and <code className="inline">RAZORPAY_KEY_SECRET</code> to{" "}
-              <code className="inline">web/.env</code> and restart the server. Until then you can give a plan from the Users page.
+              <strong>Online payment is off.</strong> Users can see the plans but can't pay in the app yet. Add the Razorpay keys under{" "}
+              <button className="link" style={{ padding: 0 }} onClick={() => open("settings")}>
+                Settings → API keys
+              </button>
+              . Until then you can give a plan from the Users page.
             </div>
           )}
 
@@ -133,170 +156,199 @@ export default function PlansView() {
             <Tile label="Out of scans" value={String(data.totals.outOfScans)} sub="users who need a plan" />
           </div>
 
-          <div className="card free-row">
-            <div>
-              <h2>Free scans</h2>
-              <p className="muted">
-                Every user gets <strong>{data.settings.freeScans}</strong> free scans when they sign up. After that, they need a plan.
-              </p>
-            </div>
-            <button onClick={editFreeScans}>Change</button>
-          </div>
-
-          {editingInvoice ? (
-            <InvoiceForm
-              initial={data.invoice}
-              onCancel={() => setEditingInvoice(false)}
-              onSaved={async () => {
-                setEditingInvoice(false);
-                await load();
-              }}
-              onExpired={onExpired}
-            />
-          ) : (
-            <div className={data.invoice.ready ? "card free-row" : "card free-row notice"}>
-              <div>
-                <h2>GST invoices</h2>
-                {data.invoice.ready ? (
-                  <p className="muted">
-                    {data.invoice.legalName} · GSTIN {data.invoice.gstin}
-                    {data.invoice.state && ` · ${data.invoice.state.name}`} · SAC {data.invoice.sac} · numbers like{" "}
-                    <strong>{data.invoice.prefix}/26-27/0001</strong>. Buyers download theirs from Purchase history in the app.
-                  </p>
-                ) : (
-                  <p className="muted">
-                    <strong>Not set up.</strong> Add your business's legal name, address and GSTIN so buyers can download GST invoices.
-                    Purchases already get invoice numbers.
-                  </p>
+          <div className="tabs" role="tablist" aria-label="Plans sections">
+            {(
+              [
+                ["plans", "Plans", data.plans.length],
+                ["payments", "Payments", data.payments.length],
+                ["settings", "Settings", null],
+              ] as const
+            ).map(([id, label, count]) => (
+              <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? "tab on" : "tab"} onClick={() => open(id)}>
+                {label}
+                {count !== null && <span className="tab-count">{count}</span>}
+                {id === "settings" && (!data.invoice.ready || !data.paymentsEnabled) && (
+                  <span className="tab-dot" title={!data.paymentsEnabled ? "Razorpay keys aren't set" : "GST invoices aren't set up"} />
                 )}
-              </div>
-              <button className={data.invoice.ready ? "" : "primary"} onClick={() => setEditingInvoice(true)}>
-                {data.invoice.ready ? "Edit" : "Set up"}
               </button>
-            </div>
-          )}
-
-          {editing && (
-            <PlanForm
-              plan={editing === "new" ? null : editing}
-              onCancel={() => setEditing(null)}
-              onSaved={async () => {
-                setEditing(null);
-                await load();
-              }}
-              onExpired={onExpired}
-            />
-          )}
-
-          {data.plans.length === 0 && !editing && (
-            <div className="card empty-plans">
-              <p className="muted">No plans yet. Add one so users can keep scanning after their free scans.</p>
-              <button className="primary" onClick={() => setEditing("new")}>
-                + Add plan
-              </button>
-            </div>
-          )}
-
-          <div className="plans">
-            {data.plans.map((p) => (
-              <article key={p.id} className={p.active ? "card plan" : "card plan hidden"}>
-                <div className="plan-top">
-                  <h2>{p.name}</h2>
-                  <div className="row">
-                    <span className={p.active ? "badge on" : "badge off"}>{p.active ? "IN THE APP" : "HIDDEN"}</span>
-                    <RowMenu
-                      label={`Actions for ${p.name}`}
-                      items={[
-                        { label: "Edit", onSelect: () => setEditing(p) },
-                        { label: p.active ? "Hide from app" : "Show in app", onSelect: () => toggle(p) },
-                        { label: "Delete plan", onSelect: () => remove(p), danger: true },
-                      ]}
-                    />
-                  </div>
-                </div>
-                {p.description && <p className="muted">{p.description}</p>}
-                <div className="price">
-                  {rupees(p.price)} <span>+ {p.gstPercent}% GST</span>
-                </div>
-                <p className="muted small-line">
-                  {rupees(p.total)} in total · {days(p.durationDays)} · {p.scanLimit === null ? "no scan limit" : `unlimited scans (${p.scanLimit.toLocaleString("en-IN")} fair use)`}
-                </p>
-                {p.features.length > 0 && (
-                  <ul className="features">
-                    {p.features.map((f) => (
-                      <li key={f}>{f}</li>
-                    ))}
-                  </ul>
-                )}
-                <p className="muted small-line">
-                  {p.subscribers} {p.subscribers === 1 ? "user" : "users"} on this plan now
-                </p>
-              </article>
             ))}
           </div>
 
-          <div className="card list">
-            <div className="card-head">
-              <div>
-                <h2>Payments</h2>
-                <p className="muted">Plans bought in the app. Plans you give from the Users page aren't listed.</p>
-              </div>
-              {data.payments.length > 0 && <button onClick={exportPayments}>Export CSV</button>}
-            </div>
-            <table className="payments">
-              <thead>
-                <tr>
-                  <th>Date</th>
-                  <th>User</th>
-                  <th>Plan</th>
-                  <th className="num">Amount</th>
-                  <th className="num">GST</th>
-                  <th className="num">Total</th>
-                  <th>Status</th>
-                  <th>Razorpay ID</th>
-                  <th>Invoice</th>
-                  <th aria-label="Actions" />
-                </tr>
-              </thead>
-              <tbody>
-                {data.payments.length === 0 && (
-                  <tr>
-                    <td colSpan={10} className="empty-row">
-                      No payments yet.
-                    </td>
-                  </tr>
-                )}
-                {data.payments.map((p) => (
-                  <tr key={p.id}>
-                    <td title={new Date(p.paidAt ?? p.created).toLocaleString()}>{timeAgo(p.paidAt ?? p.created)}</td>
-                    <td>{p.username}</td>
-                    <td>{p.planName}</td>
-                    <td className="num">{rupees(p.amount)}</td>
-                    <td className="num">{rupees(p.gst)}</td>
-                    <td className="num">
-                      <strong>{rupees(p.total)}</strong>
-                    </td>
-                    <td>
-                      <span className={`pay ${p.status}`}>{STATUS_LABEL[p.status]}</span>
-                    </td>
-                    <td className="mono">{p.providerPaymentId ?? "—"}</td>
-                    <td className="mono">{p.invoiceNo ?? "—"}</td>
-                    <td className="menu-cell">
-                      <RowMenu
-                        label={`Actions for payment ${p.id}`}
-                        items={[
-                          ...(p.invoiceUrl ? [{ label: "Download invoice", onSelect: () => window.open(p.invoiceUrl!, "_blank") }] : []),
-                          ...(p.providerPaymentId ? [{ label: "Copy Razorpay ID", onSelect: () => copy(p.providerPaymentId!) }] : []),
-                          ...(p.invoiceNo ? [{ label: "Copy invoice no.", onSelect: () => copy(p.invoiceNo!) }] : []),
-                          { label: "Copy order reference", onSelect: () => copy(p.id) },
-                        ]}
-                      />
-                    </td>
-                  </tr>
+          {tab === "plans" && (
+            <>
+              {editing && (
+                <PlanForm
+                  plan={editing === "new" ? null : editing}
+                  onCancel={() => setEditing(null)}
+                  onSaved={async () => {
+                    setEditing(null);
+                    await load();
+                  }}
+                  onExpired={onExpired}
+                />
+              )}
+
+              {data.plans.length === 0 && !editing && (
+                <div className="card empty-plans">
+                  <p className="muted">No plans yet. Add one so users can keep scanning after their free scans.</p>
+                  <button className="primary" onClick={() => setEditing("new")}>
+                    + Add plan
+                  </button>
+                </div>
+              )}
+
+              <div className="plans">
+                {data.plans.map((p) => (
+                  <article key={p.id} className={p.active ? "card plan" : "card plan hidden"}>
+                    <div className="plan-top">
+                      <h2>{p.name}</h2>
+                      <div className="row">
+                        <span className={p.active ? "badge on" : "badge off"}>{p.active ? "IN THE APP" : "HIDDEN"}</span>
+                        <RowMenu
+                          label={`Actions for ${p.name}`}
+                          items={[
+                            { label: "Edit", onSelect: () => setEditing(p) },
+                            { label: p.active ? "Hide from app" : "Show in app", onSelect: () => toggle(p) },
+                            { label: "Delete plan", onSelect: () => remove(p), danger: true },
+                          ]}
+                        />
+                      </div>
+                    </div>
+                    {p.description && <p className="muted">{p.description}</p>}
+                    <div className="price">
+                      {rupees(p.price)} <span>+ {p.gstPercent}% GST</span>
+                    </div>
+                    <p className="muted small-line">
+                      {rupees(p.total)} in total · {days(p.durationDays)} · {p.scanLimit === null ? "no scan limit" : `unlimited scans (${p.scanLimit.toLocaleString("en-IN")} fair use)`}
+                    </p>
+                    {p.features.length > 0 && (
+                      <ul className="features">
+                        {p.features.map((f) => (
+                          <li key={f}>{f}</li>
+                        ))}
+                      </ul>
+                    )}
+                    <p className="muted small-line">
+                      {p.subscribers} {p.subscribers === 1 ? "user" : "users"} on this plan now
+                    </p>
+                  </article>
                 ))}
-              </tbody>
-            </table>
-          </div>
+              </div>
+            </>
+          )}
+
+          {tab === "payments" && (
+            <div className="card list">
+              <div className="card-head">
+                <div>
+                  <h2>Payments</h2>
+                  <p className="muted">Plans bought in the app. Plans you give from the Users page aren't listed.</p>
+                </div>
+                {data.payments.length > 0 && <button onClick={exportPayments}>Export CSV</button>}
+              </div>
+              <table className="payments">
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>User</th>
+                    <th>Plan</th>
+                    <th className="num">Amount</th>
+                    <th className="num">GST</th>
+                    <th className="num">Total</th>
+                    <th>Status</th>
+                    <th>Razorpay ID</th>
+                    <th>Invoice</th>
+                    <th aria-label="Actions" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.payments.length === 0 && (
+                    <tr>
+                      <td colSpan={10} className="empty-row">
+                        No payments yet.
+                      </td>
+                    </tr>
+                  )}
+                  {data.payments.map((p) => (
+                    <tr key={p.id}>
+                      <td title={new Date(p.paidAt ?? p.created).toLocaleString()}>{timeAgo(p.paidAt ?? p.created)}</td>
+                      <td>{p.username}</td>
+                      <td>{p.planName}</td>
+                      <td className="num">{rupees(p.amount)}</td>
+                      <td className="num">{rupees(p.gst)}</td>
+                      <td className="num">
+                        <strong>{rupees(p.total)}</strong>
+                      </td>
+                      <td>
+                        <span className={`pay ${p.status}`}>{STATUS_LABEL[p.status]}</span>
+                      </td>
+                      <td className="mono">{p.providerPaymentId ?? "—"}</td>
+                      <td className="mono">{p.invoiceNo ?? "—"}</td>
+                      <td className="menu-cell">
+                        <RowMenu
+                          label={`Actions for payment ${p.id}`}
+                          items={[
+                            ...(p.invoiceUrl ? [{ label: "Download invoice", onSelect: () => window.open(p.invoiceUrl!, "_blank") }] : []),
+                            ...(p.providerPaymentId ? [{ label: "Copy Razorpay ID", onSelect: () => copy(p.providerPaymentId!) }] : []),
+                            ...(p.invoiceNo ? [{ label: "Copy invoice no.", onSelect: () => copy(p.invoiceNo!) }] : []),
+                            { label: "Copy order reference", onSelect: () => copy(p.id) },
+                          ]}
+                        />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {tab === "settings" && (
+            <>
+              <ApiKeysCard onExpired={onExpired} />
+              <div className="card free-row">
+                <div>
+                  <h2>Free scans</h2>
+                  <p className="muted">
+                    Every user gets <strong>{data.settings.freeScans}</strong> free scans when they sign up. After that, they need a plan.
+                  </p>
+                </div>
+                <button onClick={editFreeScans}>Change</button>
+              </div>
+
+              {editingInvoice ? (
+                <InvoiceForm
+                  initial={data.invoice}
+                  onCancel={() => setEditingInvoice(false)}
+                  onSaved={async () => {
+                    setEditingInvoice(false);
+                    await load();
+                  }}
+                  onExpired={onExpired}
+                />
+              ) : (
+                <div className={data.invoice.ready ? "card free-row" : "card free-row notice"}>
+                  <div>
+                    <h2>GST invoices</h2>
+                    {data.invoice.ready ? (
+                      <p className="muted">
+                        {data.invoice.legalName} · GSTIN {data.invoice.gstin}
+                        {data.invoice.state && ` · ${data.invoice.state.name}`} · SAC {data.invoice.sac} · numbers like{" "}
+                        <strong>{data.invoice.prefix}/26-27/0001</strong>. Buyers download theirs from Purchase history in the app.
+                      </p>
+                    ) : (
+                      <p className="muted">
+                        <strong>Not set up.</strong> Add your business's legal name, address and GSTIN so buyers can download GST invoices.
+                        Purchases already get invoice numbers.
+                      </p>
+                    )}
+                  </div>
+                  <button className={data.invoice.ready ? "" : "primary"} onClick={() => setEditingInvoice(true)}>
+                    {data.invoice.ready ? "Edit" : "Set up"}
+                  </button>
+                </div>
+              )}
+            </>
+          )}
         </>
       )}
       {dialog && <Dialog spec={dialog} onClose={() => setDialog(null)} />}

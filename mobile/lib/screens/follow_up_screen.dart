@@ -173,7 +173,7 @@ class _FollowUpScreenState extends State<FollowUpScreen> {
     try {
       // Update the contact as saved in the sheet: the one passed in may carry the contact page's unsaved edits.
       final s = AppScope.read(context);
-      final stored = s.contacts.where((c) => c.row == _contact.row && c.row > 0).firstOrNull ?? _contact;
+      final stored = s.contacts.where((c) => c.sameAs(_contact)).firstOrNull ?? _contact;
       _contact = await s.updateContact(stored, {'Status': 'Followed up'});
       if (mounted) {
         snack(context, '${_contact.title} marked as followed up.');

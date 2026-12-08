@@ -10,7 +10,21 @@ export const config = {
   sessionSecret: process.env.SESSION_SECRET ?? "",
   /** PostgreSQL: users, plans, payments, scan allowances and usage counts (see lib/db.ts). */
   databaseUrl: process.env.DATABASE_URL?.trim() ?? "",
-  /** Razorpay API keys, for buying plans in the app. Without them, only the admin can give plans. */
+  /** "Continue with Google": the OAuth Web client ID(s) the app is built with (comma-separated). */
+  googleClientIds: (process.env.GOOGLE_CLIENT_ID ?? "")
+    .split(/[,\s]+/)
+    .map((s) => s.trim())
+    .filter(Boolean),
+  /**
+   * Sending template emails from users' Gmail: the OAuth web client and its secret, used to turn the sign-in code the
+   * app gets into a Gmail refresh token. Set in the admin panel (Plans → Settings → API keys).
+   */
+  google: { webClientId: "", clientSecret: "" },
+  /**
+   * Razorpay API keys, for buying plans in the app. Without them, only the admin can give plans.
+   * This and the Gemini, OpenAI and Azure keys below are set in the admin panel (lib/secrets.ts): the .env values
+   * are only imported once, the first time.
+   */
   razorpay: {
     keyId: process.env.RAZORPAY_KEY_ID?.trim() ?? "",
     keySecret: process.env.RAZORPAY_KEY_SECRET?.trim() ?? "",
@@ -42,14 +56,19 @@ export const config = {
   },
   /** The Android app, offered for download at /app.apk (no login needed). */
   apkPath: fromBackend(process.env.APK_PATH ?? "../release/card-scanner.apk"),
+  /**
+   * The link staff share (on WhatsApp, from the app) so people can download the latest app. Empty: this server's
+   * /app.apk (PUBLIC_URL, or the address the app reached it at, which is localhost while developing).
+   */
+  appDownloadUrl: process.env.APP_DOWNLOAD_URL?.trim() ?? "",
 };
 
 /** Settings the Azure reader still needs (Document Intelligence for the text, OpenAI to sort it). */
 export function missingAzureSettings(): string[] {
   return Object.entries({
-    AZURE_DOCINTEL_ENDPOINT: config.azure.docIntel.endpoint,
-    AZURE_DOCINTEL_KEY: config.azure.docIntel.key,
-    OPENAI_API_KEY: config.openai.apiKey,
+    "Azure endpoint": config.azure.docIntel.endpoint,
+    "Azure key": config.azure.docIntel.key,
+    "OpenAI API key": config.openai.apiKey,
   })
     .filter(([, v]) => !v)
     .map(([k]) => k);

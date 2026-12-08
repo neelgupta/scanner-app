@@ -3,11 +3,24 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'models.dart';
+
+/// A card as saved on the server.
+class ServerCard {
+  ServerCard({required this.id, required this.record, required this.synced, required this.hasFront, required this.hasBack});
+  final String id;
+  final Map<String, String?> record;
+
+  /// In the user's Google Sheet too.
+  final bool synced;
+  final bool hasFront;
+  final bool hasBack;
+}
 
 class ApiException implements Exception {
   ApiException(this.message);
@@ -194,12 +207,27 @@ class ServerConfig {
   }
 }
 
+/// The account as the server has it now (from /me).
+typedef Account = ({PlanStatus? plan, String? name, String? photoUrl, String? email, String? phone, String? appLink});
+
 /// The logged-in app user.
 class Session {
   Session(this.token, this.username, this.name);
   final String token;
   final String username;
-  final String? name;
+
+  /// The full name; updated when the admin renames the user (see AppState.refreshAccount).
+  String? name;
+
+  /// Link to the profile photo (null without one); updated when it changes.
+  String? photoUrl;
+
+  /// From the account (sign-up or the admin panel): used to fill My card.
+  String? email;
+  String? phone;
+
+  /// Staff only: the link to the latest app, to share on WhatsApp from the account menu. Null for other users.
+  String? appLink;
 
   String get displayName => (name?.isNotEmpty ?? false) ? name! : username;
 
@@ -208,7 +236,11 @@ class Session {
     final token = p.getString('session.token');
     final username = p.getString('session.username');
     if (token == null || username == null) return null;
-    return Session(token, username, p.getString('session.name'));
+    return Session(token, username, p.getString('session.name'))
+      ..photoUrl = p.getString('session.photo')
+      ..email = p.getString('session.email')
+      ..phone = p.getString('session.phone')
+      ..appLink = p.getString('session.appLink');
   }
 
   Future<void> save() async {
@@ -216,11 +248,15 @@ class Session {
     await p.setString('session.token', token);
     await p.setString('session.username', username);
     name == null ? await p.remove('session.name') : await p.setString('session.name', name!);
+    photoUrl == null ? await p.remove('session.photo') : await p.setString('session.photo', photoUrl!);
+    email == null ? await p.remove('session.email') : await p.setString('session.email', email!);
+    phone == null ? await p.remove('session.phone') : await p.setString('session.phone', phone!);
+    appLink == null ? await p.remove('session.appLink') : await p.setString('session.appLink', appLink!);
   }
 
   static Future<void> clear() async {
     final p = await SharedPreferences.getInstance();
-    for (final k in ['session.token', 'session.username', 'session.name']) {
+    for (final k in ['session.token', 'session.username', 'session.name', 'session.photo', 'session.email', 'session.phone', 'session.appLink']) {
       await p.remove(k);
     }
   }
@@ -252,6 +288,10 @@ class Api {
     return jsonDecode(res.body);
   }
 
+  /// For the other API files (email templates): the same request handling and errors.
+  static Future<dynamic> send(http.BaseRequest req, Duration timeout) => _send(req, timeout);
+  static Future<Uri> uri(String path) => _uri(path);
+
   static Future<Uri> _uri(String path) async {
     final base = await ServerConfig.url();
     if (base.isEmpty) throw ApiException('Set the server address in Settings first.');
@@ -268,16 +308,70 @@ class Api {
   }
 
   /// Creates an account (the email is the username) and logs in. New accounts get the free scans.
-  static Future<Session> register({required String username, required String name, required String password}) async {
+  /// Sign-up. `photo` is an optional JPEG (the server crops it to a square).
+  static Future<Session> register({
+    required String username,
+    required String name,
+    required String email,
+    required String phone,
+    required String password,
+    List<int>? photo,
+  }) async {
     final req = http.Request('POST', await _uri('/register'))
       ..headers['Content-Type'] = 'application/json'
-      ..body = jsonEncode({'username': username.trim(), 'name': name.trim(), 'password': password});
-    return _startSession(await _send(req, const Duration(seconds: 30)) as Map);
+      ..body = jsonEncode({
+        'username': username.trim().toLowerCase(),
+        'name': name.trim(),
+        'email': email.trim().toLowerCase(),
+        'phone': phone.trim(),
+        'password': password,
+        if (photo != null) 'photo': 'data:image/jpeg;base64,${base64Encode(photo)}',
+      });
+    return _startSession(await _send(req, const Duration(seconds: 60)) as Map);
+  }
+
+  /// "Continue with Google": logs in (or signs up) with the Google ID token. needsPhone: the account has no
+  /// mobile number yet (Google doesn't share it), so the app asks for it next.
+  static Future<({Session session, bool needsPhone, bool created})> googleLogin(String idToken) async {
+    final req = http.Request('POST', await _uri('/auth/google'))
+      ..headers['Content-Type'] = 'application/json'
+      ..body = jsonEncode({'idToken': idToken});
+    final json = await _send(req, const Duration(seconds: 45)) as Map;
+    return (
+      session: await _startSession(json),
+      needsPhone: json['needsPhone'] as bool? ?? false,
+      created: json['created'] as bool? ?? false,
+    );
+  }
+
+  /// Saves the user's own mobile number (normalized, e.g. +919876543210).
+  static Future<void> setMyPhone(Session session, String phone) async {
+    final req = http.Request('PATCH', await _uri('/me'))
+      ..headers['Authorization'] = 'Bearer ${session.token}'
+      ..headers['Content-Type'] = 'application/json'
+      ..body = jsonEncode({'phone': phone});
+    await _send(req, const Duration(seconds: 30));
+    session.phone = phone;
+    await session.save();
+  }
+
+  /// Changes the user's own profile photo (a JPEG), or removes it (null). Returns the new photo link.
+  static Future<String?> setMyPhoto(Session session, List<int>? jpeg) async {
+    final req = http.Request('PATCH', await _uri('/me'))
+      ..headers['Authorization'] = 'Bearer ${session.token}'
+      ..headers['Content-Type'] = 'application/json'
+      ..body = jsonEncode({'photo': jpeg == null ? null : 'data:image/jpeg;base64,${base64Encode(jpeg)}'});
+    final json = await _send(req, const Duration(seconds: 60)) as Map;
+    return json['photoUrl'] as String?;
   }
 
   static Future<Session> _startSession(Map json) async {
     final user = json['user'] as Map;
-    final session = Session(json['token'] as String, user['username'] as String, user['name'] as String?);
+    final session = Session(json['token'] as String, user['username'] as String, user['name'] as String?)
+      ..photoUrl = user['photoUrl'] as String?
+      ..email = user['email'] as String?
+      ..phone = user['phone'] as String?
+      ..appLink = user['appLink'] as String?;
     await session.save();
     return session;
   }
@@ -318,7 +412,93 @@ class Api {
       ..files.add(await http.MultipartFile.fromPath('image', imagePath, filename: 'card.jpg'));
     if (backPath != null) req.files.add(await http.MultipartFile.fromPath('back', backPath, filename: 'back.jpg'));
     final json = await _send(req, const Duration(seconds: 90)) as Map<String, dynamic>;
-    return ScanResult(Map<String, dynamic>.from(json['fields'] as Map), plan: PlanStatus.fromJson(json['plan']));
+    return ScanResult(
+      Map<String, dynamic>.from(json['fields'] as Map),
+      plan: PlanStatus.fromJson(json['plan']),
+      cardId: json['cardId'] as String?,
+    );
+  }
+
+  // ---------- Saved cards (every card is kept on the server; "drive" says if it's in the user's Sheet yet) ----------
+
+  static ServerCard _card(Map json) => ServerCard(
+        id: json['id'] as String,
+        record: {for (final e in (json['record'] as Map).entries) e.key as String: e.value as String?},
+        synced: json['drive'] == 'synced',
+        hasFront: json['hasFront'] == true,
+        hasBack: json['hasBack'] == true,
+      );
+
+  /// Saves a card (details and photos). Returns its id.
+  /// `scanId`: the cardId the scan returned (the server already has it; this marks it saved).
+  /// Saves a card. With a `scanId` the server already has the front photo (stored when it was scanned), so it isn't
+  /// uploaded again (much quicker on mobile data); if the server no longer has that scan, it's sent after all.
+  static Future<String> createCard(Session session, Map<String, String?> record,
+      {String? frontPath, String? backPath, String? scanId}) async {
+    Future<String> send({required bool withFront}) async {
+      final req = http.MultipartRequest('POST', await _uri('/cards'))
+        ..headers['Authorization'] = 'Bearer ${session.token}'
+        ..fields['record'] = jsonEncode(record);
+      if (scanId != null) req.fields['scanId'] = scanId;
+      if (withFront && frontPath != null) req.files.add(await http.MultipartFile.fromPath('front', frontPath, filename: 'card.jpg'));
+      // The back may have been added after the scan (Scan back side), so it's always sent.
+      if (backPath != null) req.files.add(await http.MultipartFile.fromPath('back', backPath, filename: 'back.jpg'));
+      final json = await _send(req, const Duration(seconds: 90)) as Map;
+      return (json['card'] as Map)['id'] as String;
+    }
+
+    if (scanId == null || frontPath == null) return send(withFront: true);
+    try {
+      return await send(withFront: false);
+    } on ApiException catch (e) {
+      if (!e.message.contains('Send the photos')) rethrow;
+      return send(withFront: true);
+    }
+  }
+
+  /// The user's saved cards; `notSynced` for only the ones not in their Google Sheet yet.
+  static Future<List<ServerCard>> listCards(Session session, {bool notSynced = false}) async {
+    final req = http.Request('GET', await _uri(notSynced ? '/cards?drive=not_synced' : '/cards'))
+      ..headers['Authorization'] = 'Bearer ${session.token}';
+    final json = await _send(req, const Duration(seconds: 30)) as Map;
+    return [for (final c in json['cards'] as List) _card(c as Map)];
+  }
+
+  /// Changes some columns and/or marks the card synced to the user's Google Sheet.
+  static Future<void> updateCard(Session session, String id, {Map<String, String?>? record, bool? synced}) async {
+    final req = http.Request('PATCH', await _uri('/cards/$id'))
+      ..headers['Authorization'] = 'Bearer ${session.token}'
+      ..headers['Content-Type'] = 'application/json'
+      ..body = jsonEncode({
+        'record': ?record,
+        if (synced != null) 'drive': synced ? 'synced' : 'not_synced',
+      });
+    await _send(req, const Duration(seconds: 30));
+  }
+
+  static Future<void> deleteCard(Session session, String id) async {
+    final req = http.Request('DELETE', await _uri('/cards/$id'))..headers['Authorization'] = 'Bearer ${session.token}';
+    await _send(req, const Duration(seconds: 30));
+  }
+
+  static final Map<String, Uint8List> _photoCache = {};
+
+  /// A saved card's photo (front or back), kept in memory once loaded.
+  static Future<Uint8List> cardPhoto(Session session, String id, {bool back = false}) async {
+    final key = '$id/${back ? 'back' : 'front'}';
+    final cached = _photoCache[key];
+    if (cached != null) return cached;
+    final req = http.Request('GET', await _uri('/cards/$id/photo${back ? '?side=back' : ''}'))
+      ..headers['Authorization'] = 'Bearer ${session.token}';
+    http.Response res;
+    try {
+      res = await http.Response.fromStream(await client.send(req).timeout(const Duration(seconds: 60)));
+    } on Exception {
+      throw ApiException("Couldn't load the photo. Check the phone's internet connection.");
+    }
+    if (res.statusCode == 401) throw SessionExpired('Your login has expired. Log in again.');
+    if (res.statusCode >= 400) throw ApiException("Couldn't load the photo (${res.statusCode}).");
+    return _photoCache[key] = res.bodyBytes;
   }
 
   /// AI-written follow-up message. `channel` is "whatsapp" or "email".
@@ -341,10 +521,29 @@ class Api {
   /// Asks the server whether this login is still valid, and returns the user's scan allowance.
   /// Throws [SessionExpired] when the account was removed or its password reset; other errors (offline,
   /// server down) are left to the caller.
-  static Future<PlanStatus?> checkSession(Session session) async {
+  /// Checks the login is still valid, and returns the account as the server has it now
+  /// (the plan, and the full name, which the admin can change).
+  static Future<Account> checkSession(Session session) async {
     final req = http.Request('GET', await _uri('/me'))..headers['Authorization'] = 'Bearer ${session.token}';
     final json = await _send(req, const Duration(seconds: 15));
-    return json is Map ? PlanStatus.fromJson(json['plan']) : null;
+    if (json is! Map) {
+      return (
+        plan: null,
+        name: session.name,
+        photoUrl: session.photoUrl,
+        email: session.email,
+        phone: session.phone,
+        appLink: session.appLink,
+      );
+    }
+    return (
+      plan: PlanStatus.fromJson(json['plan']),
+      name: json['name'] as String?,
+      photoUrl: json['photoUrl'] as String?,
+      email: json['email'] as String?,
+      phone: json['phone'] as String?,
+      appLink: json['appLink'] as String?,
+    );
   }
 
   static Future<void> checkServer() async {

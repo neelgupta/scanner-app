@@ -33,7 +33,7 @@ class InsightsTab extends StatelessWidget {
           const SizedBox(height: 4),
           Text('This week · ${shortDate(monday)} – ${shortDate(sunday)}', style: theme.textTheme.bodySmall?.copyWith(fontSize: 14)),
           const SizedBox(height: 16),
-          if (!s.connected && !s.restoring)
+          if (!s.connected && !s.restoring && s.contacts.isEmpty)
             const ConnectGooglePanel()
           else ...[
             Row(

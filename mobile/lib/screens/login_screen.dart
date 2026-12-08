@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
 import 'auth_layout.dart';
+import 'google_login.dart';
 import 'register_screen.dart';
 import 'shell_screen.dart';
 import 'settings_screen.dart';
@@ -19,6 +20,14 @@ class _LoginScreenState extends State<LoginScreen> {
   final _username = TextEditingController();
   final _password = TextEditingController();
   bool _busy = false;
+  bool _google = false;
+
+  Future<void> _withGoogle() async {
+    setState(() => (_google = true, _error = null));
+    final problem = await continueWithGoogle(context);
+    if (mounted) setState(() => (_google = false, _error = problem));
+  }
+
   bool _showPassword = false;
   String? _error;
 
@@ -37,7 +46,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _login() async {
     if (_username.text.trim().isEmpty || _password.text.isEmpty) {
-      setState(() => _error = 'Enter your username and password.');
+      setState(() => _error = 'Enter your username (or email) and password.');
       return;
     }
     setState(() => (_busy = true, _error = null));
@@ -56,7 +65,7 @@ class _LoginScreenState extends State<LoginScreen> {
   Widget build(BuildContext context) {
     return AuthLayout(
       title: 'Welcome back',
-      subtitle: 'Log in with your username and password.',
+      subtitle: 'Log in with your username or email.',
       pills: const [
         HeaderPill(Icons.document_scanner_outlined, 'Scan cards'),
         HeaderPill(Icons.auto_awesome_outlined, 'AI follow-ups'),
@@ -78,8 +87,9 @@ class _LoginScreenState extends State<LoginScreen> {
                 autocorrect: false,
                 enableSuggestions: false,
                 textInputAction: TextInputAction.next,
-                autofillHints: const [AutofillHints.username],
-                decoration: const InputDecoration(labelText: 'Username', prefixIcon: Icon(Icons.alternate_email)),
+                autofillHints: const [AutofillHints.username, AutofillHints.email],
+                keyboardType: TextInputType.emailAddress,
+                decoration: const InputDecoration(labelText: 'Username or email', prefixIcon: Icon(Icons.alternate_email)),
               ),
               const SizedBox(height: 14),
               TextField(
@@ -107,18 +117,22 @@ class _LoginScreenState extends State<LoginScreen> {
         const SizedBox(height: 22),
         FilledButton(
           style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(54)),
-          onPressed: _busy ? null : _login,
+          onPressed: _busy || _google ? null : _login,
           child: _busy
               ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))
               : const Text('Log in'),
         ),
+        const SizedBox(height: 16),
+        const OrDivider('or'),
+        const SizedBox(height: 16),
+        GoogleButton(onPressed: _busy ? null : _withGoogle, busy: _google),
         const SizedBox(height: 22),
         Row(
           children: [
             const Expanded(child: Divider()),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Text('New to NoCard?', style: Theme.of(context).textTheme.bodySmall),
+              child: Text('New to NoKard?', style: Theme.of(context).textTheme.bodySmall),
             ),
             const Expanded(child: Divider()),
           ],

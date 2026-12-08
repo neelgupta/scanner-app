@@ -163,6 +163,142 @@ export const MIGRATIONS: string[] = [
   `
   alter table payments add column provider_key text;
   `,
+  // 5: profile photos (256×256 JPEG), kept apart from users so the per-request login check stays small.
+  `
+  create table user_photos (
+    username text primary key references users (username) on delete cascade,
+    image bytea not null,
+    updated timestamptz not null default now()
+  );
+  create index users_email on users (lower(email));
+  `,
+  // 6: "Continue with Google": the Google account (its stable id, "sub") linked to each user.
+  `
+  alter table users add column google_sub text unique;
+  `,
+  // 7: a permanent id per user. Payments and AI calls are kept after a user is removed (for the accounts), so they
+  // point at the id: a new user who reuses the username doesn't get the old one's history. Existing rows are linked
+  // only when made after the user was created (so a removed user's rows stay with nobody).
+  `
+  alter table users add column id uuid not null default gen_random_uuid();
+  create unique index users_id on users (id);
+
+  alter table payments add column user_id uuid;
+  update payments p set user_id = u.id from users u where u.username = p.username and p.created >= u.created;
+  create index payments_user_id on payments (user_id, created);
+
+  alter table ai_usage add column user_id uuid;
+  update ai_usage a set user_id = u.id from users u where u.username = a.username and a.at >= u.created;
+  create index ai_usage_user_id on ai_usage (user_id, at);
+  `,
+  // 8: removing a user is a soft delete: they can't log in, but everything about them stays (usage, AI calls, plan,
+  // payments) so totals stay right, and they can be restored. Their username stays reserved.
+  `
+  alter table users add column removed_at timestamptz;
+  alter table users add column removed_email text;
+  `,
+  // 9: every card a user saves is kept here (details and photos), whether or not they've connected Google Drive.
+  // "drive" says whether it's in their Google Sheet yet; the app syncs not_synced cards once Drive is connected.
+  // Deleting a card in the app only hides it (deleted_at), so the data stays.
+  `
+  create table cards (
+    id uuid primary key default gen_random_uuid(),
+    user_id uuid not null,
+    created timestamptz not null default now(),
+    updated timestamptz not null default now(),
+    record jsonb not null,
+    front bytea,
+    back bytea,
+    drive text not null default 'not_synced' check (drive in ('synced', 'not_synced')),
+    synced_at timestamptz,
+    deleted_at timestamptz
+  );
+  create index cards_user on cards (user_id, created desc);
+  `,
+  // 10: every scan is stored as it's read (POST /scan), so cards from every app version reach the database.
+  // saved_at: when the user saved it in the app (null: only scanned, e.g. an older app that saves to the Sheet itself,
+  // or a scan the user discarded). Cards made before this were all saved in the app.
+  `
+  alter table cards add column saved_at timestamptz;
+  update cards set saved_at = created;
+  create index cards_created on cards (created desc);
+  `,
+  // 11: staff: app users an admin lets into the admin panel to look around (no plans, settings or removing users).
+  `
+  alter table users add column staff boolean not null default false;
+  `,
+  // 12: email templates (up to 5 per user) sent from the user's own Gmail when they save a card: right away ("auto")
+  // or at a time of day ("scheduled"). gmail_accounts keeps the Gmail sign-in (refresh token, encrypted); email_outbox
+  // is every email to send or sent, one per card and template.
+  `
+  create table email_templates (
+    id uuid primary key default gen_random_uuid(),
+    user_id uuid not null,
+    title text not null,
+    subject text not null,
+    body text not null,
+    active boolean not null default true,
+    event text,
+    mode text not null check (mode in ('auto', 'scheduled')),
+    send_time text,
+    tz text not null default 'Asia/Kolkata',
+    created timestamptz not null default now(),
+    updated timestamptz not null default now()
+  );
+  create index email_templates_user on email_templates (user_id);
+
+  create table email_attachments (
+    id uuid primary key default gen_random_uuid(),
+    template_id uuid not null references email_templates (id) on delete cascade,
+    filename text not null,
+    mime text not null,
+    size integer not null,
+    data bytea not null,
+    created timestamptz not null default now()
+  );
+  create index email_attachments_template on email_attachments (template_id);
+
+  create table gmail_accounts (
+    user_id uuid primary key,
+    email text not null,
+    refresh_token text not null,
+    connected_at timestamptz not null default now()
+  );
+
+  create table email_outbox (
+    id uuid primary key default gen_random_uuid(),
+    user_id uuid not null,
+    template_id uuid references email_templates (id) on delete set null,
+    card_id uuid not null,
+    to_email text not null,
+    to_name text,
+    subject text not null,
+    body text not null,
+    send_at timestamptz not null,
+    status text not null check (status in ('waiting_gmail', 'pending', 'sending', 'sent', 'failed', 'cancelled')),
+    error text,
+    attempts integer not null default 0,
+    sent_at timestamptz,
+    created timestamptz not null default now(),
+    unique (card_id, template_id)
+  );
+  create index email_outbox_due on email_outbox (status, send_at);
+  create index email_outbox_user on email_outbox (user_id, created desc);
+  `,
+  // 13: a template can be sent to a card more than once (sent again by hand from the chat); the automatic one still
+  // goes once per card (checked when it's queued).
+  `
+  alter table email_outbox drop constraint email_outbox_card_id_template_id_key;
+  create index email_outbox_card on email_outbox (card_id, created desc);
+  `,
+  // 14: what an email actually went out with: the Gmail address it was sent from and the files attached then
+  // (the template's files can change later).
+  `
+  alter table email_outbox add column from_email text;
+  alter table email_outbox add column attachments jsonb;
+  update email_outbox o set from_email = g.email from gmail_accounts g
+   where g.user_id = o.user_id and o.status = 'sent' and o.error is null;
+  `,
 ];
 
 /** Applies the migrations that haven't run yet. Safe if two servers start at once (advisory lock). */

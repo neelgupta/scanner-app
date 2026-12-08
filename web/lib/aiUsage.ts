@@ -9,15 +9,15 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Db } from "./db";
 
-export type Purpose = "scan" | "draft";
+export type Purpose = "scan" | "draft" | "search";
 export type Provider = "azure-ocr" | "openai" | "gemini";
 
-type Context = { username: string; purpose: Purpose };
+type Context = { username: string; userId: string; purpose: Purpose };
 const context = new AsyncLocalStorage<Context>();
 
-/** Runs fn with "this AI work is for <username>, for <purpose>". */
-export function withAiContext<T>(username: string, purpose: Purpose, fn: () => Promise<T>): Promise<T> {
-  return context.run({ username, purpose }, fn);
+/** Runs fn with "this AI work is for <user>, for <purpose>". */
+export function withAiContext<T>(user: { id: string; username: string }, purpose: Purpose, fn: () => Promise<T>): Promise<T> {
+  return context.run({ username: user.username, userId: user.id, purpose }, fn);
 }
 
 export type AiCall = {
@@ -72,15 +72,16 @@ export function recordAi(call: AiCall) {
   sink?.({ ...call, ...ctx }).catch((e) => console.warn(`Couldn't log AI usage: ${(e as Error).message}`));
 }
 
-export type UsageFilter = { from: string; to: string; username?: string; provider?: string; purpose?: string };
+/** userId: one user's calls (by permanent id, so a reused username doesn't mix two people). */
+export type UsageFilter = { from: string; to: string; userId?: string; provider?: string; purpose?: string };
 
 export class AiUsageStore {
   constructor(private readonly db: Db) {}
 
   async record(c: Row) {
     await this.db.query(
-      `insert into ai_usage (username, purpose, provider, model, pages, images, input_tokens, output_tokens, duration_ms, ok, error, cost_usd)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+      `insert into ai_usage (username, purpose, provider, model, pages, images, input_tokens, output_tokens, duration_ms, ok, error, cost_usd, user_id)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
       [
         c.username ?? null,
         c.purpose ?? "scan",
@@ -94,6 +95,7 @@ export class AiUsageStore {
         c.ok,
         c.error?.slice(0, 500) ?? null,
         estimateCost(c),
+        c.userId ?? null,
       ],
     );
   }
@@ -107,7 +109,7 @@ export class AiUsageStore {
     const params: unknown[] = [f.from, f.to, offsetMinutes];
     const where = [`${localDay} between $1::date and $2::date`];
     const filters: [string, string | undefined][] = [
-      ["username", f.username],
+      ["user_id", f.userId],
       ["provider", f.provider],
       ["purpose", f.purpose],
     ];
@@ -126,11 +128,12 @@ export class AiUsageStore {
       this.db.query(`select provider, model, ${sums} from ai_usage ${w} group by provider, model order by cost desc, calls desc`, params),
       this.db.query(`select purpose, ${sums} from ai_usage ${w} group by purpose order by calls desc`, params),
       this.db.query(
-        `select username, ${sums},
-           count(*) filter (where purpose = 'scan' and provider <> 'azure-ocr')::int as scans,
-           count(*) filter (where purpose = 'draft')::int as drafts,
-           max(at) as last_at
-         from ai_usage ${w} group by username order by cost desc, calls desc`,
+        `select a.user_id, a.username, (u.id is null or u.removed_at is not null) as removed, ${sums},
+           count(*) filter (where a.purpose = 'scan' and a.provider <> 'azure-ocr')::int as scans,
+           count(*) filter (where a.purpose = 'draft')::int as drafts,
+           max(a.at) as last_at
+         from (select * from ai_usage ${w}) a left join users u on u.id = a.user_id
+         group by a.user_id, a.username, u.id, u.removed_at order by cost desc, calls desc`,
         params,
       ),
       this.db.query(
@@ -146,9 +149,15 @@ export class AiUsageStore {
   /** Users and services that appear in the log (for the page's filters). */
   async options() {
     const [users, providers] = await Promise.all([
-      this.db.query("select distinct username from ai_usage where username is not null order by 1"),
+      this.db.query(
+        `select distinct a.user_id, a.username, (u.id is null or u.removed_at is not null) as removed
+         from ai_usage a left join users u on u.id = a.user_id where a.user_id is not null order by a.username`,
+      ),
       this.db.query("select distinct provider from ai_usage order by 1"),
     ]);
-    return { users: users.map((r) => r.username as string), providers: providers.map((r) => r.provider as string) };
+    return {
+      users: users.map((r) => ({ id: r.user_id as string, username: r.username as string, removed: !!r.removed })),
+      providers: providers.map((r) => r.provider as string),
+    };
   }
 }

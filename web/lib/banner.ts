@@ -1,7 +1,7 @@
 /** Startup message (printed once by instrumentation.ts): which AI reads cards, missing settings, users, addresses. */
 import os from "node:os";
 import { cardReader, config } from "./config";
-import { deps } from "./http";
+import { deps, syncApiKeys } from "./http";
 
 /** IPv4 addresses a phone on the same Wi-Fi can use to reach this computer. */
 function lanAddresses(): string[] {
@@ -15,18 +15,24 @@ export async function printBanner() {
   const port = Number(process.env.PORT ?? config.port);
   console.log(`\nCard Scanner server (Next.js) running on port ${port}`);
   if (!config.sessionSecret) console.log("⚠  SESSION_SECRET is not set. Nobody can log in until you set it.");
+  try {
+    await syncApiKeys(true);
+  } catch (e) {
+    console.log(`⚠  Couldn't load the API keys from the database: ${(e as Error).message}`);
+  }
   const reader = cardReader();
   if (reader === "azure") {
     console.log(`Card reading: Azure Document Intelligence (${config.azure.docIntel.model}) + OpenAI (${config.openai.model})`);
   } else if (reader === "openai") {
     console.log(`Card reading: OpenAI (${config.openai.model})`);
   } else if (reader === "gemini") {
-    console.log(`Card reading: Google Gemini (${config.geminiModels.join(", ")}); set OPENAI_API_KEY to switch to OpenAI`);
+    console.log(`Card reading: Google Gemini (${config.geminiModels.join(", ")}); add an OpenAI key in the admin panel to switch`);
   } else {
-    console.log("⚠  No AI set up: set OPENAI_API_KEY (or GEMINI_API_KEY) in .env. Scanning will fail until then.");
+    console.log("⚠  No AI set up: add an OpenAI or Gemini API key in the admin panel (Plans → Settings). Scanning fails until then.");
   }
   try {
-    const [users, plans, settings] = await Promise.all([deps.users.list(), deps.billing.plans(), deps.billing.settings()]);
+    const [allUsers, plans, settings] = await Promise.all([deps.users.list(), deps.billing.plans(), deps.billing.settings()]);
+    const users = allUsers.filter((u) => !u.removedAt);
     const admins = users.filter((u) => u.admin).length;
     console.log(`Database: connected. App users: ${users.length - admins}`);
     if (!admins) console.log("⚠  No admin yet: set ADMIN_USERNAME / ADMIN_PASSWORD in .env and run: npm run seed");
@@ -36,7 +42,7 @@ export async function printBanner() {
     console.log("   Check DATABASE_URL in .env and that PostgreSQL is running. Logins and scans fail until then.");
   }
   if (!config.razorpay.keyId || !config.razorpay.keySecret)
-    console.log("⚠  Online payment is off: set RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in .env (admins can still give plans)");
+    console.log("⚠  Online payment is off: add the Razorpay keys in the admin panel (Plans → Settings); admins can still give plans");
   if (!process.env.K_SERVICE) {
     console.log(`Same Wi-Fi address: http://${lanAddresses()[0] ?? "localhost"}:${port}`);
     if (process.env.PUBLIC_URL) console.log(`Public address: ${process.env.PUBLIC_URL}`);

@@ -1,45 +1,52 @@
 import { z } from "zod";
-import { HttpError, clientIp, deps, json, limits, readJson, route } from "@/lib/http";
+import { HttpError, clientIp, deps, json, limits, publicOrigin, readJson, route } from "@/lib/http";
+import { ProfileFields, avatarUrl, firstIssue, toAvatar } from "@/lib/profile";
 import { createSession } from "@/lib/session";
-import { validUsername } from "@/lib/users";
 
+/** The same details as Add user in the admin panel. */
 const RegisterIn = z.object({
-  username: z.string().trim().toLowerCase().min(2).max(64),
-  name: z.string().trim().min(2).max(100),
-  password: z.string().min(8).max(200),
+  username: ProfileFields.username,
+  name: ProfileFields.name,
+  email: ProfileFields.email,
+  phone: ProfileFields.phone,
+  password: ProfileFields.password,
+  photo: ProfileFields.photo.optional(),
 });
 
-/** Sign-up in the app: username, full name and password (as in the admin panel) → logged in, with the free scans. */
+/** Sign-up in the app: username, full name, email, mobile, password and an optional photo → logged in, with the free scans. */
 export const POST = route(async (req) => {
   if (!deps.sessionSecret) throw new HttpError(500, "SESSION_SECRET is not set on the server.");
-  const parsed = RegisterIn.safeParse(await readJson(req));
-  if (!parsed.success) {
-    const field = parsed.error.issues[0]?.path[0];
-    throw new HttpError(
-      400,
-      field === "username"
-        ? "Choose a username of 2–64 characters."
-        : field === "password"
-          ? "Choose a password of at least 8 characters."
-          : "Enter your full name.",
-    );
-  }
-  const { username, name, password } = parsed.data;
-  if (!validUsername(username)) throw new HttpError(400, "Choose a username of 2–64 characters: letters, numbers, . _ @ -");
+  const parsed = RegisterIn.safeParse(await readJson(req, 5 * 1024 * 1024));
+  if (!parsed.success) throw new HttpError(400, firstIssue(parsed.error));
+  const { username, name, email, phone, password, photo } = parsed.data;
   if (!limits.register(clientIp(req))) throw new HttpError(429, "Too many sign-ups from this network. Try again in an hour.");
-  if (await deps.users.find(username)) throw new HttpError(409, "This username is taken. Choose another, or log in.");
+  if (await deps.users.findAny(username)) throw new HttpError(409, "This username is taken. Choose another, or log in.");
+  if (await deps.users.emailTaken(email)) throw new HttpError(409, "An account with this email already exists. Log in instead.");
+  let jpeg: Buffer | undefined;
   try {
-    await deps.users.setPassword(username, { name, password, create: true });
+    if (photo) jpeg = await toAvatar(photo);
   } catch (e) {
-    if (e instanceof HttpError) throw e;
     throw new HttpError(400, (e as Error).message);
   }
+  try {
+    await deps.users.setPassword(username, { name, email, phone, password, create: true });
+  } catch (e) {
+    throw new HttpError(400, (e as Error).message);
+  }
+  const photoV = jpeg ? await deps.users.setPhoto(username, jpeg) : null;
   await deps.stats.record(username, "login");
   console.log(`new sign-up: ${username}`);
   return json(
     {
       token: createSession(username, deps.sessionSecret),
-      user: { username, name, admin: false },
+      user: {
+        username,
+        name,
+        email,
+        phone,
+        admin: false,
+        photoUrl: photoV === null ? null : avatarUrl(publicOrigin(req), username, photoV, deps.sessionSecret),
+      },
       plan: await deps.billing.status(username),
     },
     201,

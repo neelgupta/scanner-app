@@ -29,7 +29,7 @@ export const GET = route(async (req) => {
       activeSubscribers++;
     }
   }
-  const outOfScans = users.filter((u) => !u.admin && !statusOf(accounts[u.username] ?? { freeUsed: 0 }, settings, now).canScan).length;
+  const outOfScans = users.filter((u) => !u.admin && !u.removedAt && !statusOf(accounts[u.username] ?? { freeUsed: 0 }, settings, now).canScan).length;
   const payments = allPayments
     .filter((p) => p.status !== "failed")
     .sort((a, b) => (b.paidAt ?? b.created).localeCompare(a.paidAt ?? a.created));

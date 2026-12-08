@@ -1,10 +1,15 @@
 "use client";
 
-/** Users page: add, reset password, rename and remove app users; see their plan and give or end one. */
+/**
+ * Users page: add, reset password, rename and remove app users; see their plan and give or end one; make them staff
+ * (they can then log in to this panel). Staff see the page too, but can only add users and edit regular users.
+ */
+import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { type AdminPlan, type PlanStatus, type User, Expired, api, fmtDate, rupees, timeAgo, useAdmin } from "./client";
 import { Dialog, type DialogSpec } from "./Dialog";
+import { Drawer } from "./Drawer";
 import { type MenuItem, RowMenu } from "./RowMenu";
 
 type Credentials = { title: string; username: string; password: string };
@@ -18,6 +23,8 @@ const FILTERS = [
   { key: "free", label: "Free scans" },
   { key: "noscans", label: "Out of scans" },
   { key: "overlimit", label: "Over fair use" },
+  { key: "staff", label: "Staff" },
+  { key: "removed", label: "Removed" },
 ] as const;
 type FilterKey = (typeof FILTERS)[number]["key"];
 
@@ -43,14 +50,18 @@ function planGroup(u: User): FilterKey | null {
   return u.plan.state === "active" ? "paid" : u.plan.state === "free" ? "free" : "noscans";
 }
 
+/** Removed users only show under "Removed"; every other filter is about current users. */
 const inFilter = (u: User, f: FilterKey, now: number) =>
-  f === "all" || activity(u, now) === f || planGroup(u) === f || (f === "overlimit" && !!u.plan?.limitReached);
+  f === "removed"
+    ? !!u.removedAt
+    : !u.removedAt && (f === "all" || (f === "staff" && !!u.staff) || activity(u, now) === f || planGroup(u) === f || (f === "overlimit" && !!u.plan?.limitReached));
 
 export default function UsersView() {
   const { me, onExpired } = useAdmin();
   const [users, setUsers] = useState<User[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<User | null>(null);
   const [creds, setCreds] = useState<Credentials | null>(null);
   const [dialog, setDialog] = useState<DialogSpec | null>(null);
 
@@ -68,7 +79,11 @@ export default function UsersView() {
     [onExpired],
   );
 
-  const load = useCallback(() => act(async () => setUsers((await api<{ users: User[] }>("GET", "/admin/api/users")).users)), [act]);
+  // Admin accounts aren't app users, so they're not listed (they're managed with `npm run seed`).
+  const load = useCallback(
+    () => act(async () => setUsers((await api<{ users: User[] }>("GET", "/admin/api/users")).users.filter((u) => !u.admin))),
+    [act],
+  );
 
   useEffect(() => {
     load();
@@ -106,13 +121,19 @@ export default function UsersView() {
 
   const now = Date.now();
   const counts = useMemo(() => {
-    const c: Record<FilterKey, number> = { all: users?.length ?? 0, active: 0, inactive: 0, never: 0, paid: 0, free: 0, noscans: 0, overlimit: 0 };
+    const c: Record<FilterKey, number> = { all: 0, active: 0, inactive: 0, never: 0, paid: 0, free: 0, noscans: 0, overlimit: 0, staff: 0, removed: 0 };
     for (const u of users ?? []) {
+      if (u.removedAt) {
+        c.removed++;
+        continue;
+      }
+      c.all++;
       const a = activity(u, now);
       if (a) c[a]++;
       const p = planGroup(u);
       if (p) c[p]++;
       if (u.plan?.limitReached) c.overlimit++;
+      if (u.staff) c.staff++;
     }
     return c;
   }, [users, now]);
@@ -159,29 +180,30 @@ export default function UsersView() {
         });
       },
     });
-  const rename = (u: User) =>
-    setDialog({
-      title: `Rename ${u.username}`,
-      message: "The full name shown in the app and in this list. The username stays the same.",
-      confirmLabel: "Save",
-      input: { label: "Full name", initial: u.name ?? "", placeholder: "e.g. Asha Patel" },
-      onConfirm: async (name) => {
-        await act(async () => {
-          await api("PATCH", path(u), { name: name.trim() || null });
-          await load();
-        });
-      },
-    });
+  const edit = (u: User) => (setAdding(false), setEditing(u));
   const remove = (u: User) =>
     setDialog({
       title: `Remove ${u.username}?`,
       message:
-        "They're signed out of the app immediately and can't log in again. Their Google Sheet and card photos stay in their own Google Drive. This can't be undone.",
+        "They're signed out of the app immediately and can't log in. Their usage, AI calls, plan and payments are kept (so totals stay right), and you can restore them from the Removed filter. Their username stays reserved.",
       confirmLabel: "Remove user",
       danger: true,
       onConfirm: async () => {
         await act(async () => {
           await api("DELETE", path(u));
+          await load();
+        });
+      },
+    });
+
+  const restore = (u: User) =>
+    setDialog({
+      title: `Restore ${u.username}?`,
+      message: "They can log in again with their old password, and keep all their history.",
+      confirmLabel: "Restore user",
+      onConfirm: async () => {
+        await act(async () => {
+          await api("POST", path(u));
           await load();
         });
       },
@@ -215,6 +237,34 @@ export default function UsersView() {
       },
     });
   };
+  const setStaff = (u: User, staff: boolean) =>
+    setDialog(
+      staff
+        ? {
+            title: `Make ${u.username} staff?`,
+            message:
+              "They can log in to this admin panel with their own username and password and see the dashboard, users, cards and AI usage. They can add users and edit regular users' details, but can't give or end plans, remove users, or open Plans and settings. Their app keeps working as before.",
+            confirmLabel: "Make staff",
+            onConfirm: async () => {
+              await act(async () => {
+                await api("POST", `${path(u)}/staff`);
+                await load();
+              });
+            },
+          }
+        : {
+            title: `Remove ${u.username} from staff?`,
+            message: "They can't open the admin panel any more. They stay an app user with their plan and cards.",
+            confirmLabel: "Remove from staff",
+            danger: true,
+            onConfirm: async () => {
+              await act(async () => {
+                await api("DELETE", `${path(u)}/staff`);
+                await load();
+              });
+            },
+          },
+    );
   const endPlan = (u: User) =>
     setDialog({
       title: `End ${u.username}'s plan?`,
@@ -229,34 +279,49 @@ export default function UsersView() {
       },
     });
 
-  const admins = users?.filter((u) => u.admin).length ?? 0;
-
   return (
     <section>
       <div className="head">
         <div>
           <h1>Users</h1>
           <p className="muted">
-            {users ? `${users.length - admins} app ${users.length - admins === 1 ? "user" : "users"}` : "Loading…"}
+            {users ? `${counts.all} app ${counts.all === 1 ? "user" : "users"}${counts.removed ? ` · ${counts.removed} removed` : ""}` : "Loading…"}
           </p>
         </div>
-        <button className="primary" onClick={() => setAdding(true)}>
+        <button className="primary" onClick={() => (setEditing(null), setAdding(true))}>
           + Add user
         </button>
       </div>
 
       {creds && <CredentialsBox creds={creds} onDone={() => setCreds(null)} />}
 
+      {editing && (
+        <Drawer title={`Edit ${editing.username}`} onClose={() => setEditing(null)}>
+          <UserForm
+            key={editing.username}
+            user={editing}
+            onCancel={() => setEditing(null)}
+            onSaved={async () => {
+              setEditing(null);
+              await load();
+            }}
+            onExpired={onExpired}
+          />
+        </Drawer>
+      )}
+
       {adding && (
-        <AddUser
-          onCancel={() => setAdding(false)}
-          onCreated={async (c) => {
-            setAdding(false);
-            setCreds(c);
-            await load();
-          }}
-          onExpired={onExpired}
-        />
+        <Drawer title="New user" onClose={() => setAdding(false)}>
+          <UserForm
+            onCancel={() => setAdding(false)}
+            onSaved={async (c) => {
+              setAdding(false);
+              if (c) setCreds(c);
+              await load();
+            }}
+            onExpired={onExpired}
+          />
+        </Drawer>
       )}
 
       {error && <p className="error">{error}</p>}
@@ -305,7 +370,7 @@ export default function UsersView() {
       <div className="card list">
         {users && filtered && (
           <p className="result-line">
-            Showing {visible.length} of {users.length}
+            Showing {visible.length} of {filter === "removed" ? counts.removed : counts.all}
             <button className="link" onClick={clearFilters}>
               Clear
             </button>
@@ -335,18 +400,35 @@ export default function UsersView() {
             )}
             {visible.map((u) => {
               const isMe = u.username === me.username;
+              // Staff can only change regular users (not admins, other staff or themselves).
+              const canEdit = me.admin || (!u.admin && !u.staff);
               return (
                 <tr key={u.username}>
                   <td>
-                    <div>
-                      <strong>{u.username}</strong>
-                      {isMe && <span className="you">(you)</span>}
+                    <div className="user-cell">
+                      <Avatar user={u} />
+                      <div>
+                        <div>
+                          <Link href={`/admin/users/${encodeURIComponent(u.username)}`} className="user-name-link">
+                            <strong>{u.username}</strong>
+                          </Link>
+                          {isMe && <span className="you">(you)</span>}
+                        </div>
+                        {u.name && <div className="name">{u.name}</div>}
+                        {(u.email || u.phone) && <div className="name">{[u.email, u.phone].filter(Boolean).join(" · ")}</div>}
+                      </div>
                     </div>
-                    {u.name && <div className="name">{u.name}</div>}
-                    {u.phone && <div className="name">{u.phone}</div>}
                   </td>
                   <td>
-                    <span className={u.admin ? "badge admin" : "badge"}>{u.admin ? "ADMIN" : "USER"}</span>
+                    {u.removedAt ? (
+                      <span className="badge off" title={`Removed ${new Date(u.removedAt).toLocaleString()}`}>
+                        REMOVED
+                      </span>
+                    ) : (
+                      <span className={u.admin ? "badge admin" : u.staff ? "badge staff" : "badge"}>
+                        {u.admin ? "ADMIN" : u.staff ? "STAFF" : "USER"}
+                      </span>
+                    )}
                   </td>
                   <td>{u.plan ? <PlanCell plan={u.plan} /> : "—"}</td>
                   <td>{u.admin ? "—" : timeAgo(u.lastSeen ?? null)}</td>
@@ -354,14 +436,21 @@ export default function UsersView() {
                   <td className="menu-cell">
                     <RowMenu
                       label={`Actions for ${u.username}`}
-                      items={[
-                        ...(!u.admin ? [{ label: "Give plan", onSelect: () => givePlan(u) }] : []),
-                        ...(u.plan?.planName && u.plan.expiresAt && Date.parse(u.plan.expiresAt) > now
+                      items={u.removedAt ? [
+                        { label: "View details", onSelect: () => router.push(`/admin/users/${encodeURIComponent(u.username)}`) },
+                        ...(me.admin ? [{ label: "Restore user", onSelect: () => restore(u) }] : []),
+                      ] : [
+                        { label: "View details", onSelect: () => router.push(`/admin/users/${encodeURIComponent(u.username)}`) },
+                        ...(me.admin && !u.admin ? [{ label: "Give plan", onSelect: () => givePlan(u) }] : []),
+                        ...(me.admin && u.plan?.planName && u.plan.expiresAt && Date.parse(u.plan.expiresAt) > now
                           ? [{ label: "End plan", onSelect: () => endPlan(u) }]
                           : []),
-                        { label: "Reset password", onSelect: () => resetPassword(u) },
-                        { label: "Rename", onSelect: () => rename(u) },
-                        ...(!isMe && !u.admin ? [{ label: "Remove user", onSelect: () => remove(u), danger: true }] : []),
+                        ...(canEdit ? [{ label: "Reset password", onSelect: () => resetPassword(u) }] : []),
+                        ...(canEdit ? [{ label: "Edit details", onSelect: () => edit(u) }] : []),
+                        ...(me.admin && !u.admin
+                          ? [u.staff ? { label: "Remove from staff", onSelect: () => setStaff(u, false) } : { label: "Make staff", onSelect: () => setStaff(u, true) }]
+                          : []),
+                        ...(me.admin && !isMe && !u.admin ? [{ label: "Remove user", onSelect: () => remove(u), danger: true }] : []),
                       ] satisfies MenuItem[]}
                     />
                   </td>
@@ -435,7 +524,7 @@ function CredentialsBox({ creds, onDone }: { creds: Credentials; onDone: () => v
   const [copied, setCopied] = useState<string>("Copy");
   async function copy() {
     try {
-      await navigator.clipboard.writeText(`NoCard login\nUsername: ${creds.username}\nPassword: ${creds.password}`);
+      await navigator.clipboard.writeText(`NoKard login\nUsername: ${creds.username}\nPassword: ${creds.password}`);
       setCopied("Copied");
       setTimeout(() => setCopied("Copy"), 1500);
     } catch {
@@ -466,31 +555,148 @@ function CredentialsBox({ creds, onDone }: { creds: Credentials; onDone: () => v
   );
 }
 
-function AddUser({
+/** Round photo, or the initials on a colour picked from the name. */
+export function Avatar({ user, size = 40 }: { user: Pick<User, "username" | "name" | "photoUrl">; size?: number }) {
+  const label = (user.name || user.username).trim();
+  const initials = label
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((w) => w[0]?.toUpperCase() ?? "")
+    .join("");
+  const hues = [217, 142, 25, 271, 330, 173, 45, 239];
+  const hue = hues[[...label].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % hues.length];
+  return user.photoUrl ? (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img className="avatar" src={user.photoUrl} alt="" width={size} height={size} />
+  ) : (
+    <span
+      className="avatar initials"
+      style={{ width: size, height: size, background: `hsl(${hue} 90% 93%)`, color: `hsl(${hue} 70% 35%)`, fontSize: size * 0.36 }}
+    >
+      {initials || "?"}
+    </span>
+  );
+}
+
+/** A picked image file → a JPEG data URL at most 512 px across (the server makes the final 256 × 256). */
+async function shrinkPhoto(file: File): Promise<string> {
+  if (!file.type.startsWith("image/")) throw new Error("Choose an image file (JPG or PNG).");
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((ok, fail) => {
+      const i = new Image();
+      i.onload = () => ok(i);
+      i.onerror = () => fail(new Error("That file isn't a photo we can read."));
+      i.src = url;
+    });
+    const scale = Math.min(1, 512 / Math.max(img.width, img.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(img.width * scale);
+    canvas.height = Math.round(img.height * scale);
+    canvas.getContext("2d")!.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/jpeg", 0.85);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+const EMAIL = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$/;
+const USERNAME = /^[a-z0-9][a-z0-9._@+-]{1,63}$/;
+/** Same rule as the server and the app: 10-digit Indian mobile (6–9), optional 0 / +91, or + country code. */
+const phoneOk = (v: string) => {
+  const t = v.replace(/[\s()-]/g, "");
+  if (t.startsWith("+91")) return /^\+91[6-9]\d{9}$/.test(t);
+  return /^0?[6-9]\d{9}$/.test(t) || /^\+[1-9]\d{7,14}$/.test(t);
+};
+
+/** Most digits a mobile number can have: 10 (11 with a leading 0), +91 and 10, or 15 with another country code. */
+function maxPhoneDigits(text: string): number {
+  const t = text.replace(/\s/g, "");
+  if (t.startsWith("+91")) return 12;
+  if (t.startsWith("+")) return 15;
+  if (t.startsWith("0")) return 11;
+  return 10;
+}
+
+/** What the mobile field accepts as you type: digits, spaces, one "+" at the start, and no more digits than a number has. */
+function limitPhone(next: string, prev: string): string {
+  const t = next.replace(/[^0-9+ ]/g, "");
+  if (t.indexOf("+") > 0 || (t.match(/\+/g)?.length ?? 0) > 1) return prev;
+  return t.replace(/\D/g, "").length > maxPhoneDigits(t) ? prev : t;
+}
+
+/**
+ * Add user (all details; the password is generated if left empty), or Edit details of an existing user
+ * (name, email, mobile, photo; the username can't change and passwords are reset from the menu).
+ */
+function UserForm({
+  user,
   onCancel,
-  onCreated,
+  onSaved,
   onExpired,
 }: {
+  user?: User;
   onCancel: () => void;
-  onCreated: (c: Credentials) => void;
+  onSaved: (created?: Credentials) => void;
   onExpired: (message: string) => void;
 }) {
-  const [username, setUsername] = useState("");
-  const [name, setName] = useState("");
+  const editing = !!user;
+  const [username, setUsername] = useState(user?.username ?? "");
+  const [name, setName] = useState(user?.name ?? "");
+  const [email, setEmail] = useState(user?.email ?? "");
+  const [phone, setPhone] = useState(user?.phone ?? "");
   const [password, setPassword] = useState("");
+  // undefined: unchanged; a data URL: new photo; null: remove it.
+  const [photo, setPhoto] = useState<string | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [touched, setTouched] = useState(false);
+
+  const preview = photo === undefined ? (user?.photoUrl ?? null) : photo;
+  const problems: Record<string, string | null> = {
+    username: editing || USERNAME.test(username.trim().toLowerCase()) ? null : "2–64 characters: letters, numbers and . _ @ - (no spaces).",
+    name: name.trim().length >= 2 ? null : "Enter the full name.",
+    email: EMAIL.test(email.trim()) ? null : "Enter a valid email, e.g. name@company.com.",
+    phone: phoneOk(phone)
+      ? null
+      : phone.replace(/\s/g, "").startsWith("+91")
+        ? "After +91, enter the 10-digit mobile number (starts with 6–9)."
+        : "10-digit mobile starting with 6–9, or with the country code (+…).",
+    password: editing || !password || password.length >= 8 ? null : "At least 8 characters (or leave empty to generate one).",
+  };
+  const valid = Object.values(problems).every((p) => p === null);
+  const show = (k: string) => (touched || (k === "username" ? username : k === "name" ? name : k === "email" ? email : k === "phone" ? phone : password)) && problems[k];
+
+  async function pick(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      setPhoto(await shrinkPhoto(file));
+      setError(null);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
 
   async function submit(e: FormEvent) {
     e.preventDefault();
+    setTouched(true);
+    if (!valid) return;
     setBusy(true);
     setError(null);
     try {
-      const body: Record<string, unknown> = { username: username.trim() };
-      if (name.trim()) body.name = name.trim();
-      if (password) body.password = password;
-      const r = await api<{ username: string; password: string }>("POST", "/admin/api/users", body);
-      onCreated({ title: `Created ${r.username}`, username: r.username, password: r.password });
+      const body: Record<string, unknown> = { name: name.trim(), email: email.trim(), phone: phone.trim() };
+      if (photo !== undefined) body.photo = photo;
+      if (editing) {
+        await api("PATCH", `/admin/api/users/${encodeURIComponent(user.username)}`, body);
+        onSaved();
+      } else {
+        body.username = username.trim().toLowerCase();
+        if (password) body.password = password;
+        const r = await api<{ username: string; password: string }>("POST", "/admin/api/users", body);
+        onSaved({ title: `Created ${r.username}`, username: r.username, password: r.password });
+      }
     } catch (err) {
       if (err instanceof Expired) onExpired(err.message);
       else setError((err as Error).message);
@@ -499,39 +705,105 @@ function AddUser({
     }
   }
 
+  const field = (k: string, label: string, input: React.ReactNode, hint?: string) => (
+    <label>
+      {label}
+      {input}
+      {show(k) ? <span className="field-error">{problems[k]}</span> : hint ? <span className="hint">{hint}</span> : null}
+    </label>
+  );
+
   return (
-    <form className="card" onSubmit={submit}>
-      <h2>New user</h2>
-      <div className="grid">
-        <label>
-          Username
-          <input required minLength={2} maxLength={64} placeholder="e.g. asha" autoComplete="off" autoFocus value={username} onChange={(e) => setUsername(e.target.value)} />
-        </label>
-        <label>
-          Full name
-          <input maxLength={100} placeholder="e.g. Asha Patel" autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} />
-        </label>
-        <label>
-          Password
-          <input
-            minLength={8}
-            maxLength={200}
-            placeholder="Leave empty to generate one"
-            autoComplete="new-password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />
-        </label>
+    <form className="user-form" onSubmit={submit} noValidate>
+      <div className="drawer-body">
+        <div className="photo-row">
+          {preview ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img className="avatar big" src={preview} alt="Profile photo" />
+          ) : (
+            <Avatar user={{ username: username || "?", name, photoUrl: null }} size={72} />
+          )}
+          <div className="photo-actions">
+            <label className="file-btn">
+              {preview ? "Change photo" : "Add profile photo"}
+              <input type="file" accept="image/*" onChange={pick} />
+            </label>
+            {preview && (
+              <button type="button" className="link" onClick={() => setPhoto(null)}>
+                Remove photo
+              </button>
+            )}
+            <span className="hint">Optional. JPG or PNG; it's cropped to a square.</span>
+          </div>
+        </div>
+        <div className="grid">
+          {field(
+            "username",
+            "Username",
+            <input
+              required
+              maxLength={64}
+              placeholder="e.g. asha"
+              autoComplete="off"
+              autoFocus={!editing}
+              disabled={editing}
+              value={username}
+              onChange={(e) => setUsername(e.target.value.replace(/\s/g, ""))}
+            />,
+            editing ? "The username can't be changed." : "They log in with this (or their email).",
+          )}
+          {field("name", "Full name", <input required maxLength={100} placeholder="e.g. Asha Patel" autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} />)}
+          {field(
+            "email",
+            "Email",
+            <input
+              required
+              type="email"
+              maxLength={100}
+              placeholder="asha@company.com"
+              autoComplete="off"
+              value={email}
+              onChange={(e) => setEmail(e.target.value.replace(/\s/g, ""))}
+            />,
+          )}
+          {field(
+            "phone",
+            "Mobile number",
+            <input
+              required
+              type="tel"
+              maxLength={20}
+              inputMode="tel"
+              placeholder="98765 43210 or +91 98765 43210"
+              autoComplete="off"
+              value={phone}
+              onChange={(e) => setPhone((prev) => limitPhone(e.target.value, prev))}
+            />,
+          )}
+          {!editing &&
+            field(
+              "password",
+              "Password",
+              <input
+                minLength={8}
+                maxLength={200}
+                placeholder="Leave empty to generate one"
+                autoComplete="new-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />,
+            )}
+        </div>
+        {error && <p className="error">{error}</p>}
       </div>
-      {error && <p className="error">{error}</p>}
-      <div className="row">
-        <button className="primary" type="submit" disabled={busy}>
-          Create user
-        </button>
-        <button type="button" className="link" onClick={onCancel}>
+      <footer className="drawer-foot">
+        <button type="button" onClick={onCancel}>
           Cancel
         </button>
-      </div>
+        <button className="primary" type="submit" disabled={busy || (touched && !valid)}>
+          {busy ? "Saving…" : editing ? "Save changes" : "Create user"}
+        </button>
+      </footer>
     </form>
   );
 }

@@ -5,12 +5,14 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
 import '../app_state.dart';
+import '../email_api.dart';
 import '../main.dart';
 import '../phone_contact.dart';
 import '../records.dart';
 import '../theme.dart';
 import '../ui.dart';
 import '../voice_note.dart';
+import 'email_details.dart';
 import 'follow_up_screen.dart';
 
 /// One saved contact: quick actions, status, tags, note, the card photos and everything read from the card.
@@ -29,6 +31,25 @@ class _ContactScreenState extends State<ContactScreen> {
   // Unsaved edits.
   late String _status = _c.status;
   late Set<String> _tags = _c.tags.toSet();
+
+  /// Template emails sent (or waiting) to this person, newest first. Null while loading or for a card not on the
+  /// server.
+  List<SentEmail>? _emails;
+
+  Future<void> _loadEmails() async {
+    final id = _c.cardId;
+    if (id == null) return;
+    try {
+      final list = await EmailApi(AppScope.read(context).session).outboxFor([id]);
+      if (mounted) setState(() => _emails = list);
+    } catch (_) {}
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadEmails());
+  }
   bool _saving = false;
   // 'whatsapp' / 'email' while that message is being written.
   String? _writing;
@@ -107,33 +128,28 @@ class _ContactScreenState extends State<ContactScreen> {
   }
 
   Future<void> _delete() async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        icon: const Icon(Icons.delete_outline, color: Color(0xFFDC2626)),
-        title: Text('Delete ${_c.title}?'),
-        content: const Text(
+    final ok = await confirm(
+      context,
+      icon: Icons.delete_outline,
+      title: 'Delete ${_c.title}?',
+      message:
           'This removes the card from your Google Sheet and moves its photos to the Google Drive trash '
           '(you can restore them there for 30 days). Contacts saved on your phone are not affected.',
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: const Color(0xFFDC2626), minimumSize: const Size(0, 44)),
-            onPressed: () => Navigator.pop(c, true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+      confirmLabel: 'Delete',
+      danger: true,
     );
-    if (ok != true || !mounted) return;
+    if (!ok || !mounted) return;
     setState(() => _saving = true);
+    final s = AppScope.read(context);
+    final close = showBusy(context, 'Deleting ${_c.title}…');
     try {
-      await AppScope.read(context).deleteContact(_c);
+      await s.deleteContact(_c);
+      close();
       if (!mounted) return;
       snack(context, '${_c.title} deleted.');
       Navigator.pop(context);
     } catch (e) {
+      close();
       if (mounted) {
         setState(() => _saving = false);
         showError(context, "Couldn't delete the card", e);
@@ -210,7 +226,7 @@ class _ContactScreenState extends State<ContactScreen> {
     await openPage(context, FollowUpScreen(contact: draft, channel: channel));
     if (!mounted) return;
     // Pick up a status change made there (e.g. "Followed up" after sending), unless the user is mid-edit here.
-    final fresh = AppScope.read(context).contacts.where((x) => x.row == _c.row && _c.row > 0);
+    final fresh = AppScope.read(context).contacts.where((x) => x.sameAs(_c));
     if (fresh.isNotEmpty) {
       final wasDirty = _dirty;
       setState(() => (_c = fresh.first, _status = wasDirty ? _status : fresh.first.status));
@@ -365,6 +381,10 @@ class _ContactScreenState extends State<ContactScreen> {
                   ],
                 ),
               ],
+              if (_emails?.isNotEmpty ?? false) ...[
+                SectionHeader('Emails (${_emails!.length})'),
+                EmailList(emails: _emails!),
+              ],
               const SectionHeader('Details'),
               Panel(
                 padding: const EdgeInsets.symmetric(vertical: 4),
@@ -476,7 +496,7 @@ class _PhotoGalleryState extends State<_PhotoGallery> {
 
   @override
   Widget build(BuildContext context) {
-    final sheet = AppScope.read(context).sheet;
+    final s = AppScope.read(context);
     final many = widget.photos.length > 1;
     return Scaffold(
       backgroundColor: Colors.black,
@@ -490,7 +510,7 @@ class _PhotoGalleryState extends State<_PhotoGallery> {
         itemCount: widget.photos.length,
         onPageChanged: (i) => setState(() => _index = i),
         itemBuilder: (context, i) => FutureBuilder<Uint8List>(
-          future: sheet.photo(widget.photos[i].$1), // already downloaded: comes from memory
+          future: s.photo(widget.photos[i].$1), // already downloaded: comes from memory
           builder: (context, snap) => snap.hasData
               ? InteractiveViewer(maxScale: 5, child: Center(child: Image.memory(snap.data!, fit: BoxFit.contain)))
               : Center(
@@ -516,7 +536,7 @@ class _CardPhoto extends StatefulWidget {
 }
 
 class _CardPhotoState extends State<_CardPhoto> {
-  late Future<Uint8List> _bytes = AppScope.read(context).sheet.photo(widget.link);
+  late Future<Uint8List> _bytes = AppScope.read(context).photo(widget.link);
 
   @override
   Widget build(BuildContext context) {
@@ -531,7 +551,7 @@ class _CardPhotoState extends State<_CardPhoto> {
             builder: (context, snap) {
               if (snap.hasError) {
                 return InkWell(
-                  onTap: () => setState(() => _bytes = AppScope.read(context).sheet.photo(widget.link)),
+                  onTap: () => setState(() => _bytes = AppScope.read(context).photo(widget.link)),
                   child: Center(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,

@@ -21,8 +21,14 @@ export type User = {
   name?: string;
   email?: string;
   phone?: string;
+  /** Signed link to the profile photo, or null without one. */
+  photoUrl?: string | null;
+  /** Set when the user was removed (soft delete: their data is kept and they can be restored). */
+  removedAt?: string | null;
   created: string;
   admin: boolean;
+  /** An app user who can also use the admin panel (with less access than an admin). */
+  staff?: boolean;
   lastSeen?: string | null;
   plan?: PlanStatus | null;
 };
@@ -77,7 +83,8 @@ export function rupees(paise: number): string {
   const r = paise / 100;
   return `₹${r.toLocaleString("en-IN", { minimumFractionDigits: Number.isInteger(r) ? 0 : 2, maximumFractionDigits: 2 })}`;
 }
-export type Me = { username: string; name: string | null; admin: boolean };
+/** admin: everything. staff: an app user an admin let in: sees the panel, but no plans, settings or removing users. */
+export type Me = { username: string; name: string | null; admin: boolean; staff?: boolean };
 
 const TOKEN_KEY = "nocard.admin.token";
 
@@ -111,6 +118,15 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
   return data as T;
 }
 
+
+/** An image the admin API serves (needs the login, so <img src> can't load it directly): a blob: URL, or null. */
+export async function adminImage(path: string): Promise<string | null> {
+  const t = readToken();
+  const res = await fetch(path, { headers: t ? { Authorization: `Bearer ${t}` } : {} });
+  if (res.status === 401) throw new Expired("Your login has expired. Please log in again.");
+  if (!res.ok) return null;
+  return URL.createObjectURL(await res.blob());
+}
 
 export const fmtDate = (iso: string) => {
   const d = new Date(iso);

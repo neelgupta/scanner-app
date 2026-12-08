@@ -1,16 +1,19 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
+
 import 'dart:async';
 
 import '../app_state.dart';
 import '../main.dart';
 import '../scheduler.dart';
 import '../theme.dart';
+import 'chat_tab.dart';
 import 'contacts_tab.dart';
 import 'followups_tab.dart';
 import 'home_tab.dart';
-import 'insights_tab.dart';
+// Insights tab hidden for now (not removed): uncomment this, the tab below and its bottom-bar item to bring it back.
+// import 'insights_tab.dart';
 import 'plans_screen.dart';
 
 /// The logged-in app: four tabs and the scan button in the middle of the bottom bar.
@@ -68,7 +71,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
     if (_checking) return;
     _checking = true;
     try {
-      _state.setPlan(await Api.checkSession(widget.session));
+      _state.setAccount(await Api.checkSession(widget.session));
     } on SessionExpired catch (e) {
       if (!mounted) return;
       _state.forgetGoogle();
@@ -90,26 +93,40 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
     return AppScope(
       state: _state,
       child: Builder(
-        builder: (context) => Scaffold(
-          body: SafeArea(
-            bottom: false,
-            child: IndexedStack(
-              index: _tab,
-              children: [
-                HomeTab(onGo: _go),
-                ContactsTab(key: _contactsKey),
-                const FollowUpsTab(),
-                InsightsTab(onGo: _go),
-              ],
+        builder: (context) => PopScope(
+          // On Chat (full screen, no bottom bar), the back gesture goes to Home.
+          canPop: _tab != 4,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop && _tab == 4) _go(0);
+          },
+          child: Scaffold(
+            body: SafeArea(
+              // Chat covers the whole screen (no bottom bar), so it keeps clear of the system bar itself.
+              bottom: _tab == 4,
+              child: IndexedStack(
+                index: _tab,
+                children: [
+                  HomeTab(onGo: _go),
+                  ContactsTab(key: _contactsKey),
+                  const FollowUpsTab(),
+                  // InsightsTab(onGo: _go),
+                  const SizedBox.shrink(), // 3: Insights, hidden for now. Keeps Chat at 4.
+                  ChatTab(onBack: () => _go(0)), // 4
+                ],
+              ),
             ),
-          ),
-          bottomNavigationBar: _BottomBar(
-            current: _tab,
-            onTab: (i) => _go(i),
-            onScan: () async {
-              final result = await openScanner(context);
-              if (result == 'contacts') _go(1);
-            },
+            // Chat is full screen: no bottom bar; its back button returns to Home and brings the bar back.
+            bottomNavigationBar: _tab == 4
+                ? null
+                : _BottomBar(
+                    current: _tab,
+                    onTab: (i) => _go(i),
+                    onScan: () async {
+                      final result = await openScanner(context);
+                      if (result == 'contacts') _go(1);
+                      if (result == 'chat') _go(4);
+                    },
+                  ),
           ),
         ),
       ),
@@ -139,7 +156,13 @@ class _BottomBar extends StatelessWidget {
               children: [
                 Icon(on ? active : icon, color: color, size: 24),
                 const SizedBox(height: 3),
-                Text(label, style: TextStyle(fontSize: 11.5, color: color, fontWeight: on ? FontWeight.w700 : FontWeight.w500)),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.fade,
+                  softWrap: false,
+                  style: TextStyle(fontSize: 11, color: color, fontWeight: on ? FontWeight.w700 : FontWeight.w500),
+                ),
               ],
             ),
           ),
@@ -168,32 +191,40 @@ class _BottomBar extends StatelessWidget {
                 child: Row(
                   children: [
                     item(0, Icons.home_outlined, Icons.home_rounded, 'Home'),
-                    item(1, Icons.people_outline, Icons.people_rounded, 'Contacts'),
-                    const SizedBox(width: 72),
-                    item(2, Icons.chat_bubble_outline, Icons.chat_bubble_rounded, 'Follow-ups'),
-                    item(3, Icons.bar_chart_outlined, Icons.bar_chart_rounded, 'Insights'),
-                  ],
-                ),
-              ),
-              Positioned(
-                top: 0,
-                child: Semantics(
-                  button: true,
-                  label: 'Scan a card',
-                  child: GestureDetector(
-                    onTap: onScan,
-                    child: Container(
-                      width: 62,
-                      height: 62,
-                      decoration: BoxDecoration(
-                        color: AppColors.primary,
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: Colors.white, width: 4),
-                        boxShadow: const [BoxShadow(color: Color(0x553459E6), blurRadius: 18, offset: Offset(0, 6))],
+                    item(4, Icons.forum_outlined, Icons.forum_rounded, 'Chat'),
+                    // The scan button, raised above the bar, between Chat and Contacts (two tabs on each side).
+                    SizedBox(
+                      width: 66,
+                      child: Center(
+                        child: Transform.translate(
+                          offset: const Offset(0, -16),
+                          child: Semantics(
+                            button: true,
+                            label: 'Scan a card',
+                            child: GestureDetector(
+                              onTap: onScan,
+                              child: Container(
+                                width: 62,
+                                height: 62,
+                                decoration: BoxDecoration(
+                                  color: AppColors.primary,
+                                  borderRadius: BorderRadius.circular(20),
+                                  border: Border.all(color: Colors.white, width: 4),
+                                  boxShadow: const [
+                                    BoxShadow(color: Color(0x553459E6), blurRadius: 18, offset: Offset(0, 6)),
+                                  ],
+                                ),
+                                child: const Icon(Icons.crop_free_rounded, color: Colors.white, size: 28),
+                              ),
+                            ),
+                          ),
+                        ),
                       ),
-                      child: const Icon(Icons.crop_free_rounded, color: Colors.white, size: 28),
                     ),
-                  ),
+                    item(1, Icons.people_outline, Icons.people_rounded, 'Contacts'),
+                    item(2, Icons.schedule_send_outlined, Icons.schedule_send_rounded, 'Follow-ups'),
+                    // item(3, Icons.bar_chart_outlined, Icons.bar_chart_rounded, 'Insights'), // hidden for now
+                  ],
                 ),
               ),
             ],

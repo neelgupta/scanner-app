@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'google_account.dart';
 import 'records.dart';
 
 class GoogleApiException implements Exception {
@@ -75,6 +76,12 @@ class UserSheet {
         throw GoogleApiException("Couldn't reach Google. Check the phone's internet connection.");
       }
       if (res.statusCode == 401 && attempt == 0) continue; // token expired: refresh once
+      // A token without Drive access (the box left unticked on Google's screen): get a new one once, which asks
+      // the user again if needed.
+      final noScope = res.statusCode == 403 &&
+          (res.body.contains('ACCESS_TOKEN_SCOPE_INSUFFICIENT') || res.body.contains('insufficient authentication scopes'));
+      if (noScope && attempt == 0) continue;
+      if (noScope) throw GoogleApiException(driveAccessMissing, 403);
       if (res.statusCode >= 400) {
         var msg = 'Google returned an error (${res.statusCode}).';
         var reason = '';
@@ -232,13 +239,9 @@ class UserSheet {
 
   // ---------- Photos ----------
 
-  final _photoCache = <String, Uint8List>{};
-
   /// A card photo saved to Drive (by its link in the sheet), downloaded with the user's Google login.
-  /// Kept in memory, so opening the same contact again is instant.
+  /// Not cached here: a new UserSheet is made on every `AppState.sheet`, so AppState.photo keeps them.
   Future<Uint8List> photo(String link) async {
-    final cached = _photoCache[link];
-    if (cached != null) return cached;
     final id = RegExp(r'/d/([\w-]+)').firstMatch(link)?.group(1) ?? Uri.tryParse(link)?.queryParameters['id'];
     if (id == null) throw GoogleApiException("This photo link isn't a Google Drive file.");
     for (var attempt = 0; attempt < 2; attempt++) {
@@ -254,7 +257,7 @@ class UserSheet {
       if (res.statusCode == 401 && attempt == 0) continue;
       if (res.statusCode == 404) throw GoogleApiException('This photo is no longer in Google Drive.', 404);
       if (res.statusCode >= 400) throw GoogleApiException("Couldn't load the photo (${res.statusCode}).", res.statusCode);
-      return _photoCache[link] = res.bodyBytes;
+      return res.bodyBytes;
     }
     throw GoogleApiException('Google sign-in expired. Reconnect Google Drive.', 401);
   }
@@ -326,6 +329,12 @@ class UserSheet {
     String? note,
     DateTime? now,
   }) async {
+    final record = buildRecord(fields, null, event: event, tags: tags, note: note, now: now);
+    return saveRecord(record, photo: photo, backPhoto: backPhoto, photoName: photoName);
+  }
+
+  /// Adds a ready-made row (from a new scan, or a card synced from our server): photos to Drive, row to the sheet.
+  Future<SaveResult> saveRecord(SavedRecord base, {List<int>? photo, List<int>? backPhoto, String? photoName}) async {
     String? warning;
     void warn(String why) => warning ??= 'Saved, but without the card photo: $why';
     final name = photoName ?? 'card.jpg';
@@ -333,7 +342,7 @@ class UserSheet {
     final backLink = backPhoto == null
         ? null
         : await _uploadWithRetry(backPhoto, name.replaceFirst(RegExp(r'\.jpg$'), ' (back).jpg'), warn);
-    final record = buildRecord(fields, link, backLink: backLink, event: event, tags: tags, note: note, now: now);
+    final record = <String, String?>{...base, 'Card': link, 'Card Back': backLink};
     try {
       await _append(record);
     } on GoogleApiException catch (e) {
@@ -359,12 +368,15 @@ class UserSheet {
     final header = await _ensureHeader(id);
     final row = contact.row;
     if (row < 2) throw GoogleApiException('This card is still being saved. Try again in a moment.');
-    final range = Uri.encodeComponent('A$row:$_lastCol$row');
-    final res = await _call('GET', 'https://sheets.googleapis.com/v4/spreadsheets/$id/values/$range') as Map;
-    final values = ((res['values'] as List?)?.firstOrNull as List?)?.map((v) => '$v').toList() ?? const <String>[];
+    final cells = (await _grid(id, 'A$row:$_lastCol$row')).firstOrNull ?? const [];
     String cell(String col) {
       final i = header.indexOf(col);
-      return i >= 0 && i < values.length ? values[i].trim() : '';
+      return i >= 0 && i < cells.length ? cells[i].text.trim() : '';
+    }
+
+    String? linkIn(String col) {
+      final i = header.indexOf(col);
+      return i >= 0 && i < cells.length ? cells[i].link : null;
     }
 
     final sameCard = cell('Date') == (contact['Date'] ?? '') &&
@@ -391,8 +403,9 @@ class UserSheet {
     }
 
     // Photos: best effort (the row is already gone).
+    // The photos of the row that was deleted (read from that row, not from the list on the phone).
     for (final col in linkColumns.keys) {
-      final fileId = RegExp(r'/d/([A-Za-z0-9_-]+)').firstMatch(contact[col] ?? '')?.group(1);
+      final fileId = RegExp(r'/d/([A-Za-z0-9_-]+)').firstMatch(linkIn(col) ?? '')?.group(1);
       if (fileId == null) continue;
       try {
         await _call('PATCH', 'https://www.googleapis.com/drive/v3/files/$fileId?fields=id', json: {'trashed': true});
@@ -426,30 +439,46 @@ class UserSheet {
   }
 
   /// All saved cards, newest first.
+  /// Rows of the first tab in ONE request: each cell's shown text and, for a photo-link cell, its URL.
+  /// (Reading text and links in two requests could pair a row's photo with another row's details when cards are
+  /// added or deleted in between, e.g. while the Chat saves cards in the background.)
+  Future<List<List<({String text, String? link})>>> _grid(String id, String a1) async {
+    final fields = Uri.encodeQueryComponent('sheets(data(rowData(values(formattedValue,hyperlink,userEnteredValue(formulaValue)))))');
+    final res = await _call(
+      'GET',
+      'https://sheets.googleapis.com/v4/spreadsheets/$id?ranges=${Uri.encodeQueryComponent(a1)}&includeGridData=true&fields=$fields',
+    ) as Map;
+    final sheet = (res['sheets'] as List?)?.firstOrNull as Map?;
+    final data = (sheet?['data'] as List?)?.firstOrNull as Map?;
+    final rowData = data?['rowData'] as List? ?? const [];
+    return [
+      for (final r in rowData)
+        [
+          for (final v in ((r as Map)['values'] as List? ?? const []))
+            (
+              text: '${(v as Map)['formattedValue'] ?? ''}',
+              link: v['hyperlink'] as String? ?? linkFromFormula((v['userEnteredValue'] as Map?)?['formulaValue'] as String?),
+            ),
+        ],
+    ];
+  }
+
   Future<List<Contact>> list() async {
     final id = await sheetId();
-    final all = Uri.encodeComponent('A:$_lastCol');
-    final results = await Future.wait([
-      _call('GET', 'https://sheets.googleapis.com/v4/spreadsheets/$id/values/$all'),
-      _call('GET', 'https://sheets.googleapis.com/v4/spreadsheets/$id/values/$all?valueRenderOption=FORMULA'),
-    ]);
-    final rows = ((results[0] as Map)['values'] as List? ?? []).cast<List>();
-    final formulas = ((results[1] as Map)['values'] as List? ?? []).cast<List>();
+    final rows = await _grid(id, 'A:$_lastCol');
     if (rows.isEmpty) return [];
-    final headers = rows.first.map((h) => '$h').toList();
+    final headers = rows.first.map((c) => c.text).toList();
     _header = headers;
     final out = <Contact>[];
     for (var i = 1; i < rows.length; i++) {
-      final values = rows[i];
-      if (values.every((v) => '$v'.isEmpty)) continue;
+      final cells = rows[i];
+      if (cells.every((c) => c.text.isEmpty)) continue;
       final rec = <String, String?>{for (final c in columns) c: null};
-      for (var j = 0; j < headers.length && j < values.length; j++) {
-        if (columns.contains(headers[j])) rec[headers[j]] = '${values[j]}'.isEmpty ? null : '${values[j]}';
-      }
-      for (final c in linkColumns.keys) {
-        final j = headers.indexOf(c);
-        final f = j >= 0 && i < formulas.length && j < formulas[i].length ? '${formulas[i][j]}' : null;
-        rec[c] = linkFromFormula(f) ?? rec[c];
+      for (var j = 0; j < headers.length && j < cells.length; j++) {
+        if (!columns.contains(headers[j])) continue;
+        rec[headers[j]] = linkColumns.containsKey(headers[j])
+            ? (cells[j].link ?? (cells[j].text.isEmpty ? null : cells[j].text))
+            : (cells[j].text.isEmpty ? null : cells[j].text);
       }
       out.add(Contact(rec, i + 1));
     }

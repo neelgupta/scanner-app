@@ -2,16 +2,20 @@
 /// events ("Saving to") and custom tags.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
+import 'email_api.dart';
 import 'google_account.dart';
 import 'my_card.dart';
 import 'records.dart';
+import 'scan_queue.dart';
 import 'scheduler.dart';
 import 'user_sheet.dart';
 
@@ -34,6 +38,41 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// The account as the server has it now: plan, full name, photo, email and mobile (an admin may have changed them).
+  void setAccount(Account me) {
+    if (me.plan != null) plan = me.plan;
+    final name = (me.name?.trim().isEmpty ?? true) ? null : me.name!.trim();
+    if (name != session.name ||
+        me.photoUrl != session.photoUrl ||
+        me.email != session.email ||
+        me.phone != session.phone ||
+        me.appLink != session.appLink) {
+      session
+        ..name = name
+        ..photoUrl = me.photoUrl
+        ..email = me.email
+        ..phone = me.phone
+        ..appLink = me.appLink;
+      session.save(); // so the next app start shows it too
+    }
+    notifyListeners();
+  }
+
+  /// After the user changed their own photo.
+  void setPhoto(String? url) {
+    session.photoUrl = url;
+    session.save();
+    notifyListeners();
+  }
+
+  /// Asks the server for the account again (pull to refresh). Offline or expired logins are left to the
+  /// shell's check, which runs when the app opens or comes back.
+  Future<void> refreshAccount() async {
+    try {
+      setAccount(await Api.checkSession(session));
+    } catch (_) {}
+  }
+
   // ---------- Google ----------
 
   String? googleEmail;
@@ -42,6 +81,9 @@ class AppState extends ChangeNotifier {
   bool get connected => googleEmail != null;
   UserSheet get sheet => google.sheetFor(user);
 
+  /// The Chat tab's background scanning queue (see scan_queue.dart).
+  late final ScanQueue queue = ScanQueue(this);
+
   Future<void> start() async {
     await _loadPrefs();
     await FollowUpScheduler.instance.init();
@@ -49,22 +91,40 @@ class AppState extends ChangeNotifier {
     googleEmail = await google.restore(user);
     restoring = false;
     notifyListeners();
-    if (connected) await reload();
+    await reload();
+    await queue.load();
+    if (connected && unsynced.isNotEmpty) unawaited(syncToDrive());
   }
 
   Future<String> connectGoogle() async {
-    final email = await google.connect(user);
+    // One Google screen for Drive and Gmail (template emails), unless a sending address is already chosen.
+    final email = await google.connect(user, withGmail: await gmailWithDrive(session));
     googleEmail = email;
+    driveNotice = null;
+    // Shown as loading straight away: finding (or creating) the Sheet takes a few seconds.
+    loading = true;
     notifyListeners();
-    await sheet.sheetId(); // find or create the user's sheet straight away
-    await reload();
+    try {
+      await sheet.sheetId(); // find or create the user's sheet straight away
+    } finally {
+      await reload();
+    }
+    unawaited(syncToDrive()); // cards saved before Drive was connected go to the Sheet now
     return email;
   }
 
   Future<void> disconnectGoogle() async {
+    final drive = googleEmail;
     await google.disconnect(user);
+    // Disconnecting removes all of NoKard's access to that Google account, Gmail sending included: tell the server,
+    // so template emails wait instead of failing. A different sending account stays connected.
+    try {
+      final api = EmailApi(session);
+      final setup = await api.setup();
+      if (drive != null && setup.gmail?.toLowerCase() == drive.toLowerCase()) await api.disconnectGmail();
+    } catch (_) {}
     googleEmail = null;
-    contacts = [];
+    _sheetContacts = [];
     notifyListeners();
   }
 
@@ -72,24 +132,161 @@ class AppState extends ChangeNotifier {
   void forgetGoogle() => google.forget();
 
   // ---------- Contacts ----------
+  //
+  // Every saved card is kept on our server. Cards in the user's Google Sheet ("synced") are read from the Sheet;
+  // cards not in it yet (saved before Google Drive was connected) come from the server until they're synced.
 
-  List<Contact> contacts = [];
+  List<Contact> _sheetContacts = [];
+
+  /// Saved on our server only, not in the Google Sheet yet. Newest first.
+  List<Contact> unsynced = [];
+
+  /// All the user's cards, newest first.
+  List<Contact> get contacts {
+    if (unsynced.isEmpty) return _sheetContacts;
+    // A card that just synced can be in both lists for a moment: show the Sheet's copy.
+    final inSheet = {for (final c in _sheetContacts) c.cardId};
+    final all = [...unsynced.where((c) => !inSheet.contains(c.cardId)), ..._sheetContacts];
+    all.sort((a, b) => (b['Date'] ?? '').compareTo(a['Date'] ?? ''));
+    return all;
+  }
+
   bool loading = false;
   String? loadError;
 
+  /// Why Google Drive was disconnected (shown on the Connect Google Drive panel until connected again).
+  String? driveNotice;
+
+  int _reloadGen = 0;
+
+  static Contact _fromServer(ServerCard c) => Contact(
+    {
+      for (final col in columns) col: c.record[col],
+      cardIdColumn: c.id,
+      'Card': c.hasFront ? serverPhotoLink(c.id) : null,
+      'Card Back': c.hasBack ? serverPhotoLink(c.id, back: true) : null,
+    },
+    0,
+    synced: false,
+  );
+
   Future<void> reload() async {
-    if (!connected) return;
+    // Pull to refresh also picks up account changes (e.g. the admin renamed the user).
+    unawaited(refreshAccount());
+    // Several reloads can overlap (each background save starts one): only the newest one's result is used,
+    // so a slower, older read can't put back an out-of-date list.
+    final mine = ++_reloadGen;
     loading = true;
     notifyListeners();
     try {
-      contacts = await sheet.list();
+      final results = await Future.wait([
+        Api.listCards(session, notSynced: true).then((l) => [for (final c in l) _fromServer(c)]),
+        connected ? sheet.list() : Future.value(<Contact>[]),
+      ]);
+      if (mine != _reloadGen) return;
+      unsynced = results[0];
+      _sheetContacts = results[1];
       loadError = null;
+    } on GoogleApiException catch (e) {
+      if (mine != _reloadGen) return;
+      if (e.message == driveAccessMissing) {
+        // Connected without Drive access: undo it, so Home shows Connect Google Drive again with the reason.
+        await google.disconnect(user);
+        googleEmail = null;
+        _sheetContacts = [];
+        driveNotice = e.message;
+        loadError = null;
+        try {
+          unsynced = [for (final c in await Api.listCards(session, notSynced: true)) _fromServer(c)];
+        } catch (_) {}
+      } else {
+        loadError = '$e';
+      }
     } catch (e) {
-      loadError = '$e';
+      if (mine == _reloadGen) loadError = '$e';
     } finally {
-      loading = false;
-      notifyListeners();
+      if (mine == _reloadGen) {
+        loading = false;
+        notifyListeners();
+      }
     }
+  }
+
+  /// Card photos by link, for the whole app: one download per photo, however many places show it at once
+  /// (chat bubble, quotes, reply bar, contact page). A failed download is forgotten, so it's tried again.
+  final _photos = <String, Future<Uint8List>>{};
+  final _photoBytes = <String, Uint8List>{};
+
+  /// A photo already downloaded, to show at once (no loading frame).
+  Uint8List? cachedPhoto(String link) => _photoBytes[link];
+
+  /// A card's photo: from Google Drive, or from our server for a card not synced yet.
+  Future<Uint8List> photo(String link) {
+    final cached = _photos[link];
+    if (cached != null) return cached;
+    final Future<Uint8List> f;
+    if (link.startsWith(serverPhotoPrefix)) {
+      final ref = link.substring(serverPhotoPrefix.length);
+      f = Api.cardPhoto(session, ref.replaceFirst('#back', ''), back: ref.endsWith('#back'));
+    } else {
+      f = sheet.photo(link);
+    }
+    _photos[link] = f;
+    f.then((b) => _photoBytes[link] = b, onError: (_) {
+      if (identical(_photos[link], f)) _photos.remove(link);
+    });
+    return f;
+  }
+
+  // ---------- Syncing to Google Drive ----------
+
+  bool syncing = false;
+
+  /// Puts the cards saved before Google Drive was connected into the user's Sheet (photos to Drive) and marks them
+  /// synced on the server. Returns how many were synced. Stops at the first Google error (tried again next time).
+  Future<int> syncToDrive() async {
+    if (syncing || !connected) return 0;
+    syncing = true;
+    notifyListeners();
+    var done = 0;
+    try {
+      final seen = <String>{};
+      // Cards saved while this runs are picked up by the next round.
+      while (true) {
+        final pending = (await Api.listCards(session, notSynced: true)).where((c) => seen.add(c.id)).toList();
+        if (pending.isEmpty) break;
+        // Already in the Sheet (synced before, but marking it on the server failed): just mark it.
+        final inSheet = {for (final c in _sheetContacts) c.cardId};
+        for (final card in pending.reversed) {
+          // Oldest first, so the Sheet keeps the order they were saved in.
+          if (!inSheet.contains(card.id)) {
+            final front = card.hasFront ? await Api.cardPhoto(session, card.id) : null;
+            final back = card.hasBack ? await Api.cardPhoto(session, card.id, back: true) : null;
+            final record = {for (final col in columns) col: card.record[col], cardIdColumn: card.id};
+            await sheet.saveRecord(record, photo: front, backPhoto: back, photoName: _photoName(record));
+          }
+          await Api.updateCard(session, card.id, synced: true);
+          unsynced = unsynced.where((c) => c.cardId != card.id).toList();
+          done++;
+          notifyListeners();
+        }
+      }
+    } finally {
+      syncing = false;
+      notifyListeners();
+      if (done > 0) unawaited(reload());
+      queue.pump();
+    }
+    return done;
+  }
+
+  static String _photoName(SavedRecord r) {
+    final name = [
+      r['Name'],
+      r['Business'],
+    ].whereType<String>().where((s) => s.trim().isNotEmpty).join(' - ').replaceAll(RegExp(r'[\\/:*?"<>|]'), '');
+    final date = (r['Date'] ?? DateTime.now().toIso8601String()).substring(0, 10);
+    return '$date ${name.isEmpty ? 'card' : name}.jpg';
   }
 
   int get savedToday {
@@ -117,69 +314,117 @@ class AppState extends ChangeNotifier {
     return due;
   }
 
-  /// Saves a scanned card (photos to Drive, row to the sheet) and refreshes the list.
+  /// Saves a scanned card: always on our server first, then (with Google Drive connected) photos to Drive and a row
+  /// in the Sheet. Without Drive, or if Google fails, it stays "not synced" and goes to the Sheet later.
   Future<SaveResult> saveCard(
     Map<String, dynamic> fields, {
     required String frontPath,
     String? backPath,
     List<String> tags = const [],
     String? note,
+    bool fromChat = false,
+    String? scanId,
+    String? event = _currentEvent,
   }) async {
-    final name = [fields['name'], fields['business']]
-        .whereType<String>()
-        .where((s) => s.trim().isNotEmpty)
-        .join(' - ')
-        .replaceAll(RegExp(r'[\\/:*?"<>|]'), '');
-    final date = DateTime.now().toIso8601String().substring(0, 10);
-    final result = await sheet.save(
-      fields,
-      photo: await File(frontPath).readAsBytes(),
-      backPhoto: backPath == null ? null : await File(backPath).readAsBytes(),
-      photoName: '$date ${name.isEmpty ? 'card' : name}.jpg',
-      event: currentEvent,
-      tags: tags,
-      note: note,
-    );
-    // Show it right away; the reload brings its sheet row number (needed for later updates).
-    contacts = [Contact(result.record, 0), ...contacts];
+    final base = {
+      // The event the card was sent with (background queue), or else the one chosen now.
+      ...buildRecord(fields, null, event: identical(event, _currentEvent) ? currentEvent : event, tags: tags, note: note),
+      'Source': fromChat ? 'Chat' : 'Scan',
+    };
+    final id = await Api.createCard(session, base, frontPath: frontPath, backPath: backPath, scanId: scanId);
+    final record = <String, String?>{...base, cardIdColumn: id};
+
+    String? warning;
+    if (connected && !syncing) {
+      try {
+        final result = await sheet.saveRecord(
+          record,
+          photo: await File(frontPath).readAsBytes(),
+          backPhoto: backPath == null ? null : await File(backPath).readAsBytes(),
+          photoName: _photoName(record),
+        );
+        try {
+          await Api.updateCard(session, id, synced: true);
+        } catch (_) {
+          // Marked next time it syncs (it's found in the Sheet then).
+        }
+        // Show it right away; the reload brings its sheet row number (needed for later updates).
+        _sheetContacts = [Contact(result.record, 0), ..._sheetContacts];
+        notifyListeners();
+        unawaited(reload());
+        return result;
+      } on GoogleNotConnected catch (e) {
+        warning = 'Saved. ${e.message}';
+      } on GoogleApiException catch (e) {
+        warning = "Saved, but not in your Google Sheet yet (${e.message}). It'll sync later.";
+      }
+    }
+    warning ??= 'Saved. Connect Google Drive to sync it to your Sheet.';
+    unsynced = [
+      _fromServer(ServerCard(id: id, record: record, synced: false, hasFront: true, hasBack: backPath != null)),
+      ...unsynced,
+    ];
     notifyListeners();
-    reload();
-    return result;
+    return SaveResult(record, warning);
   }
+
+  /// The current copy of a contact in the list (it may have been reloaded since the screen got it).
+  Contact _current(Contact contact) => contacts.where((c) => c.sameAs(contact)).firstOrNull ?? contact;
 
   /// Changes cells of a saved card (Status, Tags, Conversation Note…) and updates the list.
   Future<Contact> updateContact(Contact contact, Map<String, String?> changes) async {
-    var target = contact;
+    var target = _current(contact);
+    if (!target.synced) {
+      await Api.updateCard(session, target.cardId!, record: changes);
+      final updated = target.copyWith(changes);
+      unsynced = [for (final c in unsynced) c.sameAs(target) ? updated : c];
+      notifyListeners();
+      return updated;
+    }
     if (target.row <= 0) {
       // Just saved: find its row first.
       await reload();
       target = contacts.firstWhere(
-        (c) => c['Date'] == contact['Date'] && c.title == contact.title,
+        (c) =>
+            c.synced && c.row > 0 && (c.sameAs(contact) || (c['Date'] == contact['Date'] && c.title == contact.title)),
         orElse: () => throw StateError('Could not find this card in your sheet. Pull down to refresh.'),
       );
     }
     await sheet.update(target.row, changes);
+    final id = target.cardId;
+    if (id != null) unawaited(Api.updateCard(session, id, record: changes).catchError((_) {}));
     final updated = target.copyWith(changes);
-    contacts = [for (final c in contacts) c.row == target.row ? updated : c];
+    _sheetContacts = [for (final c in _sheetContacts) c.row == target.row ? updated : c];
     notifyListeners();
     return updated;
   }
 
   /// Deletes a saved card from the sheet (photos go to the Drive trash) and drops any scheduled follow-up.
+  /// On our server it's only hidden (the data stays).
   Future<void> deleteContact(Contact contact) async {
-    var target = contact;
+    var target = _current(contact);
+    final f = scheduledFor(target);
+    if (!target.synced) {
+      await Api.deleteCard(session, target.cardId!);
+      unsynced = unsynced.where((c) => !c.sameAs(target)).toList();
+      if (f != null) scheduled = await FollowUpScheduler.instance.remove(user, f.id);
+      notifyListeners();
+      return;
+    }
     if (target.row <= 0) {
       await reload();
       target = contacts.firstWhere(
-        (c) => c['Date'] == contact['Date'] && c.title == contact.title,
+        (c) =>
+            c.synced && c.row > 0 && (c.sameAs(contact) || (c['Date'] == contact['Date'] && c.title == contact.title)),
         orElse: () => throw StateError('Could not find this card in your sheet. Pull down to refresh.'),
       );
     }
     await sheet.delete(target);
-    final f = scheduledFor(target);
+    final id = target.cardId;
+    if (id != null) unawaited(Api.deleteCard(session, id).catchError((_) {}));
     if (f != null) scheduled = await FollowUpScheduler.instance.remove(user, f.id);
     // Rows below it moved up by one, so reload to get the new row numbers.
-    contacts = contacts.where((c) => c.row != target.row).toList();
+    _sheetContacts = _sheetContacts.where((c) => c.row != target.row).toList();
     notifyListeners();
     await reload();
   }
@@ -228,6 +473,9 @@ class AppState extends ChangeNotifier {
 
   List<String> events = [];
   String? currentEvent;
+
+  /// saveCard's default: the event chosen now.
+  static const _currentEvent = '\u0000current';
   List<String> customTags = [];
   MyCardInfo? myCard;
 

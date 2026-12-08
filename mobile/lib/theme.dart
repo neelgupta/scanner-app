@@ -1,4 +1,4 @@
-/// Colours and styles from the NoCard design.
+/// Colours and styles from the NoKard design.
 library;
 
 import 'package:material_ui/material_ui.dart';

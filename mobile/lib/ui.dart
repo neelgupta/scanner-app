@@ -205,3 +205,214 @@ Future<String?> askText(BuildContext context, {required String title, String? hi
     ),
   );
 }
+
+/// A yes/no question with two equal buttons side by side: Cancel (outlined) and the action (filled; red when
+/// it deletes something). Returns true when the action was chosen.
+Future<bool> confirm(
+  BuildContext context, {
+  required String title,
+  required String message,
+  required String confirmLabel,
+  String cancelLabel = 'Cancel',
+  bool danger = false,
+  IconData? icon,
+}) async {
+  const red = Color(0xFFDC2626);
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      icon: icon == null ? null : Icon(icon, color: danger ? red : AppColors.primary),
+      title: Text(title),
+      content: Text(message),
+      actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+      // Two half-width buttons: little side padding, and the label shrinks rather than wrapping or being cut
+      // ("Disconnect" didn't fit on narrow phones).
+      actions: [
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton(
+                style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48), padding: const EdgeInsets.symmetric(horizontal: 10)),
+                onPressed: () => Navigator.pop(c, false),
+                child: FittedBox(fit: BoxFit.scaleDown, child: Text(cancelLabel, maxLines: 1)),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: FilledButton(
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, 48),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  backgroundColor: danger ? red : null,
+                ),
+                onPressed: () => Navigator.pop(c, true),
+                child: FittedBox(fit: BoxFit.scaleDown, child: Text(confirmLabel, maxLines: 1)),
+              ),
+            ),
+          ],
+        ),
+      ],
+    ),
+  );
+  return ok == true;
+}
+
+/// A "please wait" card over a dimmed screen (it can't be dismissed) while something finishes.
+/// Returns the function that closes it.
+VoidCallback showBusy(BuildContext context, String message) {
+  final navigator = Navigator.of(context);
+  var open = true;
+  showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (c) => PopScope(
+      canPop: false,
+      child: Dialog(
+        insetPadding: const EdgeInsets.symmetric(horizontal: 48),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(22, 22, 22, 22),
+          child: Row(
+            children: [
+              const SizedBox(width: 26, height: 26, child: CircularProgressIndicator(strokeWidth: 3)),
+              const SizedBox(width: 18),
+              Expanded(child: Text(message, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15.5))),
+            ],
+          ),
+        ),
+      ),
+    ),
+  ).whenComplete(() => open = false);
+  return () {
+    if (open) {
+      open = false;
+      navigator.pop();
+    }
+  };
+}
+
+/// A filter choice (Contacts, Chat): white, or filled with its colour when selected.
+class FilterPill extends StatelessWidget {
+  const FilterPill(this.label, {super.key, required this.on, required this.onTap, this.tone, this.icon});
+  final String label;
+  final bool on;
+  final VoidCallback onTap;
+
+  /// The filter's colour (its icon, and the whole chip when selected). "All" stays dark.
+  final Tone? tone;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: Material(
+        color: on ? (tone?.strong ?? AppColors.navy) : AppColors.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: on ? (tone?.strong ?? AppColors.navy) : AppColors.border),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (icon != null) ...[
+                  Icon(icon, size: 16, color: on ? Colors.white : (tone?.strong ?? AppColors.text)),
+                  const SizedBox(width: 5),
+                ],
+                Text(label,
+                    style: TextStyle(color: on ? Colors.white : AppColors.text, fontWeight: FontWeight.w600, fontSize: 14)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Under the search box: "Search with AI" for the text typed, or what the AI search is showing (with ✕ to go back to
+/// the plain search).
+class AiSearchRow extends StatelessWidget {
+  const AiSearchRow({
+    super.key,
+    required this.on,
+    required this.busy,
+    required this.label,
+    required this.count,
+    required this.query,
+    required this.onAsk,
+    required this.onOff,
+  });
+  final bool on;
+  final bool busy;
+  final String? label;
+  final int count;
+  final String query;
+  final VoidCallback onAsk;
+  final VoidCallback onOff;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Material(
+        color: AppColors.primarySoft,
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: on || busy ? null : onAsk,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+            child: Row(
+              children: [
+                busy
+                    ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.auto_awesome, size: 18, color: AppColors.primary),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text.rich(
+                    on
+                        ? TextSpan(children: [
+                            TextSpan(text: label, style: const TextStyle(fontWeight: FontWeight.w800)),
+                            TextSpan(
+                              text: '  ·  $count found by AI',
+                              style: const TextStyle(color: AppColors.muted, fontWeight: FontWeight.w500),
+                            ),
+                          ])
+                        : TextSpan(children: [
+                            TextSpan(
+                              text: busy ? 'Searching with AI…' : 'Search with AI  ',
+                              style: const TextStyle(fontWeight: FontWeight.w800),
+                            ),
+                            if (!busy)
+                              TextSpan(
+                                text: '"$query"',
+                                style: const TextStyle(color: AppColors.muted, fontWeight: FontWeight.w500),
+                              ),
+                          ]),
+                    style: const TextStyle(color: AppColors.primary, fontSize: 13.5),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (on)
+                  IconButton(
+                    tooltip: 'Back to the plain search',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.close, size: 18, color: AppColors.primary),
+                    onPressed: onOff,
+                  )
+                else
+                  const SizedBox(width: 8),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -38,7 +38,7 @@ class FollowUpsTab extends StatelessWidget {
             const SizedBox(height: 16),
           if (s.restoring || (s.loading && s.contacts.isEmpty))
             const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()))
-          else if (!s.connected)
+          else if (!s.connected && s.contacts.isEmpty)
             const ConnectGooglePanel()
           else if (due.isEmpty)
             Panel(

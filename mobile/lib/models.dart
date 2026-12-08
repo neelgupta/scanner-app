@@ -33,8 +33,11 @@ const formFields = [
 ];
 
 class ScanResult {
-  ScanResult(this.fields, {this.plan});
+  ScanResult(this.fields, {this.plan, this.cardId});
   final Map<String, dynamic> fields;
+
+  /// The server keeps every scan; saving this id marks that stored card saved (instead of making a second one).
+  final String? cardId;
 
   /// Scans left after this one.
   final PlanStatus? plan;

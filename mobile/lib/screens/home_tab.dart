@@ -1,5 +1,6 @@
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../api.dart';
 import '../app_state.dart';
@@ -7,11 +8,14 @@ import '../google_account.dart';
 import '../main.dart';
 import '../records.dart';
 import '../theme.dart';
+import 'auth_layout.dart';
 import '../ui.dart';
 import '../user_sheet.dart';
 import 'contact_screen.dart';
+import 'email_templates_screen.dart';
 import 'follow_up_screen.dart';
 import 'my_card_screen.dart';
+import '../profile_photo.dart';
 import 'plans_screen.dart';
 import 'purchase_history_screen.dart';
 
@@ -33,10 +37,7 @@ class HomeTab extends StatelessWidget {
         children: [
           Row(
             children: [
-              GestureDetector(
-                onTap: () => showAccountSheet(context),
-                child: Initials(_initials(s.session.displayName), dark: true, size: 46),
-              ),
+              GestureDetector(onTap: () => showAccountSheet(context), child: const MyAvatar(size: 46)),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -71,16 +72,26 @@ class HomeTab extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 16),
-          _Hero(onScan: () => openScanner(context), onQr: () => openPage(context, const MyCardScreen())),
+          _Hero(
+            onScan: () async {
+              // The scanner can ask to go on to Contacts or Chat ("See in Chat" while cards are being read).
+              final next = await openScanner(context);
+              if (next == 'contacts') onGo(1);
+              if (next == 'chat') onGo(4);
+            },
+            onQr: () => openPage(context, const MyCardScreen()),
+          ),
           if (s.plan != null) _PlanStrip(plan: s.plan!),
           if (s.restoring)
             const Padding(
               padding: EdgeInsets.all(32),
               child: Center(child: CircularProgressIndicator()),
             )
-          else if (!s.connected)
-            const Padding(padding: EdgeInsets.only(top: 16), child: ConnectGooglePanel())
           else ...[
+            if (!s.connected)
+              const Padding(padding: EdgeInsets.only(top: 16), child: ConnectGooglePanel())
+            else if (s.unsynced.isNotEmpty)
+              const Padding(padding: EdgeInsets.only(top: 16), child: SyncBanner()),
             const SizedBox(height: 16),
             Row(
               children: [
@@ -105,16 +116,13 @@ class HomeTab extends StatelessWidget {
                   label: 'This week',
                   icon: Icons.trending_up_rounded,
                   tone: greenTone,
-                  onTap: () => onGo(3),
+                  // onTap: () => onGo(3), // opened Insights, which is hidden for now
                 ),
               ],
             ),
             SectionHeader('Priority today', action: due.isEmpty ? null : 'See all', onAction: () => onGo(2)),
             if (s.loading && s.contacts.isEmpty)
-              const Padding(
-                padding: EdgeInsets.all(24),
-                child: Center(child: CircularProgressIndicator()),
-              )
+              const _LoadingRow('Loading your cards from Google Drive…')
             else if (s.loadError != null && s.contacts.isEmpty)
               Panel(child: Text("Couldn't load your cards: ${s.loadError}"))
             else if (due.isEmpty)
@@ -206,12 +214,6 @@ class _PlanStrip extends StatelessWidget {
   }
 }
 
-String _initials(String name) {
-  final w = name.split(RegExp(r'\s+')).where((x) => x.isNotEmpty).toList();
-  if (w.isEmpty) return '?';
-  return (w.first[0] + (w.length > 1 ? w[1][0] : '')).toUpperCase();
-}
-
 class _RoundButton extends StatelessWidget {
   const _RoundButton({required this.icon, required this.onTap, this.dot = false, this.tooltip});
   final IconData icon;
@@ -290,7 +292,7 @@ class _Hero extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'NOCARD',
+                  'NOKARD',
                   style: TextStyle(
                     color: Color(0xFF93A8F5),
                     fontWeight: FontWeight.w800,
@@ -305,7 +307,7 @@ class _Hero extends StatelessWidget {
                 ),
                 const SizedBox(height: 10),
                 const Text(
-                  'Scan a card. NoCard saves it to your Google Sheet, tags it and drafts the follow-up.',
+                  'Scan a card. NoKard saves it to your Google Sheet, tags it and drafts the follow-up.',
                   style: TextStyle(color: Color(0xFFC5CDE0), fontSize: 14, height: 1.4),
                 ),
                 const SizedBox(height: 18),
@@ -449,8 +451,16 @@ class _ConnectGooglePanelState extends State<ConnectGooglePanel> {
     final s = AppScope.read(context);
     setState(() => _busy = true);
     try {
+      final waiting = s.unsynced.length;
       final email = await s.connectGoogle();
-      if (mounted) snack(context, 'Connected $email. Cards are saved to "$sheetName" in your Google Drive.');
+      if (mounted) {
+        snack(
+          context,
+          waiting > 0
+              ? 'Connected $email. Syncing your ${waiting == 1 ? 'card' : '$waiting cards'} to "$sheetName"…'
+              : 'Connected $email. Cards are saved to "$sheetName" in your Google Drive.',
+        );
+      }
     } on GoogleSignInException catch (e) {
       if (e.code != GoogleSignInExceptionCode.canceled && mounted) {
         showError(context, "Couldn't connect Google", e.description ?? e.code.name);
@@ -479,19 +489,110 @@ class _ConnectGooglePanelState extends State<ConnectGooglePanel> {
             ],
           ),
           const SizedBox(height: 8),
-          const Text(
-            'Your cards are saved to a "Card Scanner" sheet in your own Google Drive. '
-            'NoCard can only see the files it creates.',
+          if (AppScope.of(context).driveNotice != null) ...[
+            Text(
+              AppScope.of(context).driveNotice!,
+              style: TextStyle(color: redTone.strong, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 8),
+          ],
+          Text(
+            AppScope.of(context).unsynced.isEmpty
+                ? 'Your cards are saved to a "Card Scanner" sheet in your own Google Drive. '
+                    'NoKard can only see the files it creates.'
+                : '${AppScope.of(context).unsynced.length} saved ${AppScope.of(context).unsynced.length == 1 ? 'card isn\'t' : 'cards aren\'t'} '
+                    'in your Google Sheet yet. Connect Google Drive and they sync automatically. '
+                    'NoKard can only see the files it creates.',
           ),
           const SizedBox(height: 14),
+          GoogleButton(label: 'Connect Google Drive', onPressed: _connect, busy: _busy),
+        ],
+      ),
+    );
+  }
+}
+
+/// "3 cards not synced to Google Drive" with Sync now (Drive connected, but some cards aren't in the Sheet yet).
+class SyncBanner extends StatelessWidget {
+  const SyncBanner({super.key});
+
+  Future<void> _sync(BuildContext context) async {
+    final s = AppScope.read(context);
+    try {
+      final n = await s.syncToDrive();
+      if (context.mounted && n > 0) snack(context, 'Synced ${n == 1 ? '1 card' : '$n cards'} to your Google Sheet.');
+    } on GoogleNotConnected catch (e) {
+      if (context.mounted) showError(context, "Couldn't sync", e.message);
+    } on GoogleApiException catch (e) {
+      if (context.mounted) showError(context, "Couldn't sync", e.message);
+    } on ApiException catch (e) {
+      if (context.mounted) showError(context, "Couldn't sync", e.message);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScope.of(context);
+    final n = s.unsynced.length;
+    return Panel(
+      color: amberTone.soft,
+      child: Row(
+        children: [
+          Icon(Icons.cloud_off_rounded, color: amberTone.strong),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              s.syncing
+                  ? 'Syncing $n ${n == 1 ? 'card' : 'cards'} to Google Drive…'
+                  : '$n ${n == 1 ? 'card' : 'cards'} not synced to Google Drive',
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+          ),
+          const SizedBox(width: 8),
           FilledButton(
-            onPressed: _busy ? null : _connect,
-            child: _busy
-                ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5))
-                : const Text('Connect Google Drive'),
+            onPressed: s.syncing ? null : () => _sync(context),
+            child: s.syncing
+                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2.5))
+                : const Text('Sync now'),
           ),
         ],
       ),
+    );
+  }
+}
+
+/// A small spinner with what's happening, in place of an empty area.
+class _LoadingRow extends StatelessWidget {
+  const _LoadingRow(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Panel(
+      child: Row(
+        children: [
+          const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2.5)),
+          const SizedBox(width: 12),
+          Expanded(child: Text(text, style: const TextStyle(color: AppColors.muted))),
+        ],
+      ),
+    );
+  }
+}
+
+/// Small "Not synced" label for a card that's only on our server so far.
+class NotSyncedBadge extends StatelessWidget {
+  const NotSyncedBadge({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(Icons.cloud_off_rounded, size: 13, color: amberTone.strong),
+        const SizedBox(width: 4),
+        Text('Not synced', style: TextStyle(color: amberTone.strong, fontWeight: FontWeight.w700, fontSize: 12.5)),
+      ],
     );
   }
 }
@@ -520,7 +621,7 @@ String _planLine(PlanStatus p) {
   ].join(' · ');
 }
 
-/// Account menu: plan, purchases, card, sheet, Google connection, log out.
+/// Account menu: plan, purchases, card, email templates, sheet, Google connection, share the app (staff), log out.
 Future<void> showAccountSheet(BuildContext context) {
   final s = AppScope.read(context);
   return showModalBottomSheet<void>(
@@ -528,84 +629,127 @@ Future<void> showAccountSheet(BuildContext context) {
     showDragHandle: true,
     // Tall enough for every option; scrolls on small screens instead of overflowing.
     isScrollControlled: true,
-    builder: (sheetContext) => SafeArea(
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: Initials(_initials(s.session.displayName), dark: true, size: 40),
-              title: Text(s.session.displayName, style: const TextStyle(fontWeight: FontWeight.w700)),
-              subtitle: Text(s.googleEmail == null ? 'Google Drive not connected' : 'Google: ${s.googleEmail}'),
-            ),
-            const Divider(),
-            ListTile(
-              leading: const Icon(Icons.workspace_premium_outlined),
-              title: const Text('My plan'),
-              subtitle: s.plan == null ? null : Text(_planLine(s.plan!)),
-              onTap: () {
-                Navigator.pop(sheetContext);
-                openPage<void>(context, const PlansScreen());
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.receipt_long_outlined),
-              title: const Text('Purchase history'),
-              onTap: () {
-                Navigator.pop(sheetContext);
-                openPage<void>(context, const PurchaseHistoryScreen());
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.qr_code_2),
-              title: const Text('My card'),
-              onTap: () {
-                Navigator.pop(sheetContext);
-                openPage(context, const MyCardScreen());
-              },
-            ),
-            if (s.connected)
+    // The sheet is its own layer: give it the app state, which the photo (MyAvatar) reads.
+    builder: (sheetContext) => AppScope(
+      state: s,
+      child: SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
               ListTile(
-                leading: const Icon(Icons.table_chart_outlined),
-                title: const Text('Open my Google Sheet'),
+                leading: const MyAvatar(size: 44),
+                title: Text(s.session.displayName, style: const TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: Text(s.googleEmail == null ? 'Google Drive not connected' : 'Google: ${s.googleEmail}'),
+              ),
+              const Divider(),
+              ListTile(
+                leading: const Icon(Icons.workspace_premium_outlined),
+                title: const Text('My plan'),
+                subtitle: s.plan == null ? null : Text(_planLine(s.plan!)),
                 onTap: () {
                   Navigator.pop(sheetContext);
-                  openMySheet(context);
+                  openPage<void>(context, const PlansScreen());
                 },
               ),
-            if (s.connected)
               ListTile(
-                leading: const Icon(Icons.link_off),
-                title: const Text('Disconnect Google'),
+                leading: const Icon(Icons.receipt_long_outlined),
+                title: const Text('Purchase history'),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  openPage<void>(context, const PurchaseHistoryScreen());
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.qr_code_2),
+                title: const Text('My card'),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  openPage(context, const MyCardScreen());
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.mark_email_read_outlined),
+                title: const Text('Email templates'),
+                subtitle: const Text('Emails sent to the people you meet'),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  openPage(context, const EmailTemplatesScreen());
+                },
+              ),
+              if (s.connected)
+                ListTile(
+                  leading: const Icon(Icons.table_chart_outlined),
+                  title: const Text('Open my Google Sheet'),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    openMySheet(context);
+                  },
+                ),
+              if (s.connected)
+                ListTile(
+                  leading: const Icon(Icons.link_off),
+                  title: const Text('Disconnect Google'),
+                  onTap: () async {
+                    Navigator.pop(sheetContext);
+                    final ok = await confirm(
+                      context,
+                      icon: Icons.link_off_rounded,
+                      title: 'Disconnect Google?',
+                      message: 'NoKard will stop saving cards to your Google Sheet and sending template emails from '
+                          'this Gmail. Your sheet and photos stay in ${s.googleEmail}, and you can connect again any time.',
+                      confirmLabel: 'Disconnect',
+                      danger: true,
+                    );
+                    if (ok) await s.disconnectGoogle();
+                  },
+                ),
+              // Staff (made in the admin panel) can send people the link to the latest app.
+              if (s.session.appLink != null)
+                ListTile(
+                  leading: const Icon(Icons.share_outlined),
+                  title: const Text('Share app'),
+                  subtitle: const Text('Send the download link on WhatsApp'),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    shareAppOnWhatsApp(context, s.session.appLink!);
+                  },
+                ),
+              ListTile(
+                leading: const Icon(Icons.logout),
+                title: const Text('Log out'),
                 onTap: () async {
                   Navigator.pop(sheetContext);
-                  final ok = await showDialog<bool>(
-                    context: context,
-                    builder: (c) => AlertDialog(
-                      title: const Text('Disconnect Google?'),
-                      content: Text('Your sheet and photos stay in ${s.googleEmail}. You can connect again later.'),
-                      actions: [
-                        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-                        TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Disconnect')),
-                      ],
-                    ),
+                  final ok = await confirm(
+                    context,
+                    icon: Icons.logout_rounded,
+                    title: 'Log out?',
+                    message: 'Your cards stay saved. Log in again any time to see them.',
+                    confirmLabel: 'Log out',
+                    danger: true,
                   );
-                  if (ok == true) await s.disconnectGoogle();
+                  if (!ok || !context.mounted) return;
+                  s.forgetGoogle();
+                  goToLogin(context);
                 },
               ),
-            ListTile(
-              leading: const Icon(Icons.logout),
-              title: const Text('Log out'),
-              onTap: () {
-                Navigator.pop(sheetContext);
-                s.forgetGoogle();
-                goToLogin(context);
-              },
-            ),
-            const SizedBox(height: 8),
-          ],
+              const SizedBox(height: 8),
+            ],
+          ),
         ),
       ),
     ),
   );
+}
+
+/// Opens WhatsApp with a message holding the link to the latest app; the user picks who to send it to.
+Future<void> shareAppOnWhatsApp(BuildContext context, String link) async {
+  final text = 'Download the NoKard app (Android) to scan business cards and save them as contacts:\n$link\n\n'
+      'If you have an older NoKard, install this one over it. If the phone says it can\'t install, uninstall the old '
+      'NoKard first, then open the link again.';
+  final message = Uri.encodeComponent(text);
+  // The WhatsApp app if it's installed; otherwise wa.me, which opens WhatsApp (or WhatsApp Web) in the browser.
+  final app = Uri.parse('whatsapp://send?text=$message');
+  if (await canLaunchUrl(app) && await launchUrl(app, mode: LaunchMode.externalApplication)) return;
+  if (context.mounted) await openLink(context, Uri.parse('https://wa.me/?text=$message'));
 }
