@@ -2,10 +2,13 @@
  * Email templates: each user can keep up to 5. When they save a card with an email address, the best matching active
  * template is sent to that person from the user's own Gmail:
  * - "auto": right away; "scheduled": at a time of day (6 PM → cards saved today go at 6 PM, after it the next day);
+ *   "manual": never on its own, only when the user sends it (Email in the chat or on the contact page);
  * - a template for the card's event wins over one for "All events"; among equals the latest-changed one; one email
  *   per card;
  * - {{name}}, {{first_name}}, {{company}}, {{designation}}, {{event}}, {{my_name}}, {{my_email}}, {{my_phone}} are
- *   filled in from the card and the user's account; attachments go with every email.
+ *   filled in from the card and the user's account; attachments go with every email;
+ * - up to 3 buttons (a label and a link) under the text. Their links go through this server (/email/click/…), which
+ *   counts the click and sends the person on, so the report (Email templates → Clicks) shows who clicked what.
  *
  * Gmail: the app gets a one-time code (gmail.send permission) that the server turns into a refresh token, kept
  * encrypted in gmail_accounts. Without Gmail connected, emails wait (status waiting_gmail) and go out once it is.
@@ -18,6 +21,7 @@ import { decrypt, encrypt } from "./secrets";
 
 export const MAX_TEMPLATES = 5;
 export const MAX_ATTACHMENTS = 5;
+export const MAX_BUTTONS = 3;
 export const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
 /** All of a template's attachments together (Gmail allows 25 MB per email, base64 makes them a third bigger). */
 export const MAX_TOTAL_ATTACHMENT_BYTES = 15 * 1024 * 1024;
@@ -33,16 +37,21 @@ export type Template = {
   active: boolean;
   /** null: all events. */
   event: string | null;
-  mode: "auto" | "scheduled";
+  mode: "auto" | "scheduled" | "manual";
   /** "HH:MM" (24 h), for scheduled. */
   sendTime: string | null;
   tz: string;
+  /** Buttons under the text: what they say and where they go (http(s), mailto: or tel:). */
+  buttons: TemplateButton[];
   attachments: { id: string; filename: string; mime: string; size: number }[];
   created: string;
   updated: string;
 };
 
-export type TemplateIn = Omit<Template, "id" | "attachments" | "created" | "updated">;
+export type TemplateButton = { label: string; url: string };
+
+/** buttons undefined (an app from before buttons): a change keeps the template's buttons as they are. */
+export type TemplateIn = Omit<Template, "id" | "attachments" | "created" | "updated" | "buttons"> & { buttons?: TemplateButton[] };
 
 export type OutboxItem = {
   id: string;
@@ -62,7 +71,48 @@ export type OutboxItem = {
   fromEmail: string | null;
   /** File names: those it was sent with, or (not sent yet) the template's now. */
   attachments: string[];
+  /** Its buttons: where each goes (url), the tracked link in the email (link) and how often it was clicked. */
+  buttons: { label: string; url: string; link: string; clicks: number }[];
 };
+
+/** Per template: how many emails went out, and how often each button was clicked and by whom. */
+export type ClickReport = {
+  templateId: string;
+  title: string;
+  sent: number;
+  /** People who clicked any button. */
+  clickedBy: number;
+  buttons: { label: string; url: string; clicks: number; people: number }[];
+  people: {
+    cardId: string;
+    name: string | null;
+    email: string;
+    clicks: number;
+    last: string;
+    buttons: { label: string; clicks: number; last: string }[];
+  }[];
+};
+
+/** All of the user's template emails together (every template and event, deleted templates too). */
+export type OverallReport = {
+  sent: number;
+  /** Sent emails that had buttons (what the click rate is out of). */
+  sentWithButtons: number;
+  clicks: number;
+  /** People who clicked any button. */
+  clickedBy: number;
+  /** The last 14 days, oldest first: emails sent and clicks each day (in the user's time zone). */
+  days: { day: string; sent: number; clicks: number }[];
+  /** The most-clicked buttons, across templates. */
+  topButtons: { label: string; template: string | null; clicks: number; people: number }[];
+  /** Per event the cards were saved under (null: no event), most clicks first. */
+  events: { event: string | null; sent: number; sentWithButtons: number; clicks: number; clickedBy: number }[];
+  /** The latest clicks. */
+  recent: { cardId: string; name: string | null; email: string; label: string; template: string | null; at: string }[];
+};
+
+/** The link in an email for its button n: counts the click, then goes to the button's link. */
+export const clickLink = (base: string, outboxId: string, n: number) => `${base}/email/click/${outboxId}/${n}`;
 
 type Sender = { name: string; email: string | null; phone: string | null };
 type EmailUser = { id: string; name?: string; username: string; email?: string; phone?: string };
@@ -131,7 +181,7 @@ export function nextTimeOfDay(hhmm: string, tz: string, now = new Date()): Date 
 
 // ---------- Store ----------
 
-const TEMPLATE_COLS = "id, title, subject, body, active, event, mode, send_time, tz, created, updated";
+const TEMPLATE_COLS = "id, title, subject, body, active, event, mode, send_time, tz, buttons, created, updated";
 
 function toTemplate(r: Record<string, unknown>, attachments: Template["attachments"]): Template {
   return {
@@ -144,6 +194,7 @@ function toTemplate(r: Record<string, unknown>, attachments: Template["attachmen
     mode: r.mode as Template["mode"],
     sendTime: (r.send_time as string | null) ?? null,
     tz: r.tz as string,
+    buttons: (r.buttons as TemplateButton[] | null) ?? [],
     attachments,
     created: iso(r.created as Date),
     updated: iso(r.updated as Date),
@@ -167,6 +218,11 @@ function toOutbox(r: Record<string, unknown>): OutboxItem {
     created: iso(r.created as Date),
     fromEmail: (r.from_email as string | null) ?? null,
     attachments: ((r.attachments ?? r.template_files ?? []) as string[]).filter(Boolean),
+    buttons: ((r.buttons as TemplateButton[] | null) ?? []).map((b, i) => ({
+      ...b,
+      link: r.link_base ? clickLink(r.link_base as string, r.id as string, i) : b.url,
+      clicks: Number((r.click_counts as Record<string, number> | null)?.[i] ?? 0),
+    })),
   };
 }
 
@@ -194,9 +250,9 @@ export class EmailStore {
 
   async createTemplate(userId: string, t: TemplateIn): Promise<Template> {
     const [r] = await this.db.query(
-      `insert into email_templates (user_id, title, subject, body, active, event, mode, send_time, tz)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning ${TEMPLATE_COLS}`,
-      [userId, t.title, t.subject, t.body, t.active, t.event, t.mode, t.sendTime, t.tz],
+      `insert into email_templates (user_id, title, subject, body, active, event, mode, send_time, tz, buttons)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning ${TEMPLATE_COLS}`,
+      [userId, t.title, t.subject, t.body, t.active, t.event, t.mode, t.sendTime, t.tz, JSON.stringify(t.buttons ?? [])],
     );
     return toTemplate(r, []);
   }
@@ -204,8 +260,8 @@ export class EmailStore {
   async updateTemplate(userId: string, id: string, t: TemplateIn): Promise<boolean> {
     const rows = await this.db.query(
       `update email_templates set title = $3, subject = $4, body = $5, active = $6, event = $7, mode = $8, send_time = $9,
-         tz = $10, updated = now() where id = $1 and user_id = $2 returning id`,
-      [id, userId, t.title, t.subject, t.body, t.active, t.event, t.mode, t.sendTime, t.tz],
+         tz = $10, buttons = coalesce($11::jsonb, buttons), updated = now() where id = $1 and user_id = $2 returning id`,
+      [id, userId, t.title, t.subject, t.body, t.active, t.event, t.mode, t.sendTime, t.tz, t.buttons ? JSON.stringify(t.buttons) : null],
     );
     // Emails not sent yet keep the text they were made with; turning a template off stops its unsent ones.
     if (rows.length && !t.active) await this.cancelUnsent(userId, id);
@@ -291,7 +347,9 @@ export class EmailStore {
   async outbox(userId: string, limit = 50, cardIds?: string[]): Promise<OutboxItem[]> {
     const rows = await this.db.query(
       `select o.*, t.title as template_title,
-         (select jsonb_agg(a.filename order by a.created) from email_attachments a where a.template_id = o.template_id) as template_files
+         (select jsonb_agg(a.filename order by a.created) from email_attachments a where a.template_id = o.template_id) as template_files,
+         (select jsonb_object_agg(x.button, x.n) from
+            (select button, count(*) as n from email_clicks c where c.outbox_id = o.id group by button) x) as click_counts
        from email_outbox o left join email_templates t on t.id = o.template_id
        where o.user_id = $1 and ($3::uuid[] is null or o.card_id = any($3)) order by o.created desc limit $2`,
       [userId, cardIds ? 1000 : limit, cardIds ?? null],
@@ -323,22 +381,32 @@ export class EmailStore {
    * A card was saved: queues the email for it, if it has an address and an active template matches its event.
    * Once per card and template (saving the same card again doesn't send it twice). Returns what was queued, or null.
    */
-  async queueForCard(user: EmailUser, card: { id: string; record: Record<string, string | null> }): Promise<OutboxItem | null> {
+  async queueForCard(
+    user: EmailUser,
+    card: { id: string; record: Record<string, string | null> },
+    linkBase: string,
+  ): Promise<OutboxItem | null> {
     if (!recipient(card.record)) return null;
     const event = clean(card.record.Event).toLowerCase();
-    const active = (await this.templates(user.id)).filter((t) => t.active);
+    // Manual templates are only sent by hand, so they don't take the place of an automatic one either.
+    const active = (await this.templates(user.id)).filter((t) => t.active && t.mode !== "manual");
     const forEvent = active.filter((t) => t.event && t.event.trim().toLowerCase() === event && event);
     const pool = forEvent.length ? forEvent : active.filter((t) => !t.event);
     const t = pool.sort((a, b) => b.updated.localeCompare(a.updated))[0];
     if (!t) return null;
     const sendAt = t.mode === "scheduled" && t.sendTime ? nextTimeOfDay(t.sendTime, t.tz) : new Date();
-    return this.queue(user, card, t, sendAt, true);
+    return this.queue(user, card, t, sendAt, true, linkBase);
   }
 
   /** "Email" in the chat: sends this template to this card's person now (any template, active or not, again too). */
-  async sendNow(user: EmailUser, card: { id: string; record: Record<string, string | null> }, t: Template): Promise<OutboxItem | null> {
+  async sendNow(
+    user: EmailUser,
+    card: { id: string; record: Record<string, string | null> },
+    t: Template,
+    linkBase: string,
+  ): Promise<OutboxItem | null> {
     if (!recipient(card.record)) return null;
-    return this.queue(user, card, t, new Date(), false);
+    return this.queue(user, card, t, new Date(), false, linkBase);
   }
 
   private async queue(
@@ -347,12 +415,14 @@ export class EmailStore {
     t: Template,
     sendAt: Date,
     oncePerCard: boolean,
+    /** This server's public address, which the buttons' links point to. */
+    linkBase: string,
   ): Promise<OutboxItem | null> {
     const me: Sender = { name: user.name?.trim() || user.username, email: user.email ?? null, phone: user.phone ?? null };
     const status = (await this.gmail(user.id)) ? "pending" : "waiting_gmail";
     const [r] = await this.db.query(
-      `insert into email_outbox (user_id, template_id, card_id, to_email, to_name, subject, body, send_at, status)
-       select $1, $2, $3, $4, $5, $6, $7, $8, $9
+      `insert into email_outbox (user_id, template_id, card_id, to_email, to_name, subject, body, send_at, status, buttons, link_base)
+       select $1, $2, $3, $4, $5, $6, $7, $8, $9, $11, $12
        where not ($10::boolean and exists (select 1 from email_outbox where card_id = $3 and template_id = $2))
        returning *`,
       [
@@ -366,6 +436,8 @@ export class EmailStore {
         sendAt,
         status,
         oncePerCard,
+        JSON.stringify(t.buttons.map((b) => ({ label: fillIn(b.label, card.record, me), url: b.url }))),
+        linkBase.replace(/\/+$/, ""),
       ],
     );
     if (r && status === "pending" && sendAt.getTime() <= Date.now()) kickWorker();
@@ -401,6 +473,10 @@ export class EmailStore {
           to: { name: r.to_name, email: r.to_email },
           subject: r.subject,
           body: r.body,
+          buttons: ((r.buttons ?? []) as TemplateButton[]).map((b, i) => ({
+            label: b.label,
+            href: r.link_base ? clickLink(r.link_base, r.id, i) : b.url,
+          })),
           attachments: files.map((f) => ({ filename: f.filename, mime: f.mime, data: Buffer.from(f.data) })),
         });
         await this.db.query(
@@ -426,6 +502,169 @@ export class EmailStore {
     }
     return sent;
   }
+
+  // ---------- Clicks ----------
+
+  /**
+   * Someone clicked button n in an email: writes it down (unless it was a link checker, see isBot) and returns
+   * where the button goes, or null for an unknown email or button.
+   */
+  async recordClick(outboxId: string, n: number, userAgent: string): Promise<string | null> {
+    const [r] = await this.db.query<{ url: string | null }>("select buttons -> $2::int ->> 'url' as url from email_outbox where id = $1", [
+      outboxId,
+      n,
+    ]);
+    if (!r?.url) return null;
+    if (!isBot(userAgent))
+      await this.db.query("insert into email_clicks (outbox_id, button, user_agent) values ($1, $2, $3)", [
+        outboxId,
+        n,
+        userAgent.slice(0, 300) || null,
+      ]);
+    return r.url;
+  }
+
+  /** Every template email of the user's together: totals, the last 14 days, top buttons and the latest clicks. */
+  async overallReport(userId: string, tz: string): Promise<OverallReport> {
+    const [totals] = await this.db.query(
+      `select count(*) filter (where status = 'sent')::int as sent,
+         count(*) filter (where status = 'sent' and jsonb_array_length(coalesce(buttons, '[]')) > 0)::int as with_buttons,
+         (select count(*)::int from email_clicks c join email_outbox o on o.id = c.outbox_id where o.user_id = $1) as clicks,
+         (select count(distinct o.card_id)::int from email_clicks c join email_outbox o on o.id = c.outbox_id where o.user_id = $1)
+           as clicked_by
+       from email_outbox where user_id = $1`,
+      [userId],
+    );
+    const days = await this.db.query(
+      `with d as (select generate_series((now() at time zone $2)::date - 13, (now() at time zone $2)::date, '1 day')::date as day)
+       select to_char(d.day, 'YYYY-MM-DD') as day,
+         (select count(*)::int from email_outbox o where o.user_id = $1 and o.status = 'sent'
+            and (o.sent_at at time zone $2)::date = d.day) as sent,
+         (select count(*)::int from email_clicks c join email_outbox o on o.id = c.outbox_id
+            where o.user_id = $1 and (c.clicked_at at time zone $2)::date = d.day) as clicks
+       from d order by d.day`,
+      [userId, tz],
+    );
+    const top = await this.db.query(
+      `select o.buttons -> c.button ->> 'label' as label, t.title as template, count(*)::int as clicks,
+         count(distinct o.card_id)::int as people
+       from email_clicks c join email_outbox o on o.id = c.outbox_id left join email_templates t on t.id = o.template_id
+       where o.user_id = $1 group by label, t.title order by clicks desc limit 5`,
+      [userId],
+    );
+    // Each email under its card's event (as the card is now). Clicks are counted per email first, so the join to
+    // the card doesn't multiply them.
+    const events = await this.db.query(
+      `with e as (
+         select nullif(trim(c.record ->> 'Event'), '') as event, o.card_id, o.status,
+           jsonb_array_length(coalesce(o.buttons, '[]')) > 0 as has_buttons,
+           (select count(*)::int from email_clicks k where k.outbox_id = o.id) as clicks
+         from email_outbox o left join cards c on c.id = o.card_id
+         where o.user_id = $1)
+       select event, count(*) filter (where status = 'sent')::int as sent,
+         count(*) filter (where status = 'sent' and has_buttons)::int as with_buttons,
+         coalesce(sum(clicks), 0)::int as clicks,
+         count(distinct card_id) filter (where clicks > 0)::int as clicked_by
+       from e group by event
+       having count(*) filter (where status = 'sent') > 0 or sum(clicks) > 0
+       order by clicks desc, sent desc, event nulls last`,
+      [userId],
+    );
+    const recent = await this.db.query(
+      `select o.card_id, o.to_name, o.to_email, o.buttons -> c.button ->> 'label' as label, t.title as template, c.clicked_at
+       from email_clicks c join email_outbox o on o.id = c.outbox_id left join email_templates t on t.id = o.template_id
+       where o.user_id = $1 order by c.clicked_at desc limit 20`,
+      [userId],
+    );
+    return {
+      sent: totals.sent,
+      sentWithButtons: totals.with_buttons,
+      clicks: totals.clicks,
+      clickedBy: totals.clicked_by,
+      days: days.map((d) => ({ day: d.day, sent: d.sent, clicks: d.clicks })),
+      events: events.map((e) => ({
+        event: e.event,
+        sent: e.sent,
+        sentWithButtons: e.with_buttons,
+        clicks: e.clicks,
+        clickedBy: e.clicked_by,
+      })),
+      topButtons: top.map((b) => ({ label: b.label ?? "Button", template: b.template, clicks: b.clicks, people: b.people })),
+      recent: recent.map((r) => ({
+        cardId: r.card_id,
+        name: r.to_name,
+        email: r.to_email,
+        label: r.label ?? "Button",
+        template: r.template,
+        at: iso(r.clicked_at),
+      })),
+    };
+  }
+
+  /** The clicks report: every template of the user's, with its emails sent and its buttons' clicks. */
+  async clickReport(userId: string): Promise<ClickReport[]> {
+    const templates = await this.db.query(
+      `select t.id, t.title, t.buttons,
+         (select count(*)::int from email_outbox o where o.template_id = t.id and o.status = 'sent') as sent
+       from email_templates t where t.user_id = $1 order by t.created`,
+      [userId],
+    );
+    const clicks = await this.db.query(
+      `select o.template_id, o.card_id, o.to_name, o.to_email, c.button, o.buttons -> c.button ->> 'label' as label,
+         o.buttons -> c.button ->> 'url' as url, count(*)::int as clicks, max(c.clicked_at) as last
+       from email_clicks c join email_outbox o on o.id = c.outbox_id
+       where o.user_id = $1 and o.template_id is not null
+       group by o.template_id, o.card_id, o.to_name, o.to_email, c.button, label, url`,
+      [userId],
+    );
+    return templates.map((t) => {
+      const mine = clicks.filter((c) => c.template_id === t.id);
+      // The template's buttons now, then any older ones (renamed or removed since) that were clicked.
+      const buttons = new Map<string, ClickReport["buttons"][number] & { cards: Set<string> }>();
+      for (const b of (t.buttons ?? []) as TemplateButton[]) buttons.set(b.label, { ...b, clicks: 0, people: 0, cards: new Set() });
+      const people = new Map<string, ClickReport["people"][number]>();
+      for (const c of mine) {
+        const label = c.label ?? `Button ${c.button + 1}`;
+        const last = iso(c.last);
+        const b = buttons.get(label) ?? { label, url: c.url ?? "", clicks: 0, people: 0, cards: new Set<string>() };
+        b.clicks += c.clicks;
+        b.cards.add(c.card_id);
+        buttons.set(label, b);
+        const p: ClickReport["people"][number] = people.get(c.card_id) ?? {
+          cardId: c.card_id,
+          name: c.to_name,
+          email: c.to_email,
+          clicks: 0,
+          last,
+          buttons: [],
+        };
+        p.clicks += c.clicks;
+        if (last > p.last) p.last = last;
+        const pb = p.buttons.find((x) => x.label === label);
+        if (pb) {
+          pb.clicks += c.clicks;
+          if (last > pb.last) pb.last = last;
+        } else p.buttons.push({ label, clicks: c.clicks, last });
+        people.set(c.card_id, p);
+      }
+      return {
+        templateId: t.id,
+        title: t.title,
+        sent: t.sent,
+        clickedBy: people.size,
+        buttons: [...buttons.values()].map(({ cards, ...b }) => ({ ...b, people: cards.size })),
+        people: [...people.values()].sort((a, b) => b.last.localeCompare(a.last)),
+      };
+    });
+  }
+}
+
+/**
+ * Mail servers and chat apps open links to check or preview them; those aren't people clicking. They say so in
+ * their user agent (and plain HTTP tools have no browser one).
+ */
+export function isBot(userAgent: string): boolean {
+  return !userAgent || /bot|crawl|spider|preview|scanner|safelinks|proofpoint|mimecast|barracuda|curl|wget|python|java\/|go-http|headless/i.test(userAgent);
 }
 
 // ---------- Gmail API ----------
@@ -514,6 +753,8 @@ type Mail = {
   to: { name: string | null; email: string };
   subject: string;
   body: string;
+  /** Buttons under the text: what they say and the link (tracked) they open. */
+  buttons?: { label: string; href: string }[];
   attachments: { filename: string; mime: string; data: Buffer }[];
 };
 
@@ -527,11 +768,24 @@ function address(name: string | null, email: string): string {
 }
 const wrap76 = (b64: string) => b64.replace(/.{76}/g, "$&\r\n");
 const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-/** The body as simple HTML: paragraphs, line breaks and clickable links. */
-const toHtml = (text: string) =>
+/** The body as simple HTML: paragraphs, line breaks and clickable links, then the buttons (tables, for Outlook). */
+const toHtml = (text: string, buttons: { label: string; href: string }[] = []) =>
   `<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.5;color:#1f1f1f">${escapeHtml(text)
     .replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1">$1</a>')
-    .replace(/\r?\n/g, "<br>")}</div>`;
+    .replace(/\r?\n/g, "<br>")}</div>` +
+  (buttons.length
+    ? `<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin-top:18px"><tr>${buttons
+        .map(
+          (b) =>
+            `<td style="padding:0 8px 8px 0"><a href="${escapeHtml(b.href).replace(/"/g, "&quot;")}" target="_blank" ` +
+            `style="display:inline-block;background:#2563eb;color:#ffffff;font-family:Arial,sans-serif;font-size:14px;` +
+            `font-weight:bold;text-decoration:none;padding:11px 20px;border-radius:8px">${escapeHtml(b.label)}</a></td>`,
+        )
+        .join("")}</tr></table>`
+    : "");
+/** The plain-text part: the text, then each button as "Label: link". */
+const toText = (text: string, buttons: { label: string; href: string }[] = []) =>
+  buttons.length ? `${text}\n\n${buttons.map((b) => `${b.label}: ${b.href}`).join("\n")}` : text;
 
 export function buildMime(m: Mail): string {
   const mixed = `nokard-mixed-${Math.random().toString(36).slice(2)}`;
@@ -550,12 +804,12 @@ export function buildMime(m: Mail): string {
     "Content-Type: text/plain; charset=UTF-8",
     "Content-Transfer-Encoding: base64",
     "",
-    wrap76(Buffer.from(m.body).toString("base64")),
+    wrap76(Buffer.from(toText(m.body, m.buttons)).toString("base64")),
     `--${alt}`,
     "Content-Type: text/html; charset=UTF-8",
     "Content-Transfer-Encoding: base64",
     "",
-    wrap76(Buffer.from(toHtml(m.body)).toString("base64")),
+    wrap76(Buffer.from(toHtml(m.body, m.buttons)).toString("base64")),
     `--${alt}--`,
   ];
   for (const a of m.attachments) {

@@ -299,6 +299,27 @@ export const MIGRATIONS: string[] = [
   update email_outbox o set from_email = g.email from gmail_accounts g
    where g.user_id = o.user_id and o.status = 'sent' and o.error is null;
   `,
+  // 15: "manual" templates: never sent on their own, only when the user sends one (chat or contact page).
+  `
+  alter table email_templates drop constraint if exists email_templates_mode_check;
+  alter table email_templates add constraint email_templates_mode_check check (mode in ('auto', 'scheduled', 'manual'));
+  `,
+  // 16: buttons in template emails ({label, url}, up to 3) and who clicked them. Each email keeps its buttons as they
+  // were sent and the server address its links point to (link_base); a click goes to /email/click/<email>/<n>, is
+  // written to email_clicks, and the person is sent on to the button's link.
+  `
+  alter table email_templates add column buttons jsonb not null default '[]';
+  alter table email_outbox add column buttons jsonb;
+  alter table email_outbox add column link_base text;
+  create table email_clicks (
+    id uuid primary key default gen_random_uuid(),
+    outbox_id uuid not null references email_outbox (id) on delete cascade,
+    button integer not null,
+    clicked_at timestamptz not null default now(),
+    user_agent text
+  );
+  create index email_clicks_outbox on email_clicks (outbox_id, button);
+  `,
 ];
 
 /** Applies the migrations that haven't run yet. Safe if two servers start at once (advisory lock). */
@@ -335,8 +356,16 @@ export function withMigrations(raw: Db): Db {
   };
 }
 
-/** A connection pool to DATABASE_URL. Nothing connects until the first query. */
+/** A connection pool to DATABASE_URL, with the tables brought up to date on the first query. */
 export function postgres(url: string): Db {
+  return withMigrations(postgresPool(url));
+}
+
+/**
+ * The bare connection pool (no migrations). The server keeps one across dev reloads; it wraps it in
+ * withMigrations again each time this file changes, so new migrations run without a restart.
+ */
+export function postgresPool(url: string): Db {
   let pool: pg.Pool | null = null;
   const get = () => {
     if (!url) throw new Error("DATABASE_URL is not set in web/.env (e.g. postgres://user:password@localhost:5432/nocard).");
@@ -347,7 +376,7 @@ export function postgres(url: string): Db {
     }
     return pool;
   };
-  return withMigrations({
+  return {
     async query(text, params) {
       return (await get().query(text, params as unknown[])).rows;
     },
@@ -369,7 +398,7 @@ export function postgres(url: string): Db {
       await pool?.end();
       pool = null;
     },
-  });
+  };
 }
 
 /** Postgres returns timestamps as Date; the app passes ISO strings around. */

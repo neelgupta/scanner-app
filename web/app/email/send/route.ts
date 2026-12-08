@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { HttpError, deps, json, readJson, requireUser, route } from "@/lib/http";
+import { HttpError, deps, json, publicOrigin, readJson, requireUser, route } from "@/lib/http";
 
 const SendIn = z.object({ cardId: z.string().uuid(), templateId: z.string().uuid() });
 
@@ -17,7 +17,7 @@ export const POST = route(async (req) => {
   ]);
   if (!card) throw new HttpError(404, "This card isn't on the server.");
   if (!template) throw new HttpError(404, "That template was deleted.");
-  const email = await deps.email.sendNow(user, card, template);
+  const email = await deps.email.sendNow(user, card, template, publicOrigin(req));
   if (!email) throw new HttpError(400, "This card has no email address.");
   return json({ email }, 201);
 });

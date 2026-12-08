@@ -97,13 +97,21 @@ class _EmailDetails extends StatelessWidget {
             if (e.status == 'pending' && e.sendAt.isAfter(DateTime.now()))
               row('Goes out', '${longDate(e.sendAt)}, ${_clock(e.sendAt)}'),
             if (e.attachments.isNotEmpty) row('Files', e.attachments.join('\n')),
+            if (e.buttons.isNotEmpty)
+              row(
+                'Buttons',
+                [
+                  for (final b in e.buttons)
+                    '${b.label}: ${b.clicks == 0 ? 'not clicked' : b.clicks == 1 ? 'clicked once' : 'clicked ${b.clicks} times'}',
+                ].join('\n'),
+              ),
             const SizedBox(height: 12),
             Row(
               children: [
                 Expanded(child: Text('Message', style: theme.textTheme.titleSmall)),
                 TextButton.icon(
                   onPressed: () async {
-                    await Clipboard.setData(ClipboardData(text: '${e.subject}\n\n${e.body}'));
+                    await Clipboard.setData(ClipboardData(text: '${e.subject}\n\n${e.bodyWithButtons}'));
                     if (context.mounted) snack(context, 'Email copied.');
                   },
                   icon: const Icon(Icons.copy_rounded, size: 18),

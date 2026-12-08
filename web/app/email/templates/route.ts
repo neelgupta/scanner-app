@@ -1,4 +1,4 @@
-import { MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES, MAX_TEMPLATES, VARIABLES } from "@/lib/email";
+import { MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES, MAX_BUTTONS, MAX_TEMPLATES, VARIABLES } from "@/lib/email";
 import { parseTemplate } from "@/lib/emailInput";
 import { HttpError, deps, json, readJson, requireUser, route } from "@/lib/http";
 import { config } from "@/lib/config";
@@ -18,7 +18,7 @@ export const GET = route(async (req) => {
     gmail,
     gmailAvailable: !!(config.google.webClientId && config.google.clientSecret),
     waitingForGmail: outbox.filter((o) => o.status === "waiting_gmail").length,
-    limits: { templates: MAX_TEMPLATES, attachments: MAX_ATTACHMENTS, attachmentBytes: MAX_ATTACHMENT_BYTES },
+    limits: { templates: MAX_TEMPLATES, attachments: MAX_ATTACHMENTS, attachmentBytes: MAX_ATTACHMENT_BYTES, buttons: MAX_BUTTONS },
     variables: VARIABLES,
   });
 });

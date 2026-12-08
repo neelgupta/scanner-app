@@ -1,5 +1,5 @@
 import { RecordIn, validCardId } from "@/lib/cards";
-import { HttpError, deps, json, requireUser, route } from "@/lib/http";
+import { HttpError, deps, json, publicOrigin, requireUser, route } from "@/lib/http";
 import { InvalidImageError, normalizeImage } from "@/lib/imaging";
 
 export const dynamic = "force-dynamic";
@@ -61,7 +61,7 @@ export const POST = route(async (req) => {
   // The user's email template for this card (its event), sent from their Gmail now or at the template's time.
   let email = null;
   try {
-    email = await deps.email.queueForCard(user, card);
+    email = await deps.email.queueForCard(user, card, publicOrigin(req));
   } catch (e) {
     console.warn(`Email template for card ${card.id}: ${(e as Error).message}`);
   }
