@@ -28,8 +28,22 @@ export const CardDataInput = CardData.partial().transform((d) => {
     const v = (d as Record<string, unknown>)[key];
     out[key] = v ?? (field instanceof z.ZodArray ? [] : null);
   }
+  // The same email or phone read twice (front and back, or printed twice): kept once.
+  out.emails = uniqueBy(out.emails as string[], (e) => e.trim().toLowerCase());
+  out.phones = uniqueBy(out.phones as string[], (p) => p.replace(/\D/g, "").slice(-10) || p.trim());
   return out as CardData;
 });
+
+/** The first of each value with the same key, in order. */
+function uniqueBy(values: string[], key: (v: string) => string): string[] {
+  const seen = new Set<string>();
+  return values.filter((v) => {
+    const k = key(v);
+    if (!k || seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
 
 export const RecordIn = z.object({
   image_id: z.string().regex(/^[0-9a-f]{32}$/, "Invalid image_id").nullish(),

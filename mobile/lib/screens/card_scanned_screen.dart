@@ -141,7 +141,8 @@ class _CardScannedScreenState extends State<CardScannedScreen> {
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (_) => _EditDetailsSheet(fields: _fields),
+      // SafeArea: its buttons stay above the phone's navigation bar.
+      builder: (_) => SafeArea(child: _EditDetailsSheet(fields: _fields)),
     );
     if (updated != null) setState(() => _fields = updated);
   }
@@ -231,7 +232,7 @@ class _CardScannedScreenState extends State<CardScannedScreen> {
               ),
               Expanded(
                 child: ListView(
-                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+                  padding: withNavBar(context, const EdgeInsets.fromLTRB(20, 8, 20, 16)),
                   children: [
                     Panel(
                       child: Column(
@@ -628,7 +629,7 @@ class _EditDetailsSheetState extends State<_EditDetailsSheet> {
             const Text('Edit details', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
             Expanded(
               child: ListView(
-                padding: const EdgeInsets.all(20),
+                padding: withNavBar(context, const EdgeInsets.all(20)),
                 children: [
                   for (final d in formFields) ...[
                     TextField(

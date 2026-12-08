@@ -13,6 +13,11 @@ Future<T?> openPage<T>(BuildContext context, Widget page) {
   return Navigator.of(context).push<T>(MaterialPageRoute(builder: (_) => AppScope(state: state, child: page)));
 }
 
+/// A page's scroll padding plus the phone's navigation bar (gesture bar or ◀ ● ■ buttons) at the bottom. A list with
+/// its own padding doesn't add it by itself, so its last rows would end up behind the bar.
+EdgeInsets withNavBar(BuildContext context, EdgeInsets padding) =>
+    padding.copyWith(bottom: padding.bottom + MediaQuery.paddingOf(context).bottom);
+
 enum Toast { success, error, info }
 
 /// Worked out from the wording when not given: "Couldn't …" is an error; saved / deleted / copied / … is a success.

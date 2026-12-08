@@ -49,7 +49,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Server settings')),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: withNavBar(context, const EdgeInsets.all(16)),
         children: [
           TextField(
             controller: _url,

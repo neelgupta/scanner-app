@@ -22,8 +22,11 @@ import 'purchase_history_screen.dart';
 typedef GoToTab = void Function(int tab, {String? filter, bool focusSearch});
 
 class HomeTab extends StatelessWidget {
-  const HomeTab({super.key, required this.onGo});
+  const HomeTab({super.key, required this.onGo, required this.onScan});
   final GoToTab onGo;
+
+  /// "Scan a card": opens the Chat with the camera.
+  final VoidCallback onScan;
 
   @override
   Widget build(BuildContext context) {
@@ -73,12 +76,7 @@ class HomeTab extends StatelessWidget {
           ),
           const SizedBox(height: 16),
           _Hero(
-            onScan: () async {
-              // The scanner can ask to go on to Contacts or Chat ("See in Chat" while cards are being read).
-              final next = await openScanner(context);
-              if (next == 'contacts') onGo(1);
-              if (next == 'chat') onGo(4);
-            },
+            onScan: onScan,
             onQr: () => openPage(context, const MyCardScreen()),
           ),
           if (s.plan != null) _PlanStrip(plan: s.plan!),
@@ -90,7 +88,7 @@ class HomeTab extends StatelessWidget {
           else ...[
             if (!s.connected)
               const Padding(padding: EdgeInsets.only(top: 16), child: ConnectGooglePanel())
-            else if (s.unsynced.isNotEmpty)
+            else if (s.toSync > 0)
               const Padding(padding: EdgeInsets.only(top: 16), child: SyncBanner()),
             const SizedBox(height: 16),
             Row(
@@ -438,7 +436,10 @@ class _PriorityRow extends StatelessWidget {
 
 /// Shown until the user connects their Google account (where cards are saved).
 class ConnectGooglePanel extends StatefulWidget {
-  const ConnectGooglePanel({super.key});
+  const ConnectGooglePanel({super.key, this.collapsible = false});
+
+  /// Chat: only the title and the button; the explanation opens when the title is tapped.
+  final bool collapsible;
 
   @override
   State<ConnectGooglePanel> createState() => _ConnectGooglePanelState();
@@ -446,6 +447,7 @@ class ConnectGooglePanel extends StatefulWidget {
 
 class _ConnectGooglePanelState extends State<ConnectGooglePanel> {
   bool _busy = false;
+  bool _open = false;
 
   Future<void> _connect() async {
     final s = AppScope.read(context);
@@ -457,7 +459,7 @@ class _ConnectGooglePanelState extends State<ConnectGooglePanel> {
         snack(
           context,
           waiting > 0
-              ? 'Connected $email. Syncing your ${waiting == 1 ? 'card' : '$waiting cards'} to "$sheetName"…'
+              ? 'Connected $email.'
               : 'Connected $email. Cards are saved to "$sheetName" in your Google Drive.',
         );
       }
@@ -476,35 +478,60 @@ class _ConnectGooglePanelState extends State<ConnectGooglePanel> {
 
   @override
   Widget build(BuildContext context) {
+    final s = AppScope.of(context);
+    final collapsed = widget.collapsible && !_open;
+    final title = Row(
+      children: [
+        const Icon(Icons.add_to_drive_outlined, color: AppColors.primary),
+        const SizedBox(width: 8),
+        const Expanded(
+          child: Text('Connect Google Drive', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+        ),
+        if (widget.collapsible)
+          AnimatedRotation(
+            turns: _open ? 0.5 : 0,
+            duration: const Duration(milliseconds: 200),
+            child: const Icon(Icons.keyboard_arrow_down_rounded, color: AppColors.primary),
+          ),
+      ],
+    );
     return Panel(
       color: AppColors.primarySoft,
+      padding: widget.collapsible ? const EdgeInsets.fromLTRB(16, 12, 16, 14) : const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Row(
-            children: [
-              Icon(Icons.add_to_drive_outlined, color: AppColors.primary),
-              SizedBox(width: 8),
-              Text('Connect Google Drive', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
-            ],
-          ),
-          const SizedBox(height: 8),
-          if (AppScope.of(context).driveNotice != null) ...[
-            Text(
-              AppScope.of(context).driveNotice!,
-              style: TextStyle(color: redTone.strong, fontWeight: FontWeight.w600),
-            ),
+          // Collapsible (Chat): tap the title to show or hide the explanation.
+          widget.collapsible
+              ? InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () => setState(() => _open = !_open),
+                  child: Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: title),
+                )
+              : title,
+          // Why Drive was disconnected: always shown.
+          if (s.driveNotice != null) ...[
             const SizedBox(height: 8),
+            Text(s.driveNotice!, style: TextStyle(color: redTone.strong, fontWeight: FontWeight.w600)),
           ],
-          Text(
-            AppScope.of(context).unsynced.isEmpty
-                ? 'Your cards are saved to a "Card Scanner" sheet in your own Google Drive. '
-                    'NoKard can only see the files it creates.'
-                : '${AppScope.of(context).unsynced.length} saved ${AppScope.of(context).unsynced.length == 1 ? 'card isn\'t' : 'cards aren\'t'} '
-                    'in your Google Sheet yet. Connect Google Drive and they sync automatically. '
-                    'NoKard can only see the files it creates.',
+          AnimatedSize(
+            duration: const Duration(milliseconds: 200),
+            alignment: Alignment.topCenter,
+            child: collapsed
+                ? const SizedBox(width: double.infinity)
+                : Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      s.unsynced.isEmpty
+                          ? 'Your cards are saved to a "$sheetName" sheet in your own Google Drive. '
+                              'NoKard can only see the files it creates.'
+                          : '${s.unsynced.length} saved ${s.unsynced.length == 1 ? 'card isn\'t' : 'cards aren\'t'} '
+                              'in your Google Sheet yet. Connect Google Drive and you can choose to sync them. '
+                              'NoKard can only see the files it creates.',
+                    ),
+                  ),
           ),
-          const SizedBox(height: 14),
+          SizedBox(height: collapsed ? 10 : 14),
           GoogleButton(label: 'Connect Google Drive', onPressed: _connect, busy: _busy),
         ],
       ),
@@ -512,28 +539,61 @@ class _ConnectGooglePanelState extends State<ConnectGooglePanel> {
   }
 }
 
+/// Puts the cards not in the Sheet yet into it, with a message when done or when it fails.
+Future<void> syncCards(BuildContext context, AppState s) async {
+  try {
+    final n = await s.syncToDrive();
+    if (context.mounted && n > 0) snack(context, 'Synced ${n == 1 ? '1 card' : '$n cards'} to your Google Sheet.');
+  } on GoogleNotConnected catch (e) {
+    if (context.mounted) showError(context, "Couldn't sync", e.message);
+  } on GoogleApiException catch (e) {
+    if (context.mounted) showError(context, "Couldn't sync", e.message);
+  } on ApiException catch (e) {
+    if (context.mounted) showError(context, "Couldn't sync", e.message);
+  }
+}
+
+/// Google Drive connected and cards saved before it aren't in the Sheet: asks whether to sync them. Not now: they
+/// stay in NoKard only (not asked again; "Sync now" on Home or in the Chat still syncs them).
+Future<void> askToSync(BuildContext context, AppState s) async {
+  final n = s.unsynced.length;
+  final deleted = s.sheetDeletes;
+  if (n + deleted == 0) return;
+  final names = s.unsynced.take(3).map((c) => c.title).join(', ');
+  final cards = n == 0
+      ? ''
+      : '$names${n > 3 ? ' and ${n - 3} more' : ''} ${n == 1 ? 'was' : 'were'} saved or changed while Google Drive '
+          "wasn't connected. ";
+  final removed = deleted == 0
+      ? ''
+      : '${deleted == 1 ? '1 card was' : '$deleted cards were'} deleted then; ${deleted == 1 ? 'it' : 'they'}'
+          ' will be removed from the Sheet. ';
+  final ok = await confirm(
+    context,
+    icon: Icons.cloud_upload_outlined,
+    title: 'Sync ${n + deleted == 1 ? 'this card' : '${n + deleted} cards'} to Google Drive?',
+    message: '$cards$removed'
+        'Update "$sheetName" in your Google Drive now?\n\n'
+        'Not now: your Sheet stays as it is. You can sync any time with "Sync now".',
+    confirmLabel: 'Sync',
+    cancelLabel: 'Not now',
+  );
+  if (!context.mounted) return;
+  if (!ok) {
+    await s.declineSync();
+    return;
+  }
+  await syncCards(context, s);
+}
+
 /// "3 cards not synced to Google Drive" with Sync now (Drive connected, but some cards aren't in the Sheet yet).
 class SyncBanner extends StatelessWidget {
   const SyncBanner({super.key});
 
-  Future<void> _sync(BuildContext context) async {
-    final s = AppScope.read(context);
-    try {
-      final n = await s.syncToDrive();
-      if (context.mounted && n > 0) snack(context, 'Synced ${n == 1 ? '1 card' : '$n cards'} to your Google Sheet.');
-    } on GoogleNotConnected catch (e) {
-      if (context.mounted) showError(context, "Couldn't sync", e.message);
-    } on GoogleApiException catch (e) {
-      if (context.mounted) showError(context, "Couldn't sync", e.message);
-    } on ApiException catch (e) {
-      if (context.mounted) showError(context, "Couldn't sync", e.message);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
-    final n = s.unsynced.length;
+    final n = s.toSync;
     return Panel(
       color: amberTone.soft,
       child: Row(
@@ -550,7 +610,9 @@ class SyncBanner extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           FilledButton(
-            onPressed: s.syncing ? null : () => _sync(context),
+            // The app's buttons are full width by default: in a row it must size to its label.
+            style: FilledButton.styleFrom(minimumSize: const Size(0, 44), padding: const EdgeInsets.symmetric(horizontal: 16)),
+            onPressed: s.syncing ? null : () => syncCards(context, s),
             child: s.syncing
                 ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2.5))
                 : const Text('Sync now'),

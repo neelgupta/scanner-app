@@ -16,13 +16,14 @@ import 'home_tab.dart';
 // import 'insights_tab.dart';
 import 'plans_screen.dart';
 
-/// The logged-in app: four tabs and the scan button in the middle of the bottom bar.
+/// The logged-in app: opens on Chat; four tabs and the scan button (camera in the Chat) in the bottom bar.
 class ShellScreen extends StatefulWidget {
-  const ShellScreen({super.key, required this.session, this.state, this.initialTab = 0});
+  const ShellScreen({super.key, required this.session, this.state, this.initialTab = 4});
   final Session session;
 
   /// Tests and previews pass a ready-made state (otherwise it is created and started here).
   final AppState? state;
+  /// The tab the app opens on: Chat (4).
   final int initialTab;
 
   @override
@@ -33,6 +34,29 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
   late final AppState _state = widget.state ?? AppState(widget.session);
   late int _tab = widget.initialTab;
   final _contactsKey = GlobalKey<ContactsTabState>();
+
+  /// Every scan button: the camera straight away. The Chat is opened behind the camera while it's open (unseen), so
+  /// confirming a photo lands in the Chat at once: preparing the photo takes a few seconds after the camera closes.
+  /// Closing the camera without a photo goes back to where you were.
+  Future<void> _scan(BuildContext context) async {
+    if (!await ensureCanScan(context) || !mounted) return;
+    final from = _tab;
+    var closed = false;
+    final photo = takeCardPhoto();
+    // The camera is on screen now: switch underneath it (not if it was already closed).
+    Future.delayed(const Duration(milliseconds: 400), () {
+      if (mounted && !closed) _go(4);
+    });
+    final taken = await photo;
+    closed = true;
+    if (!mounted) return;
+    if (taken == null) {
+      _go(from);
+      return;
+    }
+    if (_tab != 4) _go(4);
+    await _state.queue.add([taken.path]);
+  }
   StreamSubscription<void>? _reminders;
 
   @override
@@ -43,14 +67,31 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
       WidgetsBinding.instance.addObserver(this);
       _checkLogin();
     }
+    // Cards not in the Sheet yet (Drive just connected, or saved while it wasn't): ask before syncing them.
+    _state.addListener(_maybeAskToSync);
     // Tapping a "follow-ups ready to send" reminder opens the Follow-ups tab.
     _reminders = FollowUpScheduler.instance.opened.stream.listen((_) {
       if (mounted) _go(2);
     });
   }
 
+  bool _askingToSync = false;
+
+  void _maybeAskToSync() {
+    if (_askingToSync || !_state.shouldAskToSync) return;
+    _askingToSync = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      try {
+        if (mounted && _state.shouldAskToSync) await askToSync(context, _state);
+      } finally {
+        _askingToSync = false;
+      }
+    });
+  }
+
   @override
   void dispose() {
+    _state.removeListener(_maybeAskToSync);
     WidgetsBinding.instance.removeObserver(this);
     _reminders?.cancel();
     if (widget.state == null) _state.dispose();
@@ -106,7 +147,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
               child: IndexedStack(
                 index: _tab,
                 children: [
-                  HomeTab(onGo: _go),
+                  HomeTab(onGo: _go, onScan: () => _scan(context)),
                   ContactsTab(key: _contactsKey),
                   const FollowUpsTab(),
                   // InsightsTab(onGo: _go),
@@ -121,11 +162,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
                 : _BottomBar(
                     current: _tab,
                     onTab: (i) => _go(i),
-                    onScan: () async {
-                      final result = await openScanner(context);
-                      if (result == 'contacts') _go(1);
-                      if (result == 'chat') _go(4);
-                    },
+                    onScan: () => _scan(context),
                   ),
           ),
         ),
@@ -133,6 +170,9 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
     );
   }
 }
+
+/// The raised scan button in the middle of the bottom bar: opens the Chat with the camera.
+const _showScan = true;
 
 class _BottomBar extends StatelessWidget {
   const _BottomBar({required this.current, required this.onTab, required this.onScan});
@@ -175,7 +215,7 @@ class _BottomBar extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
         child: SizedBox(
-          height: 84,
+          height: _showScan ? 84 : 70,
           child: Stack(
             clipBehavior: Clip.none,
             alignment: Alignment.bottomCenter,
@@ -192,7 +232,8 @@ class _BottomBar extends StatelessWidget {
                   children: [
                     item(0, Icons.home_outlined, Icons.home_rounded, 'Home'),
                     item(4, Icons.forum_outlined, Icons.forum_rounded, 'Chat'),
-                    // The scan button, raised above the bar, between Chat and Contacts (two tabs on each side).
+                    // The scan button (raised above the bar): the Chat with the camera. _showScan false hides it.
+                    if (_showScan)
                     SizedBox(
                       width: 66,
                       child: Center(

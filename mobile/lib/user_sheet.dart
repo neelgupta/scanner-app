@@ -22,8 +22,15 @@ class GoogleApiException implements Exception {
 /// Returns a Google access token. `forceRefresh` asks for a new one after a 401.
 typedef TokenProvider = Future<String> Function({bool forceRefresh});
 
-const sheetName = 'Card Scanner';
-const photoFolderName = 'Card Scanner Photos';
+const sheetName = 'NoKard';
+const photoFolderName = 'NoKard Photos';
+
+/// The names before the app was called NoKard: a sheet or folder found with one is renamed.
+const _oldSheetName = 'Card Scanner';
+const _oldPhotoFolderName = 'Card Scanner Photos';
+
+/// Files already checked for their old name in this run of the app (one check per file).
+final _namesChecked = <String>{};
 const _folderMime = 'application/vnd.google-apps.folder';
 const _sheetMime = 'application/vnd.google-apps.spreadsheet';
 final _lastCol = columnLetter(columns.length - 1); // "X"
@@ -189,12 +196,27 @@ class UserSheet {
     return id;
   }
 
-  /// The user's sheet: remembered, found again by name, or created.
+  /// The user's sheet: remembered, found again by name (also its old name), or created.
   Future<String> sheetId() async {
     await _loadIds();
-    _sheetId ??= (_skipFind ? null : await _findOwn(sheetName, _sheetMime)) ?? await _createSheet();
+    _sheetId ??= (_skipFind ? null : await _findOwn(sheetName, _sheetMime) ?? await _findOwn(_oldSheetName, _sheetMime)) ??
+        await _createSheet();
     await _saveIds();
+    await _rename(_sheetId!, from: _oldSheetName, to: sheetName);
     return _sheetId!;
+  }
+
+  /// A sheet or folder made before the app was called NoKard gets the new name (once; best effort).
+  Future<void> _rename(String id, {required String from, required String to}) async {
+    if (!_namesChecked.add(id)) return;
+    try {
+      final file = await _call('GET', 'https://www.googleapis.com/drive/v3/files/$id?fields=name') as Map;
+      if (file['name'] == from) {
+        await _call('PATCH', 'https://www.googleapis.com/drive/v3/files/$id?fields=id', json: {'name': to});
+      }
+    } on GoogleApiException {
+      // Keeps the old name; everything works the same.
+    }
   }
 
   Future<String> sheetUrl() async => 'https://docs.google.com/spreadsheets/d/${await sheetId()}/edit';
@@ -264,10 +286,13 @@ class UserSheet {
 
   Future<String> _photoFolder() async {
     await _loadIds();
-    _folderId ??= (_skipFindFolder ? null : await _findOwn(photoFolderName, _folderMime)) ??
+    _folderId ??= (_skipFindFolder
+            ? null
+            : await _findOwn(photoFolderName, _folderMime) ?? await _findOwn(_oldPhotoFolderName, _folderMime)) ??
         ((await _call('POST', 'https://www.googleapis.com/drive/v3/files?fields=id',
                 json: {'name': photoFolderName, 'mimeType': _folderMime})) as Map)['id'] as String;
     await _saveIds();
+    await _rename(_folderId!, from: _oldPhotoFolderName, to: photoFolderName);
     return _folderId!;
   }
 
