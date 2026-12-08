@@ -6,7 +6,7 @@ import { AiUsageStore, setAiUsageSink } from "./aiUsage";
 import { BillingStore } from "./billing";
 import { CardStore } from "./cards";
 import { config } from "./config";
-import { type Db, postgres } from "./db";
+import { type Db, postgresPool, withMigrations } from "./db";
 import { draftFollowUp } from "./draft";
 import { planSearch } from "./search";
 import { EmailStore, ensureEmailWorker } from "./email";
@@ -17,9 +17,13 @@ import { readSessionInfo } from "./session";
 import { StatsStore } from "./stats";
 import { type UserRecord, UserStore } from "./users";
 
-/** One connection pool per server (kept across Next.js dev reloads so they don't pile up). */
-const g = globalThis as { __cardScannerDb?: Db };
-const db = (g.__cardScannerDb ??= postgres(config.databaseUrl));
+/**
+ * One connection pool per server (kept across Next.js dev reloads so they don't pile up). The migration check is
+ * made fresh on each reload: kept with the pool, it would remember the old migrations list, and new code would query
+ * columns that don't exist yet ("Something went wrong on the server") until a restart.
+ */
+const g = globalThis as { __cardScannerPool?: Db };
+const db = withMigrations((g.__cardScannerPool ??= postgresPool(config.databaseUrl)));
 
 /** What the routes use. Tests swap these for fakes. */
 export const deps = {

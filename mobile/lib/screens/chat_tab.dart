@@ -302,44 +302,11 @@ class ChatTabState extends State<ChatTab> {
 
   /// "Email" on a reply: pick one of the user's templates and send it to this person now.
   Future<void> _email(Contact c) async {
-    final api = EmailApi(AppScope.read(context).session);
-    EmailSetup setup;
-    try {
-      setup = await api.setup();
-    } catch (e) {
-      if (mounted) await showError(context, "Couldn't load your templates", e);
-      return;
-    }
-    if (!mounted) return;
-    final sent = _emails[c.cardId] ?? const <SentEmail>[];
-    final picked = await showModalBottomSheet<EmailTemplate>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (sheet) => _EmailSheet(contact: c, setup: setup, sent: sent),
-    );
-    if (picked == null || !mounted) return;
-    if (picked.id == null) {
-      // "Create a template" / "Connect Gmail": the Email templates page.
-      await openPage(context, const EmailTemplatesScreen());
-      return;
-    }
-    try {
-      final e = await api.sendNow(cardId: c.cardId!, templateId: picked.id!);
-      if (!mounted) return;
-      snack(
-        context,
-        e.status == 'waiting_gmail'
-            ? 'Saved. It goes to ${c.email} once you connect Gmail (Profile → Email templates).'
-            : 'Sending "${picked.title}" to ${c.email}…',
-        kind: e.status == 'waiting_gmail' ? Toast.info : Toast.success,
-      );
-      setState(() => (_emails[c.cardId!] ??= []).insert(0, e));
-      _emailPoll?.cancel();
-      _emailPoll = Timer(const Duration(seconds: 4), _loadEmails);
-    } catch (e) {
-      if (mounted) await showError(context, "Couldn't send the email", e);
-    }
+    final e = await sendTemplateEmail(context, c, sent: _emails[c.cardId] ?? const []);
+    if (e == null || !mounted) return;
+    setState(() => (_emails[c.cardId!] ??= []).insert(0, e));
+    _emailPoll?.cancel();
+    _emailPoll = Timer(const Duration(seconds: 4), _loadEmails);
   }
 
   String _photoId(Object target) => switch (target) {
@@ -1715,112 +1682,6 @@ class _EmailStatus extends StatelessWidget {
             Text('+${emails.length - 5} more: see them on the contact page',
                 style: const TextStyle(fontSize: 12, color: AppColors.muted)),
         ],
-      ),
-    );
-  }
-}
-
-/// "Email" on a reply: the user's templates to choose from, with which were already sent to this person.
-/// Pops the chosen template; a template without an id means "open Email templates" (create one, connect Gmail).
-class _EmailSheet extends StatelessWidget {
-  const _EmailSheet({required this.contact, required this.setup, required this.sent});
-  final Contact contact;
-  final EmailSetup setup;
-  final List<SentEmail> sent;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final c = contact;
-    final manage = EmailTemplate();
-    return SafeArea(
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.8),
-        child: ListView(
-          shrinkWrap: true,
-          padding: const EdgeInsets.fromLTRB(0, 0, 0, 12),
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
-              child: Text('Email ${c.title}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-              child: Text(
-                setup.gmail == null ? 'To ${c.email}' : 'To ${c.email} · from ${setup.gmail}',
-                style: theme.textTheme.bodySmall,
-              ),
-            ),
-            if (setup.gmail == null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: Panel(
-                  color: AppColors.hotSoft,
-                  padding: const EdgeInsets.all(12),
-                  onTap: () => Navigator.pop(context, manage),
-                  child: const Row(
-                    children: [
-                      Icon(Icons.mail_lock_outlined, color: AppColors.hot),
-                      SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          'Gmail isn\'t connected: the email waits until it is. Tap to connect.',
-                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            if (setup.templates.isEmpty)
-              ListTile(
-                leading: const Icon(Icons.add_circle_outline_rounded, color: AppColors.primary),
-                title: const Text('Create a template'),
-                subtitle: const Text('Write it once, send it to anyone you meet'),
-                onTap: () => Navigator.pop(context, manage),
-              )
-            else ...[
-              for (final t in setup.templates)
-                Builder(builder: (context) {
-                  final before = sent.where((e) => e.templateId == t.id && e.status != 'cancelled').toList();
-                  final last = before.firstOrNull;
-                  return ListTile(
-                    leading: Icon(Icons.mail_outline_rounded, color: t.active ? AppColors.primary : AppColors.muted),
-                    title: Text(t.title, overflow: TextOverflow.ellipsis),
-                    subtitle: Text(
-                      [
-                        t.subject,
-                        if (last != null) emailState(last).$1,
-                        if (!t.active) 'Off (not sent automatically)',
-                      ].join(' · '),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    trailing: last != null && last.status == 'sent'
-                        ? const Icon(Icons.done_all_rounded, color: AppColors.good, size: 20)
-                        : const Icon(Icons.send_rounded, size: 20),
-                    onTap: () async {
-                      if (last != null) {
-                        final again = await confirm(
-                          context,
-                          title: 'Send "${t.title}" again?',
-                          message: '${c.title} already has this email (${emailState(last).$1.toLowerCase()}).',
-                          confirmLabel: 'Send again',
-                        );
-                        if (!again || !context.mounted) return;
-                      }
-                      Navigator.pop(context, t);
-                    },
-                  );
-                }),
-              ListTile(
-                leading: const Icon(Icons.tune_rounded),
-                title: const Text('Manage templates'),
-                onTap: () => Navigator.pop(context, manage),
-              ),
-            ],
-          ],
-        ),
       ),
     );
   }

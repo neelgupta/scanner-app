@@ -13,6 +13,7 @@ import '../theme.dart';
 import '../ui.dart';
 import '../voice_note.dart';
 import 'email_details.dart';
+import 'email_templates_screen.dart';
 import 'follow_up_screen.dart';
 
 /// One saved contact: quick actions, status, tags, note, the card photos and everything read from the card.
@@ -163,6 +164,16 @@ class _ContactScreenState extends State<ContactScreen> {
     } on PlatformException catch (e) {
       if (mounted) showError(context, "Couldn't open Contacts", e.message ?? e.code);
     }
+  }
+
+  /// "Send a template email": one of the user's templates, from their Gmail, now (e.g. a manual one).
+  Future<void> _sendTemplate() async {
+    final e = await sendTemplateEmail(context, _c, sent: _emails ?? const []);
+    if (e == null || !mounted) return;
+    setState(() => _emails = [e, ...?_emails]);
+    Future.delayed(const Duration(seconds: 4), () {
+      if (mounted) _loadEmails();
+    });
   }
 
   /// WhatsApp / Email: the AI writes the message (and email subject) from the contact's note, tags and event,
@@ -339,6 +350,14 @@ class _ContactScreenState extends State<ContactScreen> {
                       icon: const Icon(Icons.person_add_alt_1_outlined),
                       label: const Text('Save to phone contacts'),
                     ),
+                    if (_c.email != null && _c.cardId != null) ...[
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        onPressed: _sendTemplate,
+                        icon: const Icon(Icons.forward_to_inbox_rounded),
+                        label: const Text('Send a template email'),
+                      ),
+                    ],
                   ],
                 ),
               ),

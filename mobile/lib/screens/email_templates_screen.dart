@@ -7,14 +7,17 @@ import '../app_state.dart';
 import '../email_api.dart';
 import '../google_account.dart';
 import '../main.dart';
+import '../records.dart';
 import '../theme.dart';
 import '../ui.dart';
 import 'auth_layout.dart';
 import 'email_details.dart';
+import 'email_report_screen.dart';
 
 /// Profile → Email templates: up to 5 emails that go to the people whose cards you save, from your own Gmail.
 /// Each has a title, an on/off status, the event it's for (or all events), when it goes (right after the card is
-/// saved, or at a time of day), the subject and text with {{variables}}, and files to attach.
+/// saved, at a time of day, or only when you send it yourself), the subject and text with {{variables}}, buttons
+/// (clicks are counted: Clicks report) and files to attach.
 class EmailTemplatesScreen extends StatefulWidget {
   const EmailTemplatesScreen({super.key});
 
@@ -26,6 +29,12 @@ class _EmailTemplatesScreenState extends State<EmailTemplatesScreen> {
   EmailSetup? _setup;
   String? _error;
   bool _connecting = false;
+
+  /// Clicks per template (Clicks report), shown on each card. Empty if it couldn't be loaded.
+  Map<String, ClickReport> _clicks = {};
+
+  /// All template emails together (top of the list).
+  OverallReport? _overall;
 
   EmailApi get _api => EmailApi(AppScope.read(context).session);
 
@@ -39,6 +48,15 @@ class _EmailTemplatesScreenState extends State<EmailTemplatesScreen> {
     try {
       final s = await _api.setup();
       if (mounted) setState(() => (_setup = s, _error = null));
+      // The click counts are extra: the templates show without them (e.g. a server from before buttons).
+      final tz = (await FlutterTimezone.getLocalTimezone()).identifier;
+      final report = await _api.report(tz: tz).catchError((_) => (overall: null, templates: <ClickReport>[]));
+      if (mounted) {
+        setState(() {
+          _clicks = {for (final r in report.templates) r.templateId: r};
+          _overall = report.overall;
+        });
+      }
     } on SessionExpired catch (e) {
       if (mounted) await goToLogin(context, message: e.message);
     } on ApiException catch (e) {
@@ -101,6 +119,11 @@ class _EmailTemplatesScreenState extends State<EmailTemplatesScreen> {
         title: const Text('Email templates'),
         actions: [
           IconButton(
+            tooltip: 'Clicks report',
+            icon: const Icon(Icons.insights_rounded),
+            onPressed: () => openPage(context, const EmailReportScreen()),
+          ),
+          IconButton(
             tooltip: 'Sent emails',
             icon: const Icon(Icons.outbox_outlined),
             onPressed: () => openPage(context, const SentEmailsScreen()),
@@ -132,6 +155,10 @@ class _EmailTemplatesScreenState extends State<EmailTemplatesScreen> {
                 onPickAccount: () => _connectGmail(pick: true),
                 onDisconnect: _disconnectGmail,
               ),
+              if (_overall case final o?) ...[
+                const SizedBox(height: 14),
+                OverallStrip(overall: o, onTap: () => openPage(context, const EmailReportScreen())),
+              ],
               const SizedBox(height: 20),
               Row(
                 children: [
@@ -157,7 +184,15 @@ class _EmailTemplatesScreenState extends State<EmailTemplatesScreen> {
                   ),
                 )
               else
-                for (final t in setup.templates) ...[_TemplateCard(template: t, onTap: () => _open(t)), const SizedBox(height: 10)],
+                for (final t in setup.templates) ...[
+                  _TemplateCard(
+                    template: t,
+                    clicks: _clicks[t.id],
+                    onTap: () => _open(t),
+                    onClicks: () => openPage(context, EmailReportScreen(templateId: t.id)),
+                  ),
+                  const SizedBox(height: 10),
+                ],
               if (setup.templates.length >= setup.maxTemplates)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
@@ -300,9 +335,15 @@ String _timeLabel(String hhmm) {
 }
 
 class _TemplateCard extends StatelessWidget {
-  const _TemplateCard({required this.template, required this.onTap});
+  const _TemplateCard({required this.template, required this.onTap, this.clicks, required this.onClicks});
   final EmailTemplate template;
   final VoidCallback onTap;
+
+  /// Its emails sent and button clicks; null while loading or when unavailable.
+  final ClickReport? clicks;
+
+  /// Opens the Clicks report for this template.
+  final VoidCallback onClicks;
 
   @override
   Widget build(BuildContext context) {
@@ -346,11 +387,52 @@ class _TemplateCard extends StatelessWidget {
           fact(Icons.subject_rounded, t.subject),
           fact(Icons.event_outlined, t.event ?? 'All events'),
           fact(
-            t.auto ? Icons.bolt_rounded : Icons.schedule_rounded,
-            t.auto ? 'Sent right after you save the card' : 'Sent at ${_timeLabel(t.sendTime ?? '18:00')}',
+            t.manual ? Icons.touch_app_outlined : t.auto ? Icons.bolt_rounded : Icons.schedule_rounded,
+            t.manual
+                ? 'Sent only when you send it (Email in the chat or on a contact)'
+                : t.auto
+                    ? 'Sent right after you save the card'
+                    : 'Sent at ${_timeLabel(t.sendTime ?? '18:00')}',
           ),
+          if (t.buttons.isNotEmpty)
+            fact(Icons.smart_button_outlined, t.buttons.map((b) => b.label).join(' · ')),
           if (t.attachments.isNotEmpty)
             fact(Icons.attach_file_rounded, '${t.attachments.length} ${t.attachments.length == 1 ? 'file' : 'files'} attached'),
+          if (clicks case final c?) ...[
+            const SizedBox(height: 10),
+            // Sent and clicks at a glance; tap for who clicked what.
+            Material(
+              color: AppColors.primarySoft,
+              borderRadius: BorderRadius.circular(12),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: onClicks,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.insights_rounded, size: 18, color: AppColors.primary),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          [
+                            '${c.sent} sent',
+                            if (t.buttons.isNotEmpty || c.buttons.any((b) => b.clicks > 0)) ...[
+                              '${c.buttons.fold(0, (n, b) => n + b.clicks)} clicks',
+                              '${c.clickedBy} ${c.clickedBy == 1 ? 'person' : 'people'} clicked',
+                            ],
+                          ].join(' · '),
+                          style: const TextStyle(color: AppColors.primary, fontWeight: FontWeight.w700, fontSize: 13),
+                        ),
+                      ),
+                      const Text('View', style: TextStyle(color: AppColors.primary, fontWeight: FontWeight.w700, fontSize: 13)),
+                      const Icon(Icons.chevron_right_rounded, size: 18, color: AppColors.primary),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -399,10 +481,17 @@ class _TemplateEditorScreenState extends State<TemplateEditorScreen> {
           'attachments': [
             for (final a in widget.template!.attachments) {'id': a.id, 'filename': a.filename, 'size': a.size},
           ],
+          'buttons': [
+            for (final b in widget.template!.buttons) {'label': b.label, 'url': b.url},
+          ],
         });
   late final _title = TextEditingController(text: _t.title);
   late final _subject = TextEditingController(text: widget.template?.subject ?? 'Great meeting you, {{first_name}}');
   late final _body = TextEditingController(text: _t.body);
+  /// The buttons being edited: what each says and the link it opens.
+  late final _buttons = [
+    for (final b in _t.buttons) (label: TextEditingController(text: b.label), url: TextEditingController(text: b.url)),
+  ];
   final _subjectFocus = FocusNode();
   final _bodyFocus = FocusNode();
 
@@ -430,6 +519,10 @@ class _TemplateEditorScreenState extends State<TemplateEditorScreen> {
     _title.dispose();
     _subject.dispose();
     _body.dispose();
+    for (final b in _buttons) {
+      b.label.dispose();
+      b.url.dispose();
+    }
     _subjectFocus.dispose();
     _bodyFocus.dispose();
     super.dispose();
@@ -489,13 +582,21 @@ class _TemplateEditorScreenState extends State<TemplateEditorScreen> {
     final title = _title.text.trim();
     final subject = _subject.text.trim();
     final body = _body.text.trim();
+    final buttons = [
+      for (final b in _buttons)
+        if (b.label.text.trim().isNotEmpty || b.url.text.trim().isNotEmpty) TemplateButton(b.label.text.trim(), b.url.text.trim()),
+    ];
     final problem = title.isEmpty
         ? 'Give the template a title.'
         : subject.isEmpty
             ? "Write the email's subject."
             : body.isEmpty
                 ? 'Write the email.'
-                : null;
+                : buttons.any((b) => b.label.isEmpty)
+                    ? 'Write what each button says.'
+                    : buttons.any((b) => b.url.isEmpty)
+                        ? 'Add the link each button opens.'
+                        : null;
     if (problem != null) return snack(context, problem, kind: Toast.error);
     setState(() => _saving = true);
     final api = EmailApi(AppScope.read(context).session);
@@ -503,7 +604,8 @@ class _TemplateEditorScreenState extends State<TemplateEditorScreen> {
       _t
         ..title = title
         ..subject = subject
-        ..body = body;
+        ..body = body
+        ..buttons = buttons;
       final tz = (await FlutterTimezone.getLocalTimezone()).identifier;
       final saved = await api.save(_t, tz);
       _t.id = saved.id;
@@ -589,7 +691,13 @@ class _TemplateEditorScreenState extends State<TemplateEditorScreen> {
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('Active'),
-            subtitle: Text(_t.active ? 'Sent to the cards you save' : 'Off: nothing is sent'),
+            subtitle: Text(
+              !_t.active
+                  ? 'Off: nothing is sent'
+                  : _t.manual
+                      ? 'Ready to send from the chat or a contact'
+                      : 'Sent to the cards you save',
+            ),
             value: _t.active,
             onChanged: (v) => setState(() => _t.active = v),
           ),
@@ -616,17 +724,33 @@ class _TemplateEditorScreenState extends State<TemplateEditorScreen> {
           ),
 
           label('When to send'),
-          SegmentedButton<String>(
-            segments: const [
-              ButtonSegment(value: 'auto', icon: Icon(Icons.bolt_rounded), label: Text('Automatically')),
-              ButtonSegment(value: 'scheduled', icon: Icon(Icons.schedule_rounded), label: Text('At a time')),
+          Row(
+            children: [
+              for (final (i, (mode, icon, text)) in const [
+                ('auto', Icons.bolt_rounded, 'Instantly'),
+                ('scheduled', Icons.schedule_rounded, 'At a time'),
+                ('manual', Icons.touch_app_outlined, 'Manually'),
+              ].indexed) ...[
+                if (i > 0) const SizedBox(width: 8),
+                Expanded(
+                  child: _ModeTile(
+                    icon: icon,
+                    label: text,
+                    selected: _t.mode == mode,
+                    onTap: () => setState(() => _t.mode = mode),
+                  ),
+                ),
+              ],
             ],
-            selected: {_t.mode},
-            onSelectionChanged: (v) => setState(() => _t.mode = v.first),
           ),
           const SizedBox(height: 8),
           if (_t.auto)
             Text('Sent right after you save the card.', style: theme.textTheme.bodySmall)
+          else if (_t.manual)
+            Text(
+              'Never sent on its own. Send it yourself with Email in the chat or on a contact\'s page.',
+              style: theme.textTheme.bodySmall,
+            )
           else ...[
             ListTile(
               contentPadding: EdgeInsets.zero,
@@ -679,6 +803,74 @@ class _TemplateEditorScreenState extends State<TemplateEditorScreen> {
             ),
           ),
 
+          label('Buttons'),
+          for (final (i, b) in _buttons.indexed)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Panel(
+                padding: const EdgeInsets.fromLTRB(12, 4, 4, 10),
+                child: Column(
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(child: Text('Button ${i + 1}', style: theme.textTheme.labelLarge)),
+                        IconButton(
+                          tooltip: 'Remove',
+                          icon: const Icon(Icons.close_rounded),
+                          onPressed: () => setState(() {
+                            _buttons.removeAt(i);
+                            b.label.dispose();
+                            b.url.dispose();
+                          }),
+                        ),
+                      ],
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: Column(
+                        children: [
+                          TextField(
+                            controller: b.label,
+                            textCapitalization: TextCapitalization.sentences,
+                            maxLength: 40,
+                            decoration: const InputDecoration(
+                              labelText: 'Button text',
+                              hintText: 'e.g. Book a call',
+                              counterText: '',
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          TextField(
+                            controller: b.url,
+                            keyboardType: TextInputType.url,
+                            autocorrect: false,
+                            decoration: const InputDecoration(
+                              labelText: 'Link',
+                              hintText: 'https://… (website, form, WhatsApp, calendar)',
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          if (_buttons.length < widget.setup.maxButtons)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () => setState(() => _buttons.add((label: TextEditingController(), url: TextEditingController()))),
+                icon: const Icon(Icons.add_rounded),
+                label: Text(_buttons.isEmpty ? 'Add a button (website, brochure, book a call…)' : 'Add another button'),
+              ),
+            ),
+          Text(
+            'Up to ${widget.setup.maxButtons}, shown under the text. Every click is counted: see who clicked in '
+            'Clicks report (top of Email templates).',
+            style: theme.textTheme.bodySmall,
+          ),
+
           label('Attachments'),
           for (final a in _t.attachments.where((a) => !_removed.contains(a.id)))
             _FileRow(name: a.filename, size: a.size, onRemove: () => setState(() => _removed.add(a.id))),
@@ -699,6 +891,52 @@ class _TemplateEditorScreenState extends State<TemplateEditorScreen> {
             style: theme.textTheme.bodySmall,
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// One "When to send" choice: icon above its name, highlighted when chosen.
+class _ModeTile extends StatelessWidget {
+  const _ModeTile({required this.icon, required this.label, required this.selected, required this.onTap});
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = selected ? AppColors.primary : AppColors.muted;
+    return Material(
+      color: selected ? AppColors.primarySoft : AppColors.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: selected ? AppColors.primary : AppColors.border, width: selected ? 1.5 : 1),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
+          child: Column(
+            children: [
+              Icon(icon, color: color, size: 22),
+              const SizedBox(height: 6),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  style: TextStyle(
+                    color: selected ? AppColors.primary : AppColors.text,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    fontSize: 14,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -780,7 +1018,7 @@ class _SentEmailsScreenState extends State<SentEmailsScreen> {
   }
 
   Future<void> _sendByHand(SentEmail e) async {
-    final opened = await openLink(context, emailUri(e.toEmail, subject: e.subject, body: e.body));
+    final opened = await openLink(context, emailUri(e.toEmail, subject: e.subject, body: e.bodyWithButtons));
     if (!opened || !mounted) return;
     final sent = await confirm(
       context,
@@ -894,6 +1132,156 @@ class _EmailCard extends StatelessWidget {
               ],
             ),
         ],
+      ),
+    );
+  }
+}
+
+// ---------- Sending one by hand ----------
+
+/// "Email" in the chat or on a contact's page: pick one of the user's templates (any: instant, at a time, manual, or
+/// off) and send it to this person now. Returns the queued email, or null if nothing was sent.
+Future<SentEmail?> sendTemplateEmail(BuildContext context, Contact c, {List<SentEmail> sent = const []}) async {
+  final api = EmailApi(AppScope.read(context).session);
+  EmailSetup setup;
+  try {
+    setup = await api.setup();
+  } catch (e) {
+    if (context.mounted) await showError(context, "Couldn't load your templates", e);
+    return null;
+  }
+  if (!context.mounted) return null;
+  final picked = await showModalBottomSheet<EmailTemplate>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (sheet) => _TemplatePicker(contact: c, setup: setup, sent: sent),
+  );
+  if (picked == null || !context.mounted) return null;
+  if (picked.id == null) {
+    // "Create a template" / "Connect Gmail": the Email templates page.
+    await openPage(context, const EmailTemplatesScreen());
+    return null;
+  }
+  try {
+    final e = await api.sendNow(cardId: c.cardId!, templateId: picked.id!);
+    if (context.mounted) {
+      snack(
+        context,
+        e.status == 'waiting_gmail'
+            ? 'Saved. It goes to ${c.email} once you connect Gmail (Profile → Email templates).'
+            : 'Sending "${picked.title}" to ${c.email}…',
+        kind: e.status == 'waiting_gmail' ? Toast.info : Toast.success,
+      );
+    }
+    return e;
+  } catch (e) {
+    if (context.mounted) await showError(context, "Couldn't send the email", e);
+    return null;
+  }
+}
+
+/// "Email": the user's templates to choose from, with which were already sent to this person.
+/// Pops the chosen template; a template without an id means "open Email templates" (create one, connect Gmail).
+class _TemplatePicker extends StatelessWidget {
+  const _TemplatePicker({required this.contact, required this.setup, required this.sent});
+  final Contact contact;
+  final EmailSetup setup;
+  final List<SentEmail> sent;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final c = contact;
+    final manage = EmailTemplate();
+    return SafeArea(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.8),
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.fromLTRB(0, 0, 0, 12),
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
+              child: Text('Email ${c.title}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Text(
+                setup.gmail == null ? 'To ${c.email}' : 'To ${c.email} · from ${setup.gmail}',
+                style: theme.textTheme.bodySmall,
+              ),
+            ),
+            if (setup.gmail == null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Panel(
+                  color: AppColors.hotSoft,
+                  padding: const EdgeInsets.all(12),
+                  onTap: () => Navigator.pop(context, manage),
+                  child: const Row(
+                    children: [
+                      Icon(Icons.mail_lock_outlined, color: AppColors.hot),
+                      SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'Gmail isn\'t connected: the email waits until it is. Tap to connect.',
+                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            if (setup.templates.isEmpty)
+              ListTile(
+                leading: const Icon(Icons.add_circle_outline_rounded, color: AppColors.primary),
+                title: const Text('Create a template'),
+                subtitle: const Text('Write it once, send it to anyone you meet'),
+                onTap: () => Navigator.pop(context, manage),
+              )
+            else ...[
+              for (final t in setup.templates)
+                Builder(builder: (context) {
+                  final before = sent.where((e) => e.templateId == t.id && e.status != 'cancelled').toList();
+                  final last = before.firstOrNull;
+                  return ListTile(
+                    leading: Icon(Icons.mail_outline_rounded, color: t.active ? AppColors.primary : AppColors.muted),
+                    title: Text(t.title, overflow: TextOverflow.ellipsis),
+                    subtitle: Text(
+                      [
+                        t.subject,
+                        if (last != null) emailState(last).$1,
+                        if (!t.active && !t.manual) 'Off (not sent automatically)',
+                      ].join(' · '),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    trailing: last != null && last.status == 'sent'
+                        ? const Icon(Icons.done_all_rounded, color: AppColors.good, size: 20)
+                        : const Icon(Icons.send_rounded, size: 20),
+                    onTap: () async {
+                      if (last != null) {
+                        final again = await confirm(
+                          context,
+                          title: 'Send "${t.title}" again?',
+                          message: '${c.title} already has this email (${emailState(last).$1.toLowerCase()}).',
+                          confirmLabel: 'Send again',
+                        );
+                        if (!again || !context.mounted) return;
+                      }
+                      Navigator.pop(context, t);
+                    },
+                  );
+                }),
+              ListTile(
+                leading: const Icon(Icons.tune_rounded),
+                title: const Text('Manage templates'),
+                onTap: () => Navigator.pop(context, manage),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }

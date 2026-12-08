@@ -1,5 +1,6 @@
 /// Email templates on the server (Profile → Email templates): up to 5, each sent from the user's Gmail to the people
-/// whose cards they save, right away ("auto") or at a time of day. See web/lib/email.ts.
+/// whose cards they save, right away ("auto") or at a time of day, or only when the user sends it ("manual").
+/// See web/lib/email.ts.
 library;
 
 import 'dart:convert';
@@ -15,6 +16,13 @@ class EmailAttachment {
   final int size;
 }
 
+/// A button under a template email's text: what it says and the link it opens. Clicks are counted (Clicks report).
+class TemplateButton {
+  TemplateButton(this.label, this.url);
+  String label;
+  String url;
+}
+
 class EmailTemplate {
   EmailTemplate({
     this.id,
@@ -26,7 +34,9 @@ class EmailTemplate {
     this.mode = 'auto',
     this.sendTime,
     List<EmailAttachment>? attachments,
-  }) : attachments = attachments ?? [];
+    List<TemplateButton>? buttons,
+  })  : attachments = attachments ?? [],
+        buttons = buttons ?? [];
 
   /// Null for a new one.
   String? id;
@@ -38,14 +48,17 @@ class EmailTemplate {
   /// Null: all events.
   String? event;
 
-  /// 'auto' (right after the card is saved) or 'scheduled' (at [sendTime]).
+  /// 'auto' (right after the card is saved), 'scheduled' (at [sendTime]) or 'manual' (only when you send it).
   String mode;
 
   /// "HH:MM", 24 h.
   String? sendTime;
   List<EmailAttachment> attachments;
+  List<TemplateButton> buttons;
 
   bool get auto => mode == 'auto';
+  bool get scheduled => mode == 'scheduled';
+  bool get manual => mode == 'manual';
 
   static EmailTemplate fromJson(Map j) => EmailTemplate(
         id: j['id'] as String,
@@ -60,6 +73,9 @@ class EmailTemplate {
           for (final a in j['attachments'] as List? ?? [])
             EmailAttachment(a['id'] as String, a['filename'] as String, (a['size'] as num).toInt()),
         ],
+        buttons: [
+          for (final b in j['buttons'] as List? ?? []) TemplateButton(b['label'] as String, b['url'] as String),
+        ],
       );
 
   Map<String, dynamic> toJson(String tz) => {
@@ -69,8 +85,11 @@ class EmailTemplate {
         'active': active,
         'event': event,
         'mode': mode,
-        'sendTime': auto ? null : sendTime,
+        'sendTime': scheduled ? sendTime : null,
         'tz': tz,
+        'buttons': [
+          for (final b in buttons) {'label': b.label, 'url': b.url},
+        ],
       };
 }
 
@@ -90,7 +109,16 @@ class SentEmail {
         sentAt = j['sentAt'] == null ? null : DateTime.parse(j['sentAt'] as String).toLocal(),
         created = DateTime.parse(j['created'] as String).toLocal(),
         fromEmail = j['fromEmail'] as String?,
-        attachments = [for (final a in j['attachments'] as List? ?? []) a as String];
+        attachments = [for (final a in j['attachments'] as List? ?? []) a as String],
+        buttons = [
+          for (final b in j['buttons'] as List? ?? [])
+            (
+              label: b['label'] as String,
+              url: b['url'] as String,
+              link: b['link'] as String,
+              clicks: (b['clicks'] as num?)?.toInt() ?? 0,
+            ),
+        ];
   final String id;
 
   /// The saved card it was sent for.
@@ -116,6 +144,125 @@ class SentEmail {
 
   /// The files it was sent with (or, not sent yet, the template's files now).
   final List<String> attachments;
+
+  /// Its buttons: where each goes, the tracked link in the email, and how often it was clicked.
+  final List<({String label, String url, String link, int clicks})> buttons;
+
+  /// The text with the buttons as "Label: link" lines (sending it from the phone's mail app).
+  String get bodyWithButtons =>
+      buttons.isEmpty ? body : '$body\n\n${buttons.map((b) => '${b.label}: ${b.link}').join('\n')}';
+}
+
+/// Clicks report → Overall: every template email together (all templates and events, deleted templates too).
+class OverallReport {
+  OverallReport.fromJson(Map j)
+      : sent = (j['sent'] as num).toInt(),
+        sentWithButtons = (j['sentWithButtons'] as num).toInt(),
+        clicks = (j['clicks'] as num).toInt(),
+        clickedBy = (j['clickedBy'] as num).toInt(),
+        days = [
+          for (final d in j['days'] as List)
+            (day: DateTime.parse(d['day'] as String), sent: (d['sent'] as num).toInt(), clicks: (d['clicks'] as num).toInt()),
+        ],
+        topButtons = [
+          for (final b in j['topButtons'] as List)
+            (
+              label: b['label'] as String,
+              template: b['template'] as String?,
+              clicks: (b['clicks'] as num).toInt(),
+              people: (b['people'] as num).toInt(),
+            ),
+        ],
+        events = [
+          for (final e in j['events'] as List? ?? [])
+            (
+              event: e['event'] as String?,
+              sent: (e['sent'] as num).toInt(),
+              sentWithButtons: (e['sentWithButtons'] as num).toInt(),
+              clicks: (e['clicks'] as num).toInt(),
+              clickedBy: (e['clickedBy'] as num).toInt(),
+            ),
+        ],
+        recent = [
+          for (final r in j['recent'] as List)
+            (
+              cardId: r['cardId'] as String,
+              name: r['name'] as String?,
+              email: r['email'] as String,
+              label: r['label'] as String,
+              template: r['template'] as String?,
+              at: DateTime.parse(r['at'] as String).toLocal(),
+            ),
+        ];
+  final int sent;
+
+  /// Sent emails that had buttons: the click rate is out of these.
+  final int sentWithButtons;
+  final int clicks;
+  final int clickedBy;
+
+  /// The last 14 days, oldest first.
+  final List<({DateTime day, int sent, int clicks})> days;
+  final List<({String label, String? template, int clicks, int people})> topButtons;
+
+  /// Per event the cards were saved under (null: no event), most clicks first.
+  final List<({String? event, int sent, int sentWithButtons, int clicks, int clickedBy})> events;
+
+  /// The latest clicks.
+  final List<({String cardId, String? name, String email, String label, String? template, DateTime at})> recent;
+
+  /// People who clicked, out of the emails sent with buttons (0–100), or null before any.
+  int? get rate => sentWithButtons == 0 ? null : (clickedBy * 100 / sentWithButtons).round().clamp(0, 100);
+}
+
+/// Email templates → Clicks: one template's emails sent and its buttons' clicks.
+class ClickReport {
+  ClickReport.fromJson(Map j)
+      : templateId = j['templateId'] as String,
+        title = j['title'] as String,
+        sent = (j['sent'] as num).toInt(),
+        clickedBy = (j['clickedBy'] as num).toInt(),
+        buttons = [
+          for (final b in j['buttons'] as List)
+            (
+              label: b['label'] as String,
+              url: b['url'] as String,
+              clicks: (b['clicks'] as num).toInt(),
+              people: (b['people'] as num).toInt(),
+            ),
+        ],
+        people = [for (final p in j['people'] as List) ClickPerson.fromJson(p as Map)];
+  final String templateId;
+  final String title;
+
+  /// Emails of this template that went out.
+  final int sent;
+
+  /// People who clicked any of its buttons.
+  final int clickedBy;
+  final List<({String label, String url, int clicks, int people})> buttons;
+
+  /// Who clicked, latest first.
+  final List<ClickPerson> people;
+}
+
+class ClickPerson {
+  ClickPerson.fromJson(Map j)
+      : cardId = j['cardId'] as String,
+        name = j['name'] as String?,
+        email = j['email'] as String,
+        clicks = (j['clicks'] as num).toInt(),
+        last = DateTime.parse(j['last'] as String).toLocal(),
+        buttons = [
+          for (final b in j['buttons'] as List)
+            (label: b['label'] as String, clicks: (b['clicks'] as num).toInt(), last: DateTime.parse(b['last'] as String).toLocal()),
+        ];
+  final String cardId;
+  final String? name;
+  final String email;
+  final int clicks;
+  final DateTime last;
+  final List<({String label, int clicks, DateTime last})> buttons;
 }
 
 class EmailSetup {
@@ -126,7 +273,8 @@ class EmailSetup {
         waitingForGmail = (j['waitingForGmail'] as num?)?.toInt() ?? 0,
         maxTemplates = ((j['limits'] as Map?)?['templates'] as num?)?.toInt() ?? 5,
         maxAttachments = ((j['limits'] as Map?)?['attachments'] as num?)?.toInt() ?? 5,
-        maxAttachmentBytes = ((j['limits'] as Map?)?['attachmentBytes'] as num?)?.toInt() ?? 5 * 1024 * 1024;
+        maxAttachmentBytes = ((j['limits'] as Map?)?['attachmentBytes'] as num?)?.toInt() ?? 5 * 1024 * 1024,
+        maxButtons = ((j['limits'] as Map?)?['buttons'] as num?)?.toInt() ?? 3;
   final List<EmailTemplate> templates;
 
   /// The connected Gmail address, or null.
@@ -138,6 +286,7 @@ class EmailSetup {
   final int maxTemplates;
   final int maxAttachments;
   final int maxAttachmentBytes;
+  final int maxButtons;
 }
 
 class EmailApi {
@@ -200,6 +349,15 @@ class EmailApi {
   Future<SentEmail> sendNow({required String cardId, required String templateId}) async {
     final json = await _call('POST', '/email/send', {'cardId': cardId, 'templateId': templateId}) as Map;
     return SentEmail.fromJson(json['email'] as Map);
+  }
+
+  /// Email templates → Clicks report: everything together, and per template. Days are counted in [tz].
+  Future<({OverallReport? overall, List<ClickReport> templates})> report({String? tz}) async {
+    final json = await _call('GET', '/email/report${tz == null ? '' : '?tz=${Uri.encodeComponent(tz)}'}') as Map;
+    return (
+      overall: json['overall'] == null ? null : OverallReport.fromJson(json['overall'] as Map),
+      templates: [for (final t in json['templates'] as List) ClickReport.fromJson(t as Map)],
+    );
   }
 
   Future<void> cancel(String id) => _call('DELETE', '/email/outbox/$id');
