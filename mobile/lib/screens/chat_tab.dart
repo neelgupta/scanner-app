@@ -33,7 +33,7 @@ class ChatTab extends StatefulWidget {
   final VoidCallback? onBack;
 
   @override
-  State<ChatTab> createState() => _ChatTabState();
+  State<ChatTab> createState() => ChatTabState();
 }
 
 /// One message, at the time it happened. `target` is the card it's about: a saved Contact or a QueueItem.
@@ -67,6 +67,10 @@ class _NoteMsg extends _Msg {
   @override
   int get order => 2;
 }
+
+/// The camera, for one card photo (null: closed without one). Used by the Chat and the scan buttons.
+Future<XFile?> takeCardPhoto() =>
+    ImagePicker().pickImage(source: ImageSource.camera, maxWidth: 1600, maxHeight: 1600, imageQuality: 85);
 
 /// The whole chat, oldest first: photos when you sent them, each reply when it came, notes when you sent them.
 List<_Msg> _messages(AppState s) {
@@ -120,7 +124,7 @@ List<_Msg> _messages(AppState s) {
   return out;
 }
 
-class _ChatTabState extends State<ChatTab> {
+class ChatTabState extends State<ChatTab> {
   final _text = TextEditingController();
   static final _speech = SpeechToText();
   bool _listening = false;
@@ -192,6 +196,9 @@ class _ChatTabState extends State<ChatTab> {
         _search.clear();
       });
 
+  /// Cards sharing an email or phone with another card ("Duplicates"), worked out when that filter is on.
+  Set<Contact> _duplicates = Set.identity();
+
   bool _matches(Object t, Set<Object> withNotes) {
     final c = t is Contact ? t : null;
     final i = t is QueueItem ? t : null;
@@ -206,6 +213,7 @@ class _ChatTabState extends State<ChatTab> {
       // Saved with an address, and no email sent or on its way (failed or cancelled ones don't count).
       _Show.notEmailed => c != null && c.email != null && !emails.any((e) => e.status != 'failed' && e.status != 'cancelled'),
       _Show.notes => withNotes.contains(t),
+      _Show.duplicates => c != null && _duplicates.contains(c),
     };
     if (!ok) return false;
     if (_eventFilter != null) {
@@ -458,10 +466,9 @@ class _ChatTabState extends State<ChatTab> {
 
   Future<void> _photo(ImageSource source) async {
     final s = AppScope.read(context);
-    final picker = ImagePicker();
     final List<XFile> files = source == ImageSource.camera
-        ? [?await picker.pickImage(source: ImageSource.camera, maxWidth: 1600, maxHeight: 1600, imageQuality: 85)]
-        : await picker.pickMultiImage(maxWidth: 1600, maxHeight: 1600, imageQuality: 85, limit: 20);
+        ? [?await takeCardPhoto()]
+        : await ImagePicker().pickMultiImage(maxWidth: 1600, maxHeight: 1600, imageQuality: 85, limit: 20);
     if (files.isEmpty) return;
     await s.queue.add([for (final f in files) f.path]);
     if (mounted && files.length > 1) snack(context, '${files.length} cards queued. They are read in the background.', kind: Toast.info);
@@ -569,6 +576,9 @@ class _ChatTabState extends State<ChatTab> {
             if (m is _ReplyMsg && m.target is Contact && (m.target as Contact).cardId != null) (m.target as Contact).cardId!,
         });
         final filtering = _filtering;
+        _duplicates = _show == _Show.duplicates
+            ? (Set<Contact>.identity()..addAll(duplicateGroups(s.contacts).expand((g) => g.contacts)))
+            : Set.identity();
         final withNotes = Set<Object>.identity()..addAll([for (final m in msgs) if (m is _NoteMsg) m.target]);
         final match = Map<Object, bool>.identity();
         final shown = filtering ? msgs.where((m) => match[m.target] ??= _matches(m.target, withNotes)).toList() : msgs;
@@ -592,11 +602,13 @@ class _ChatTabState extends State<ChatTab> {
           children: [
             // Header
             Padding(
-              padding: EdgeInsets.fromLTRB(widget.onBack != null ? 6 : 20, 12, 20, 8),
+              // Tight: the chat gets the room. (Was 12 above, 8 below.)
+              padding: EdgeInsets.fromLTRB(widget.onBack != null ? 6 : 20, 4, 12, 2),
               child: Row(
                 children: [
                   if (widget.onBack != null) ...[
                     IconButton(
+                      visualDensity: VisualDensity.compact,
                       tooltip: 'Back',
                       icon: const Icon(Icons.arrow_back_rounded),
                       onPressed: widget.onBack,
@@ -608,17 +620,18 @@ class _ChatTabState extends State<ChatTab> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text('Chat', style: Theme.of(context).textTheme.headlineMedium),
-                        Text(
-                          busy > 0
-                              ? 'Reading $busy ${busy == 1 ? 'card' : 'cards'} in the background…'
-                              : 'Send card photos. Notes are optional.',
-                          style: Theme.of(context).textTheme.bodySmall?.copyWith(fontSize: 13.5),
-                        ),
+                        // Only while cards are being read (no standing hint: it took space).
+                        if (busy > 0)
+                          Text(
+                            'Reading $busy ${busy == 1 ? 'card' : 'cards'} in the background…',
+                            style: Theme.of(context).textTheme.bodySmall?.copyWith(fontSize: 13.5),
+                          ),
                       ],
                     ),
                   ),
                   if (busy > 0) const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.5)),
                   IconButton(
+                    visualDensity: VisualDensity.compact,
                     tooltip: 'Filter',
                     onPressed: () => setState(() => _showFilters = !_showFilters),
                     icon: Badge(
@@ -666,7 +679,9 @@ class _ChatTabState extends State<ChatTab> {
                       ),
               ),
             if (!s.connected && !s.restoring)
-              const Padding(padding: EdgeInsets.fromLTRB(20, 0, 20, 8), child: ConnectGooglePanel()),
+              const Padding(padding: EdgeInsets.fromLTRB(16, 0, 16, 8), child: ConnectGooglePanel(collapsible: true))
+            else if (s.connected && s.toSync > 0)
+              const Padding(padding: EdgeInsets.fromLTRB(16, 0, 16, 8), child: SyncBanner()),
             Expanded(
               child: entries.isEmpty && (s.restoring || s.loading)
                   // Opening the chat: the saved cards are still coming from Google.
@@ -1118,7 +1133,8 @@ enum _Show {
   hot('Hot leads', Icons.local_fire_department_rounded),
   emailed('Emailed', Icons.mark_email_read_outlined),
   notEmailed('Not emailed', Icons.unsubscribe_outlined),
-  notes('With notes', Icons.sticky_note_2_outlined);
+  notes('With notes', Icons.sticky_note_2_outlined),
+  duplicates('Duplicates', Icons.content_copy_rounded);
 
   const _Show(this.label, [this.icon]);
   final String label;
@@ -1129,6 +1145,7 @@ enum _Show {
         _Show.failed || _Show.hot => redTone,
         _Show.reading => amberTone,
         _Show.notEmailed || _Show.notes => blueTone,
+        _Show.duplicates => amberTone,
         _Show.all => null,
       };
 }

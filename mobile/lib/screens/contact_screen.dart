@@ -279,7 +279,7 @@ class _ContactScreenState extends State<ContactScreen> {
             ],
           ),
           body: ListView(
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+            padding: withNavBar(context, const EdgeInsets.fromLTRB(20, 4, 20, 24)),
             children: [
               Panel(
                 child: Column(
@@ -391,7 +391,7 @@ class _ContactScreenState extends State<ContactScreen> {
                 child: Column(
                   children: [
                     for (final col in detailColumns)
-                      if (_c[col] != null) _DetailRow(label: col, value: _c[col]!),
+                      if (_c[col] != null) _DetailRow(label: col, value: _c[col]!, contact: _c),
                   ],
                 ),
               ),
@@ -651,23 +651,112 @@ class _Action extends StatelessWidget {
   }
 }
 
+/// One detail of the card. Emails, phones, website, social links and the address can be tapped (email app, dialer
+/// or WhatsApp, browser, Google Maps); long-press copies the value.
 class _DetailRow extends StatelessWidget {
-  const _DetailRow({required this.label, required this.value});
+  const _DetailRow({required this.label, required this.value, required this.contact});
   final String label;
   final String value;
+  final Contact contact;
+
+  /// A web address as typed on a card ("www.x.com", "x.com/in/y") → https link; null if it isn't one.
+  static Uri? _web(String v) {
+    final t = v.trim();
+    if (t.contains('@') || t.contains(' ') || !t.contains('.')) return null;
+    final uri = Uri.tryParse(RegExp(r'^https?://', caseSensitive: false).hasMatch(t) ? t : 'https://$t');
+    return uri != null && uri.host.contains('.') ? uri : null;
+  }
+
+  /// What tapping it opens (null: plain text), with an icon.
+  (Uri, IconData)? _link() {
+    switch (label) {
+      case 'Email1' || 'Email2':
+        return value.contains('@') ? (emailUri(value.trim()), Icons.mail_outline_rounded) : null;
+      case 'Contact1' || 'Contact2' || 'Contact3':
+        return whatsappNumber(value).length >= 6 ? (phoneUri(value), Icons.call_outlined) : null;
+      case 'Website':
+        final uri = _web(value);
+        return uri == null ? null : (uri, Icons.open_in_new_rounded);
+      case 'Address':
+        // The whole address (street, city, state, country, zip) on the map.
+        final where = ['Address', 'City', 'State', 'Zip Code', 'Country'].map((c) => contact[c]).whereType<String>().join(', ');
+        return (
+          Uri.parse('https://www.google.com/maps/search/?api=1&query=${Uri.encodeQueryComponent(where)}'),
+          Icons.map_outlined,
+        );
+      default:
+        return null;
+    }
+  }
+
+  Future<void> _copy(BuildContext context, String text) async {
+    await Clipboard.setData(ClipboardData(text: text));
+    if (context.mounted) snack(context, '$label copied.', kind: Toast.info);
+  }
 
   @override
   Widget build(BuildContext context) {
+    final link = _link();
+    final isPhone = label.startsWith('Contact') && link != null;
+    const linkStyle = TextStyle(fontSize: 14.5, color: AppColors.primary, fontWeight: FontWeight.w600);
+
+    Widget valueView;
+    if (label == 'Social Media') {
+      // Several, separated by ";": each one that's a web address is its own link.
+      final parts = value.split(RegExp(r'\s*;\s*')).where((p) => p.isNotEmpty).toList();
+      valueView = Wrap(
+        spacing: 12,
+        runSpacing: 6,
+        children: [
+          for (final p in parts)
+            if (_web(p) case final uri?)
+              InkWell(
+                onTap: () => openLink(context, uri),
+                onLongPress: () => _copy(context, p),
+                child: Text(p, style: linkStyle),
+              )
+            else
+              Text(p, style: const TextStyle(fontSize: 14.5)),
+        ],
+      );
+    } else if (link != null) {
+      valueView = InkWell(
+        borderRadius: BorderRadius.circular(6),
+        onTap: () => openLink(context, link.$1),
+        onLongPress: () => _copy(context, value),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Flexible(child: Text(value, style: linkStyle)),
+            const SizedBox(width: 6),
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Icon(link.$2, size: 16, color: AppColors.primary),
+            ),
+          ],
+        ),
+      );
+    } else {
+      valueView = SelectableText(value, style: const TextStyle(fontSize: 14.5));
+    }
+
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      padding: EdgeInsets.fromLTRB(16, isPhone ? 2 : 10, isPhone ? 4 : 16, isPhone ? 2 : 10),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: isPhone ? CrossAxisAlignment.center : CrossAxisAlignment.start,
         children: [
           SizedBox(
             width: 110,
             child: Text(label, style: Theme.of(context).textTheme.bodySmall?.copyWith(fontSize: 13)),
           ),
-          Expanded(child: SelectableText(value, style: const TextStyle(fontSize: 14.5))),
+          Expanded(child: valueView),
+          // Phones: WhatsApp too.
+          if (isPhone)
+            IconButton(
+              tooltip: 'WhatsApp',
+              onPressed: () => openLink(context, whatsappUri(value)),
+              icon: const FaIcon(FontAwesomeIcons.whatsapp, size: 20, color: Color(0xFF25D366)),
+            ),
         ],
       ),
     );

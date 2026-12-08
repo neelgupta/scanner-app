@@ -6,6 +6,7 @@ import '../search.dart';
 import '../theme.dart';
 import '../ui.dart';
 import 'contact_screen.dart';
+import 'duplicate_compare_screen.dart';
 import 'home_tab.dart';
 
 class ContactsTab extends StatefulWidget {
@@ -19,7 +20,7 @@ class ContactsTabState extends State<ContactsTab> {
   final _search = TextEditingController();
   final _searchFocus = FocusNode();
 
-  /// 'all', 'hot', 'due', or `tag:NAME`.
+  /// 'all', 'hot', 'due', 'dup' (duplicates), or `tag:NAME`.
   String _filter = 'all';
 
   /// "Search with AI": what the AI made of the search box's text ([_aiFor]). Dropped when the text changes.
@@ -110,6 +111,9 @@ class ContactsTabState extends State<ContactsTab> {
     final s = AppScope.of(context);
     final theme = Theme.of(context);
     final list = _visible(s.contacts);
+    // Duplicates: the matching cards (search and AI search still apply), in groups.
+    final dups = _filter == 'dup' ? duplicateGroups(list) : const <DuplicateGroup>[];
+    final dupCount = duplicateGroups(s.contacts).fold(0, (n, g) => n + g.contacts.length);
     final tagFilter = _filter.startsWith('tag:') ? _filter.substring(4) : null;
 
     return RefreshIndicator(
@@ -176,6 +180,13 @@ class ContactsTabState extends State<ContactsTab> {
                   onTap: () => setState(() => _filter = 'due'),
                 ),
                 FilterPill(
+                  dupCount == 0 ? 'Duplicates' : 'Duplicates ($dupCount)',
+                  on: _filter == 'dup',
+                  tone: amberTone,
+                  icon: Icons.content_copy_rounded,
+                  onTap: () => setState(() => _filter = 'dup'),
+                ),
+                FilterPill(
                   tagFilter ?? 'Tags',
                   on: tagFilter != null,
                   tone: tagFilter == null ? followUpTone : tagTone(tagFilter),
@@ -192,6 +203,16 @@ class ContactsTabState extends State<ContactsTab> {
             const ConnectGooglePanel()
           else if (s.loadError != null && s.contacts.isEmpty)
             Panel(child: Text("Couldn't load your cards: ${s.loadError}"))
+          else if (_filter == 'dup')
+            if (dups.isEmpty)
+              Panel(
+                child: Text(
+                  'No duplicates: no two cards share an email address or phone number.',
+                  style: theme.textTheme.bodyMedium?.copyWith(color: AppColors.muted),
+                ),
+              )
+            else
+              for (final g in dups) _DuplicateGroupView(group: g)
           else if (list.isEmpty)
             Panel(
               child: Text(
@@ -277,6 +298,48 @@ class ContactCard extends StatelessWidget {
               ],
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// One set of duplicates: how many cards, a Compare button (what they share and what differs is there), then the
+/// cards (newest first). Nothing is merged or removed.
+class _DuplicateGroupView extends StatelessWidget {
+  const _DuplicateGroupView({required this.group});
+  final DuplicateGroup group;
+
+  @override
+  Widget build(BuildContext context) {
+    final tone = amberTone;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+            decoration: BoxDecoration(color: tone.soft, borderRadius: BorderRadius.circular(14)),
+            child: Row(
+              children: [
+                Icon(Icons.content_copy_rounded, size: 18, color: tone.strong),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text('${group.contacts.length} cards look like the same person',
+                      style: TextStyle(color: tone.strong, fontWeight: FontWeight.w800, fontSize: 13.5)),
+                ),
+                TextButton.icon(
+                  onPressed: () => openPage(context, DuplicateCompareScreen(group: group)),
+                  icon: const Icon(Icons.compare_arrows_rounded, size: 18),
+                  label: const Text('Compare'),
+                ),
+              ],
+            ),
+          ),
+          for (final c in group.contacts) ...[ContactCard(contact: c), const SizedBox(height: 8)],
         ],
       ),
     );

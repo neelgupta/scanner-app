@@ -117,7 +117,7 @@ class _EmailTemplatesScreenState extends State<EmailTemplatesScreen> {
       body: RefreshIndicator(
         onRefresh: _load,
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 100),
+          padding: withNavBar(context, const EdgeInsets.fromLTRB(20, 4, 20, 100)),
           children: [
             if (_error != null)
               Panel(child: Text(_error!, style: TextStyle(color: theme.colorScheme.error)))
@@ -578,7 +578,7 @@ class _TemplateEditorScreenState extends State<TemplateEditorScreen> {
         ),
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+        padding: withNavBar(context, const EdgeInsets.fromLTRB(20, 4, 20, 24)),
         children: [
           TextField(
             controller: _title,
@@ -824,7 +824,7 @@ class _SentEmailsScreenState extends State<SentEmailsScreen> {
       body: RefreshIndicator(
         onRefresh: _load,
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
+          padding: withNavBar(context, const EdgeInsets.fromLTRB(20, 4, 20, 32)),
           children: [
             if (_error != null)
               Panel(child: Text(_error!, style: TextStyle(color: theme.colorScheme.error)))

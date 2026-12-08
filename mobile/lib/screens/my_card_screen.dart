@@ -51,7 +51,8 @@ class _MyCardScreenState extends State<MyCardScreen> {
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (_) => _EditMyCard(initial: _withAccount(s)),
+      // SafeArea: Save stays above the phone's navigation bar.
+      builder: (_) => SafeArea(child: _EditMyCard(initial: _withAccount(s))),
     );
     if (card != null) await s.setMyCard(card);
   }
@@ -70,7 +71,7 @@ class _MyCardScreenState extends State<MyCardScreen> {
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+        padding: withNavBar(context, const EdgeInsets.fromLTRB(20, 0, 20, 24)),
         children: [
           Text('My card', style: theme.textTheme.headlineMedium),
           const SizedBox(height: 4),

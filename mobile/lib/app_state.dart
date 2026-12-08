@@ -93,7 +93,7 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     await reload();
     await queue.load();
-    if (connected && unsynced.isNotEmpty) unawaited(syncToDrive());
+    // Cards not in the Sheet yet aren't synced by themselves: the app asks first (see shouldAskToSync).
   }
 
   Future<String> connectGoogle() async {
@@ -109,7 +109,7 @@ class AppState extends ChangeNotifier {
     } finally {
       await reload();
     }
-    unawaited(syncToDrive()); // cards saved before Drive was connected go to the Sheet now
+    // Cards saved before Drive was connected: the app asks whether to sync them (shouldAskToSync), not automatic.
     return email;
   }
 
@@ -126,6 +126,8 @@ class AppState extends ChangeNotifier {
     googleEmail = null;
     _sheetContacts = [];
     notifyListeners();
+    // Every card is on our server too: show them from there (the Chat and Contacts stay as they were).
+    await reload();
   }
 
   /// App logout: keeps the Google connection saved for this user's next login.
@@ -141,12 +143,18 @@ class AppState extends ChangeNotifier {
   /// Saved on our server only, not in the Google Sheet yet. Newest first.
   List<Contact> unsynced = [];
 
+  /// Google Drive not connected: the cards that are in the user's Sheet, read from our server instead (every card
+  /// is kept there, photos too), so the Chat and Contacts still show them. Empty while Drive is connected.
+  List<Contact> _serverCopies = [];
+
   /// All the user's cards, newest first.
   List<Contact> get contacts {
-    if (unsynced.isEmpty) return _sheetContacts;
-    // A card that just synced can be in both lists for a moment: show the Sheet's copy.
-    final inSheet = {for (final c in _sheetContacts) c.cardId};
-    final all = [...unsynced.where((c) => !inSheet.contains(c.cardId)), ..._sheetContacts];
+    final fromServer = [...unsynced, ..._serverCopies];
+    if (fromServer.isEmpty) return _sheetContacts;
+    // A card in both lists: changed while Drive wasn't connected (the Sheet's copy is out of date until it syncs),
+    // or just synced (both the same). Show our server's copy.
+    final onServer = {for (final c in fromServer) c.cardId};
+    final all = [...fromServer, ..._sheetContacts.where((c) => c.cardId == null || !onServer.contains(c.cardId))];
     all.sort((a, b) => (b['Date'] ?? '').compareTo(a['Date'] ?? ''));
     return all;
   }
@@ -167,7 +175,7 @@ class AppState extends ChangeNotifier {
       'Card Back': c.hasBack ? serverPhotoLink(c.id, back: true) : null,
     },
     0,
-    synced: false,
+    synced: c.synced,
   );
 
   Future<void> reload() async {
@@ -179,12 +187,14 @@ class AppState extends ChangeNotifier {
     loading = true;
     notifyListeners();
     try {
+      // With Drive: the Sheet, plus the cards not in it yet. Without: every card, from our server.
       final results = await Future.wait([
-        Api.listCards(session, notSynced: true).then((l) => [for (final c in l) _fromServer(c)]),
+        Api.listCards(session, notSynced: connected).then((l) => [for (final c in l) _fromServer(c)]),
         connected ? sheet.list() : Future.value(<Contact>[]),
       ]);
       if (mine != _reloadGen) return;
-      unsynced = results[0];
+      unsynced = results[0].where((c) => !c.synced).toList();
+      _serverCopies = results[0].where((c) => c.synced).toList();
       _sheetContacts = results[1];
       loadError = null;
     } on GoogleApiException catch (e) {
@@ -197,7 +207,9 @@ class AppState extends ChangeNotifier {
         driveNotice = e.message;
         loadError = null;
         try {
-          unsynced = [for (final c in await Api.listCards(session, notSynced: true)) _fromServer(c)];
+          final all = [for (final c in await Api.listCards(session)) _fromServer(c)];
+          unsynced = all.where((c) => !c.synced).toList();
+          _serverCopies = all.where((c) => c.synced).toList();
         } catch (_) {}
       } else {
         loadError = '$e';
@@ -242,6 +254,40 @@ class AppState extends ChangeNotifier {
 
   bool syncing = false;
 
+  /// Cards the user answered "Not now" to (by card id): not asked about again. "Sync now" still syncs them.
+  Set<String> _syncDeclined = {};
+
+  /// Cards deleted while Google Drive wasn't connected (by card id): their rows still need to go from the Sheet.
+  /// Kept on this phone.
+  Set<String> _sheetDeletes = {};
+  int get sheetDeletes => _sheetDeletes.length;
+
+  Future<void> _setSheetDeletes(Set<String> ids) async {
+    _sheetDeletes = ids;
+    final p = await SharedPreferences.getInstance();
+    await p.setStringList(_k('sheet.deletes'), ids.toList());
+  }
+
+  /// What the next sync does: cards to add to (or update in) the Sheet, and deleted cards to take out of it.
+  int get toSync => unsynced.length + _sheetDeletes.length;
+
+  /// Drive is connected and there's something to sync the user hasn't been asked about: the app asks whether to
+  /// sync (never automatic).
+  bool get shouldAskToSync =>
+      connected &&
+      !syncing &&
+      !loading &&
+      (unsynced.any((c) => c.cardId != null && !_syncDeclined.contains(c.cardId)) ||
+          _sheetDeletes.any((id) => !_syncDeclined.contains(id)));
+
+  /// "Not now": these cards stay in NoKard only, until the user syncs them.
+  Future<void> declineSync() async {
+    _syncDeclined = {..._syncDeclined, ...unsynced.map((c) => c.cardId).whereType<String>(), ..._sheetDeletes};
+    notifyListeners();
+    final p = await SharedPreferences.getInstance();
+    await p.setStringList(_k('sync.declined'), _syncDeclined.toList());
+  }
+
   /// Puts the cards saved before Google Drive was connected into the user's Sheet (photos to Drive) and marks them
   /// synced on the server. Returns how many were synced. Stops at the first Google error (tried again next time).
   Future<int> syncToDrive() async {
@@ -255,11 +301,20 @@ class AppState extends ChangeNotifier {
       while (true) {
         final pending = (await Api.listCards(session, notSynced: true)).where((c) => seen.add(c.id)).toList();
         if (pending.isEmpty) break;
-        // Already in the Sheet (synced before, but marking it on the server failed): just mark it.
-        final inSheet = {for (final c in _sheetContacts) c.cardId};
+        // Already in the Sheet: changed while Drive wasn't connected (or synced before, but marking it on the server
+        // failed). Its row gets the cells that differ.
+        final inSheet = {for (final c in _sheetContacts) if (c.cardId != null && c.row > 0) c.cardId!: c};
         for (final card in pending.reversed) {
           // Oldest first, so the Sheet keeps the order they were saved in.
-          if (!inSheet.contains(card.id)) {
+          final row = inSheet[card.id];
+          if (row != null) {
+            final changes = {
+              for (final col in columns)
+                if (!linkColumns.containsKey(col) && col != cardIdColumn && (card.record[col] ?? '') != (row.record[col] ?? ''))
+                  col: card.record[col],
+            };
+            if (changes.isNotEmpty) await sheet.update(row.row, changes);
+          } else {
             final front = card.hasFront ? await Api.cardPhoto(session, card.id) : null;
             final back = card.hasBack ? await Api.cardPhoto(session, card.id, back: true) : null;
             final record = {for (final col in columns) col: card.record[col], cardIdColumn: card.id};
@@ -270,6 +325,15 @@ class AppState extends ChangeNotifier {
           done++;
           notifyListeners();
         }
+      }
+      // Cards deleted while Drive wasn't connected: their rows go (photos to the Drive trash). One at a time, each
+      // with fresh row numbers (the rows below move up).
+      for (final id in _sheetDeletes.toList()) {
+        final row = (await sheet.list()).where((c) => c.cardId == id && c.row > 0).firstOrNull;
+        if (row != null) await sheet.delete(row);
+        await _setSheetDeletes(_sheetDeletes.where((x) => x != id).toSet());
+        done++;
+        notifyListeners();
       }
     } finally {
       syncing = false;
@@ -374,10 +438,21 @@ class AppState extends ChangeNotifier {
   /// Changes cells of a saved card (Status, Tags, Conversation Note…) and updates the list.
   Future<Contact> updateContact(Contact contact, Map<String, String?> changes) async {
     var target = _current(contact);
+    // Not in the Sheet yet: the change is made on our server, and goes to the Sheet when the card syncs.
     if (!target.synced) {
       await Api.updateCard(session, target.cardId!, record: changes);
       final updated = target.copyWith(changes);
       unsynced = [for (final c in unsynced) c.sameAs(target) ? updated : c];
+      notifyListeners();
+      return updated;
+    }
+    // In the Sheet, but Drive isn't connected: changed on our server and marked not synced, so the next sync
+    // updates its row in the Sheet.
+    if (!connected) {
+      await Api.updateCard(session, target.cardId!, record: changes, synced: false);
+      final updated = Contact({...target.record, ...changes}, 0, synced: false);
+      _serverCopies = _serverCopies.where((c) => !c.sameAs(target)).toList();
+      unsynced = [updated, ...unsynced.where((c) => !c.sameAs(target))];
       notifyListeners();
       return updated;
     }
@@ -404,9 +479,12 @@ class AppState extends ChangeNotifier {
   Future<void> deleteContact(Contact contact) async {
     var target = _current(contact);
     final f = scheduledFor(target);
-    if (!target.synced) {
+    if (!target.synced || !connected) {
       await Api.deleteCard(session, target.cardId!);
+      // In the Sheet, but Drive isn't connected: its row is removed from the Sheet at the next sync.
+      if (target.synced) await _setSheetDeletes({..._sheetDeletes, target.cardId!});
       unsynced = unsynced.where((c) => !c.sameAs(target)).toList();
+      _serverCopies = _serverCopies.where((c) => !c.sameAs(target)).toList();
       if (f != null) scheduled = await FollowUpScheduler.instance.remove(user, f.id);
       notifyListeners();
       return;
@@ -488,6 +566,8 @@ class AppState extends ChangeNotifier {
     events = p.getStringList(_k('events')) ?? [];
     currentEvent = p.getString(_k('event.current'));
     customTags = p.getStringList(_k('tags')) ?? [];
+    _syncDeclined = (p.getStringList(_k('sync.declined')) ?? []).toSet();
+    _sheetDeletes = (p.getStringList(_k('sheet.deletes')) ?? []).toSet();
     try {
       final raw = p.getString(_k('mycard'));
       myCard = raw == null ? null : MyCardInfo.fromJson(Map<String, dynamic>.from(jsonDecode(raw) as Map));

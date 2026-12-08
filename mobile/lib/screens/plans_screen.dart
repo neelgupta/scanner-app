@@ -9,13 +9,19 @@ import '../ui.dart';
 import 'purchase_history_screen.dart';
 import 'scan_screen.dart';
 
-/// Opens the scanner, or the plans first when there are no scans left. Returns what ScanScreen returns.
-Future<String?> openScanner(BuildContext context) async {
+/// With no scans left, shows the plans first. True when the user can scan (now).
+Future<bool> ensureCanScan(BuildContext context) async {
   final s = AppScope.read(context);
   if (s.plan?.canScan == false) {
     await openPage<void>(context, PlansScreen(message: s.plan!.blockedMessage));
-    if (!context.mounted || s.plan?.canScan == false) return null;
+    if (!context.mounted || s.plan?.canScan == false) return false;
   }
+  return true;
+}
+
+/// Opens the scanner, or the plans first when there are no scans left. Returns what ScanScreen returns.
+Future<String?> openScanner(BuildContext context) async {
+  if (!await ensureCanScan(context) || !context.mounted) return null;
   return openPage<String>(context, const ScanScreen());
 }
 
@@ -130,7 +136,7 @@ class _PlansScreenState extends State<PlansScreen> with WidgetsBindingObserver {
       body: RefreshIndicator(
         onRefresh: _load,
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
+          padding: withNavBar(context, const EdgeInsets.fromLTRB(20, 4, 20, 32)),
           children: [
             if (status != null) _StatusCard(status: status, message: status.canScan ? null : (widget.message ?? status.blockedMessage)),
             if (_awaitingPayment) ...[

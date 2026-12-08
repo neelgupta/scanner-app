@@ -228,7 +228,7 @@ class _FollowUpScreenState extends State<FollowUpScreen> {
             ),
             Expanded(
               child: ListView(
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+                padding: withNavBar(context, const EdgeInsets.fromLTRB(20, 8, 20, 16)),
                 children: [
                   Container(
                     padding: const EdgeInsets.all(4),

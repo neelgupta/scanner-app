@@ -51,7 +51,7 @@ class _PurchaseHistoryScreenState extends State<PurchaseHistoryScreen> {
       body: RefreshIndicator(
         onRefresh: _load,
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
+          padding: withNavBar(context, const EdgeInsets.fromLTRB(20, 4, 20, 32)),
           children: [
             if (_error != null)
               Panel(child: Text(_error!, style: TextStyle(color: theme.colorScheme.error)))
