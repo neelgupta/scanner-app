@@ -30,3 +30,5 @@ web/stats.json.tmp
 # Plans, scan allowances and payments
 web/billing.json
 web/billing.json.tmp
+# Notes for AI coding tools, written by Next.js when the dev server starts
+web/AGENTS.md
