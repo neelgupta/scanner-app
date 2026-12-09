@@ -10,6 +10,7 @@ import { type Db, postgresPool, withMigrations } from "./db";
 import { draftFollowUp } from "./draft";
 import { planSearch } from "./search";
 import { EmailStore, ensureEmailWorker } from "./email";
+import { EventStore } from "./events";
 import { ExtractionError, extractCard } from "./extract";
 import { type PaymentProvider, razorpay } from "./razorpay";
 import { SecretStore, applySecrets } from "./secrets";
@@ -34,6 +35,7 @@ export const deps = {
   aiUsage: new AiUsageStore(db),
   secrets: new SecretStore(db),
   email: new EmailStore(db),
+  events: new EventStore(db),
   payments: razorpay(config.razorpay.keyId, config.razorpay.keySecret) as PaymentProvider,
   publicUrl: config.publicUrl,
   sessionSecret: config.sessionSecret,

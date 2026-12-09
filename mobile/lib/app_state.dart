@@ -86,6 +86,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> start() async {
     await _loadPrefs();
+    unawaited(syncEvents());
     await FollowUpScheduler.instance.init();
     scheduled = await FollowUpScheduler.instance.load(user);
     googleEmail = await google.restore(user);
@@ -547,7 +548,11 @@ class AppState extends ChangeNotifier {
     if (c != null && c.isFollowUpDue) await updateContact(c, {'Status': 'Followed up'});
   }
 
-  // ---------- Events and tags (kept on this phone, per user) ----------
+  // ---------- Events and tags ----------
+  //
+  // Events are kept on our server (so they survive a reinstall and are the same on every phone), with a copy here for
+  // when the phone is offline. So is the event chosen now ("Saving to"): the same on every phone. The tags and My card
+  // are kept on this phone, per user.
 
   List<String> events = [];
   String? currentEvent;
@@ -565,6 +570,8 @@ class AppState extends ChangeNotifier {
     final p = await SharedPreferences.getInstance();
     events = p.getStringList(_k('events')) ?? [];
     currentEvent = p.getString(_k('event.current'));
+    // Never sent (chosen before it was kept on the server): send it, unless there's none.
+    _currentEventUnsent = p.getBool(_k('event.current.unsent')) ?? currentEvent != null;
     customTags = p.getStringList(_k('tags')) ?? [];
     _syncDeclined = (p.getStringList(_k('sync.declined')) ?? []).toSet();
     _sheetDeletes = (p.getStringList(_k('sheet.deletes')) ?? []).toSet();
@@ -579,15 +586,85 @@ class AppState extends ChangeNotifier {
   Future<void> setEvent(String? event) async {
     final p = await SharedPreferences.getInstance();
     final e = event?.trim();
+    _eventChoice++;
     if (e == null || e.isEmpty) {
       currentEvent = null;
       await p.remove(_k('event.current'));
     } else {
       currentEvent = e;
-      events = [e, ...events.where((x) => x != e)].take(20).toList();
+      events = [e, ...events.where((x) => x != e)].take(_maxEvents).toList();
       await p.setString(_k('event.current'), e);
       await p.setStringList(_k('events'), events);
     }
+    notifyListeners();
+    await _markCurrentEventUnsent(true);
+    // Offline: it's sent the next time the app opens or comes back (syncEvents).
+    await _sendCurrentEvent();
+  }
+
+  static const _maxEvents = 100;
+
+  /// The current event was changed on this phone and the server doesn't have it yet.
+  bool _currentEventUnsent = false;
+
+  /// Counts the user's choices, so an answer from the server that left before the latest one doesn't undo it.
+  int _eventChoice = 0;
+
+  Future<void> _markCurrentEventUnsent(bool unsent) async {
+    _currentEventUnsent = unsent;
+    final p = await SharedPreferences.getInstance();
+    await p.setBool(_k('event.current.unsent'), unsent);
+  }
+
+  /// Sends this phone's current event (or "No event") to the server, and takes its list back.
+  Future<void> _sendCurrentEvent() async {
+    final choice = _eventChoice;
+    try {
+      final r = await Api.setCurrentEvent(session, currentEvent);
+      if (choice != _eventChoice) return; // chosen again meanwhile: that one is being sent
+      await _markCurrentEventUnsent(false);
+      await _setEvents(r.events);
+    } catch (_) {}
+  }
+
+  /// Takes the server's events and current event, sending it any events made on this phone that it doesn't have
+  /// (made offline, or before events were kept on the server) and the current event if it was changed here offline.
+  /// Runs when the app opens and when it comes back, so a choice made on another phone shows here.
+  Future<void> syncEvents() async {
+    if (_syncingEvents) return;
+    _syncingEvents = true;
+    final choice = _eventChoice;
+    try {
+      var server = await Api.events(session);
+      final missing = events.where((e) => !server.events.contains(e)).toList();
+      // Oldest first, so the server keeps this phone's order.
+      for (final e in missing.reversed) {
+        server = await Api.useEvent(session, e);
+      }
+      if (choice != _eventChoice) return; // the user picked one meanwhile: setEvent sends it
+      if (_currentEventUnsent) {
+        await _sendCurrentEvent();
+        return;
+      }
+      if (server.current != currentEvent) {
+        currentEvent = server.current;
+        final p = await SharedPreferences.getInstance();
+        server.current == null ? await p.remove(_k('event.current')) : await p.setString(_k('event.current'), server.current!);
+      }
+      await _setEvents(server.events);
+    } catch (_) {
+      // Offline or an older server: what's on this phone is used.
+    } finally {
+      _syncingEvents = false;
+    }
+  }
+
+  bool _syncingEvents = false;
+
+  Future<void> _setEvents(List<String> list) async {
+    events = list.take(_maxEvents).toList();
+    final p = await SharedPreferences.getInstance();
+    await p.setStringList(_k('events'), events);
     notifyListeners();
   }
 
