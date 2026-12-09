@@ -76,16 +76,19 @@ class AuthLayout extends StatelessWidget {
                                     borderRadius: BorderRadius.circular(16),
                                     boxShadow: const [BoxShadow(color: Color(0x33000000), blurRadius: 16, offset: Offset(0, 6))],
                                   ),
-                                  child: const Icon(Icons.document_scanner_rounded, color: AppColors.primary, size: 28),
+                                  padding: const EdgeInsets.all(8),
+                                  child: Image.asset('assets/brand/nokard_mark.png'),
                                 ),
                                 const SizedBox(width: 14),
-                                const Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text('NoKard', style: TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w800)),
-                                    Text('Business card scanner',
-                                        style: TextStyle(color: Color(0xFFB9C6F7), fontSize: 13, fontWeight: FontWeight.w600)),
-                                  ],
+                                const Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text('NoKard', style: TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w800)),
+                                      Text('No more cards. Just smart connections.',
+                                          style: TextStyle(color: Color(0xFFB9C6F7), fontSize: 13, fontWeight: FontWeight.w600)),
+                                    ],
+                                  ),
                                 ),
                               ],
                             ),

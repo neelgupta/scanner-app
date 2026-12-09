@@ -8,6 +8,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from "react";
 import { AdminCtx, Expired, type Me, api, readToken, saveToken, useAdmin } from "./client";
+import mark from "./nokard-mark.svg";
 
 const NAV = [
   { href: "/admin", label: "Dashboard", icon: "M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z" },
@@ -68,7 +69,7 @@ export default function AdminShell({ children }: { children: ReactNode }) {
       <>
         <header className="bar">
           <div className="brand">
-            <span className="logo">N</span> NoKard
+            <span className="logo"><img src={mark.src} alt="" width={22} height={22} /></span> NoKard
           </div>
         </header>
         <main>
@@ -83,7 +84,7 @@ export default function AdminShell({ children }: { children: ReactNode }) {
       <div className="shell">
         <aside className="sidebar">
           <div className="brand">
-            <span className="logo">N</span> NoKard
+            <span className="logo"><img src={mark.src} alt="" width={22} height={22} /></span> NoKard
           </div>
           <nav aria-label="Admin">
             {NAV.filter((item) => me.admin || !item.adminOnly).map((item) => {
