@@ -211,6 +211,15 @@ class ServerConfig {
 typedef Account = ({PlanStatus? plan, String? name, String? photoUrl, String? email, String? phone, String? appLink});
 
 /// The logged-in app user.
+/// The user's events on the server, most recently used first, and the current one (null: "No event").
+class EventList {
+  EventList.fromJson(Map j)
+      : events = [for (final e in j['events'] as List? ?? []) e as String],
+        current = j['current'] as String?;
+  final List<String> events;
+  final String? current;
+}
+
 class Session {
   Session(this.token, this.username, this.name);
   final String token;
@@ -386,6 +395,30 @@ class Api {
       json['paymentsEnabled'] as bool? ?? false,
       (json['pending'] as Map?)?['url'] as String?,
     );
+  }
+
+  /// The user's events ("Saving to"), most recently used first, and the one new cards are saved under now.
+  static Future<EventList> events(Session session) async {
+    final req = http.Request('GET', await _uri('/events'))..headers['Authorization'] = 'Bearer ${session.token}';
+    return EventList.fromJson(await _send(req, const Duration(seconds: 30)) as Map);
+  }
+
+  /// Adds an event, or marks it as just used (the current one stays as it is).
+  static Future<EventList> useEvent(Session session, String name) async {
+    final req = http.Request('POST', await _uri('/events'))
+      ..headers['Authorization'] = 'Bearer ${session.token}'
+      ..headers['Content-Type'] = 'application/json'
+      ..body = jsonEncode({'name': name});
+    return EventList.fromJson(await _send(req, const Duration(seconds: 30)) as Map);
+  }
+
+  /// Sets the event new cards are saved under (added if new), or none ("No event").
+  static Future<EventList> setCurrentEvent(Session session, String? name) async {
+    final req = http.Request('PUT', await _uri('/events/current'))
+      ..headers['Authorization'] = 'Bearer ${session.token}'
+      ..headers['Content-Type'] = 'application/json'
+      ..body = jsonEncode({'name': name});
+    return EventList.fromJson(await _send(req, const Duration(seconds: 30)) as Map);
   }
 
   /// The plans the user has bought, newest first.

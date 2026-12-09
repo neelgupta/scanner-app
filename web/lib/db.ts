@@ -320,6 +320,29 @@ export const MIGRATIONS: string[] = [
   );
   create index email_clicks_outbox on email_clicks (outbox_id, button);
   `,
+  // 17: each user's events ("Saving to": the conference or expo new cards are saved under), so the list survives a
+  // reinstall and is the same on every phone. Starts with the events of the cards already saved.
+  `
+  create table events (
+    user_id uuid not null,
+    name text not null,
+    created timestamptz not null default now(),
+    last_used timestamptz not null default now(),
+    primary key (user_id, name)
+  );
+  create index events_recent on events (user_id, last_used desc);
+  insert into events (user_id, name, created, last_used)
+    select user_id, btrim(record->>'Event'), min(created), max(coalesce(saved_at, created))
+    from cards
+    where deleted_at is null and coalesce(btrim(record->>'Event'), '') <> ''
+    group by 1, 2
+  on conflict do nothing;
+  `,
+  // 18: the event new cards are saved under now (at most one per user; none: "No event"), the same on every phone.
+  `
+  alter table events add column current boolean not null default false;
+  create unique index events_one_current on events (user_id) where current;
+  `,
 ];
 
 /** Applies the migrations that haven't run yet. Safe if two servers start at once (advisory lock). */

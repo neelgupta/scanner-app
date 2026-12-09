@@ -98,10 +98,12 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  /// Coming back to the app: make sure the login is still valid.
+  /// Coming back to the app: make sure the login is still valid, and pick up events chosen on another phone.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _checkLogin();
+    if (state != AppLifecycleState.resumed) return;
+    _checkLogin();
+    _state.syncEvents();
   }
 
   bool _checking = false;
