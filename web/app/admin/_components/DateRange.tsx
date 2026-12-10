@@ -97,7 +97,7 @@ export function DateFilter({ range, earliest, onChange }: { range: Range; earlie
           />
         </svg>
         {range.label}
-        <span aria-hidden="true">▾</span>
+        <svg className="chev-down" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M6 9l6 6 6-6" /></svg>
       </button>
       {open && (
         <div className="datefilter-menu" role="menu">

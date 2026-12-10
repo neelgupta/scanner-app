@@ -219,9 +219,9 @@ export default function NetworkView() {
             Everyone with My network on. Updates every {POLL_MS / 1000} s; a trail shows where people moved while this page is open.
           </p>
         </div>
-        <div className="row">
+        <div className="net-actions">
           {stale > 0 && (
-            <label className="row small" style={{ marginTop: 0 }}>
+            <label className="check net-stale">
               <input type="checkbox" checked={showStale} onChange={(e) => setShowStale(e.target.checked)} /> Show {stale} not seen in 24 h
             </label>
           )}
@@ -231,16 +231,16 @@ export default function NetworkView() {
         </div>
       </div>
       {error && <p className="error">{error}</p>}
-      <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) 300px", gap: 16, alignItems: "start" }}>
-        <div className="card" style={{ padding: 0, overflow: "hidden" }}>
-          <div ref={box} style={{ height: "calc(100vh - 210px)", minHeight: 420 }} />
+      <div className="net-grid">
+        <div className="card net-map">
+          <div ref={box} className="net-map-box" />
         </div>
-        <div className="card" style={{ padding: 12, maxHeight: "calc(100vh - 210px)", overflowY: "auto" }}>
-          <p className="muted" style={{ margin: "4px 6px 10px" }}>
+        <div className="card net-list">
+          <p className="net-count">
             {members == null ? "Loading…" : `${live} active now`}
           </p>
           {members != null && !shown.length && (
-            <p className="muted small" style={{ margin: 6 }}>
+            <p className="muted net-empty">
               Nobody yet. Turn on My network in the app, or add test members: <code>npm run network-sim -- --near &lt;username&gt;</code>
             </p>
           )}
@@ -250,7 +250,7 @@ export default function NetworkView() {
               <button
                 key={p.id}
                 onClick={() => focus(p)}
-                style={{ display: "flex", gap: 10, alignItems: "center", width: "100%", textAlign: "left", border: "none", background: "none", padding: "8px 6px", borderRadius: 10 }}
+                className="net-person"
               >
                 <span
                   className="avatar initials"
@@ -258,14 +258,14 @@ export default function NetworkView() {
                 >
                   {initials(p.name)}
                 </span>
-                <span style={{ minWidth: 0 }}>
-                  <span style={{ fontWeight: 700 }}>{p.name}</span>
+                <span className="net-person-text">
+                  <span className="net-person-name">{p.name}</span>
                   {p.test && (
                     <span className="badge" style={{ marginLeft: 6 }}>
                       TEST
                     </span>
                   )}
-                  <span className="muted" style={{ display: "block", margin: 0, fontSize: 12.5 }}>
+                  <span className="net-person-sub">
                     {p.stale ? "Not seen for a while" : mo.label} · {timeAgo(p.updated)}
                   </span>
                 </span>

@@ -28,15 +28,15 @@ export function requireReader(): Reader {
     return "azure";
   }
   if (reader === "openai") {
-    if (!config.openai.apiKey) throw new ExtractionError("The OpenAI API key isn't set (admin panel → Plans → Settings → API keys).", 500);
+    if (!config.openai.apiKey) throw new ExtractionError("The OpenAI API key isn't set (admin panel → Settings → API keys).", 500);
     return "openai";
   }
   if (reader === "gemini") {
-    if (!config.geminiApiKey) throw new ExtractionError("The Gemini API key isn't set (admin panel → Plans → Settings → API keys).", 500);
+    if (!config.geminiApiKey) throw new ExtractionError("The Gemini API key isn't set (admin panel → Settings → API keys).", 500);
     return "gemini";
   }
   throw new ExtractionError(
-    "No AI is set up on the server: add an OpenAI or Gemini API key in the admin panel (Plans → Settings → API keys).",
+    "No AI is set up on the server: add an OpenAI or Gemini API key in the admin panel (Settings → API keys).",
     500,
   );
 }

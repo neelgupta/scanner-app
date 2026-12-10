@@ -1,6 +1,7 @@
 "use client";
 
 import { type FormEvent, useEffect, useRef, useState } from "react";
+import { SearchSelect } from "./SearchSelect";
 
 /** An in-page confirmation dialog (replaces the browser's confirm/prompt boxes). */
 export type DialogSpec = {
@@ -21,10 +22,9 @@ export function Dialog({ spec, onClose }: { spec: DialogSpec; onClose: () => voi
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const firstField = useRef<HTMLInputElement & HTMLButtonElement>(null);
-  const selectField = useRef<HTMLSelectElement>(null);
 
   useEffect(() => {
-    (firstField.current ?? selectField.current)?.focus();
+    firstField.current?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !busy) onClose();
     };
@@ -64,16 +64,10 @@ export function Dialog({ spec, onClose }: { spec: DialogSpec; onClose: () => voi
           </label>
         )}
         {spec.select && (
-          <label>
-            {spec.select.label}
-            <select className="field" ref={selectField} value={value} onChange={(e) => setValue(e.target.value)}>
-              {spec.select.options.map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
-          </label>
+          <div className="field-block">
+            <span className="field-label">{spec.select.label}</span>
+            <SearchSelect block label={spec.select.label} placeholder="Search…" value={value} options={spec.select.options} onChange={setValue} />
+          </div>
         )}
         {error && <p className="error">{error}</p>}
         <div className="dialog-actions">

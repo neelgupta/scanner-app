@@ -6,6 +6,8 @@ const nextConfig: NextConfig = {
   // Docker/Cloud Run builds a self-contained server (see Dockerfile).
   output: process.env.NEXT_STANDALONE ? "standalone" : undefined,
   poweredByHeader: false,
+  // The "N" dev badge (npm run dev only) sat on top of the admin sidebar's user name.
+  devIndicators: { position: "bottom-right" },
   // sharp is a native module: load it from node_modules at runtime instead of bundling it.
   serverExternalPackages: ["sharp"],
   async headers() {

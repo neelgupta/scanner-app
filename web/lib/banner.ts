@@ -28,7 +28,7 @@ export async function printBanner() {
   } else if (reader === "gemini") {
     console.log(`Card reading: Google Gemini (${config.geminiModels.join(", ")}); add an OpenAI key in the admin panel to switch`);
   } else {
-    console.log("⚠  No AI set up: add an OpenAI or Gemini API key in the admin panel (Plans → Settings). Scanning fails until then.");
+    console.log("⚠  No AI set up: add an OpenAI or Gemini API key in the admin panel (Settings). Scanning fails until then.");
   }
   try {
     const [allUsers, plans, settings] = await Promise.all([deps.users.list(), deps.billing.plans(), deps.billing.settings()]);
@@ -42,7 +42,7 @@ export async function printBanner() {
     console.log("   Check DATABASE_URL in .env and that PostgreSQL is running. Logins and scans fail until then.");
   }
   if (!config.razorpay.keyId || !config.razorpay.keySecret)
-    console.log("⚠  Online payment is off: add the Razorpay keys in the admin panel (Plans → Settings); admins can still give plans");
+    console.log("⚠  Online payment is off: add the Razorpay keys in the admin panel (Settings); admins can still give plans");
   if (!process.env.K_SERVICE) {
     console.log(`Same Wi-Fi address: http://${lanAddresses()[0] ?? "localhost"}:${port}`);
     if (process.env.PUBLIC_URL) console.log(`Public address: ${process.env.PUBLIC_URL}`);

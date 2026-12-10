@@ -11,6 +11,10 @@ import { draftFollowUp } from "./draft";
 import { planSearch } from "./search";
 import { EmailStore, ensureEmailWorker } from "./email";
 import { EventStore } from "./events";
+import { MailAccountStore } from "./mailAccounts";
+import { MailError, MailService, ensureMailWorker } from "./mailSend";
+import { MailTemplateStore } from "./mailTemplates";
+import { MailTriggers, rememberOrigin } from "./mailTriggers";
 import { NetworkStore } from "./network";
 import { ExtractionError, extractCard } from "./extract";
 import { type PaymentProvider, razorpay } from "./razorpay";
@@ -27,17 +31,28 @@ import { type UserRecord, UserStore } from "./users";
 const g = globalThis as { __cardScannerPool?: Db };
 const db = withMigrations((g.__cardScannerPool ??= postgresPool(config.databaseUrl)));
 
+/** System email (admin panel → Email): mailboxes, templates, routing and logs. */
+const mailAccounts = new MailAccountStore(db);
+const mail = new MailService(db, mailAccounts);
+const mailTemplates = new MailTemplateStore(db);
+const users = new UserStore(db);
+const billing = new BillingStore(db);
+
 /** What the routes use. Tests swap these for fakes. */
 export const deps = {
-  users: new UserStore(db),
+  users,
   stats: new StatsStore(db),
-  billing: new BillingStore(db),
+  billing,
   cards: new CardStore(db),
   aiUsage: new AiUsageStore(db),
   secrets: new SecretStore(db),
   email: new EmailStore(db),
   events: new EventStore(db),
   network: new NetworkStore(db),
+  mailAccounts,
+  mail,
+  mailTemplates,
+  mailTriggers: new MailTriggers(db, mail, mailTemplates, users, billing),
   payments: razorpay(config.razorpay.keyId, config.razorpay.keySecret) as PaymentProvider,
   publicUrl: config.publicUrl,
   sessionSecret: config.sessionSecret,
@@ -52,7 +67,7 @@ export const deps = {
 let ownPayments = deps.payments;
 
 /**
- * Loads the API keys from the admin panel (Plans → Settings) into `config`, at most every 15 seconds per server
+ * Loads the API keys from the admin panel (Settings) into `config`, at most every 15 seconds per server
  * (right away after the admin saves them). Every route runs this first, so a change needs no restart.
  */
 const keysState = globalThis as { __cardScannerKeysAt?: number };
@@ -88,9 +103,12 @@ export function route<A extends unknown[]>(fn: (req: Request, ...rest: A) => Pro
       // The template email sender: normally started with the server (instrumentation.ts); this covers a server
       // that was already running when it was added, or where that didn't run.
       ensureEmailWorker(deps.email, () => syncApiKeys());
+      // System email: scheduled sends and the date-based automatic emails (see lib/mailSend.ts).
+      ensureMailWorker(deps.mail, () => syncApiKeys(), () => deps.mailTriggers.checkDates());
+      rememberOrigin(publicOrigin(req));
       return await fn(req, ...rest);
     } catch (e) {
-      if (e instanceof HttpError || e instanceof ExtractionError) return json({ detail: e.message }, e.status);
+      if (e instanceof HttpError || e instanceof ExtractionError || e instanceof MailError) return json({ detail: e.message }, e.status);
       console.error(e);
       return json({ detail: "Something went wrong on the server." }, 500);
     }

@@ -702,7 +702,7 @@ async function accessToken(userId: string, encryptedRefresh: string): Promise<st
 /** A sign-in code from the app (gmail.send) → the refresh token and the Gmail address. */
 export async function exchangeGmailCode(code: string): Promise<{ email: string; refreshToken: string }> {
   if (!config.google.webClientId || !config.google.clientSecret)
-    throw new Error("Gmail sending isn't set up on the server yet (admin panel → Plans → Settings → API keys → Google).");
+    throw new Error("Gmail sending isn't set up on the server yet (admin panel → Settings → API keys → Google).");
   const res = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },

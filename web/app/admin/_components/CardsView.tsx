@@ -4,6 +4,7 @@
  * Cards: every card from every user. The server stores each scan as it's read (all app versions), and the app marks it
  * saved when the user saves it. Cards saved before the server kept them are only in users' own Google Sheets.
  */
+import { SearchSelect } from "./SearchSelect";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { Expired, adminImage, api, fmtDate, useAdmin } from "./client";
@@ -269,47 +270,48 @@ export default function CardsView() {
             style={{ minWidth: 280 }}
           />
         </form>
-        <select
+        <SearchSelect
+          label="User"
+          allLabel="All users"
+          placeholder="Search name or username…"
           value={user}
-          onChange={(e) => setParams({ user: e.target.value || null })}
-          aria-label="User"
-        >
-          <option value="">All users</option>
-          {data.users.map((u) => (
-            <option key={u.username} value={u.username}>
-              {u.name ? `${u.name} (${u.username})` : u.username}
-            </option>
-          ))}
-        </select>
-        <select
+          options={data.users.map((u) => ({ value: u.username, label: u.name || u.username, sub: u.name ? u.username : undefined }))}
+          onChange={(v) => setParams({ user: v || null })}
+        />
+        <SearchSelect
+          label="State"
+          allLabel="All cards"
+          placeholder="Search states…"
           value={kind}
-          onChange={(e) => setParams({ kind: e.target.value || null })}
-          aria-label="State"
-        >
-          <option value="">All cards</option>
-          <option value="saved">Saved in the app</option>
-          <option value="not_synced">Saved · not in Sheet yet</option>
-          <option value="scanned">Scanned</option>
-          <option value="removed">Deleted by users</option>
-        </select>
-        <label className="muted small">
-          From{" "}
-          <input
-            type="date"
-            value={from}
-            max={to || undefined}
-            onChange={(e) => setParams({ from: e.target.value || null })}
-          />
-        </label>
-        <label className="muted small">
-          To{" "}
-          <input
-            type="date"
-            value={to}
-            min={from || undefined}
-            onChange={(e) => setParams({ to: e.target.value || null })}
-          />
-        </label>
+          options={[
+            { value: "saved", label: "Saved in the app" },
+            { value: "not_synced", label: "Saved · not in Sheet yet" },
+            { value: "scanned", label: "Scanned" },
+            { value: "removed", label: "Deleted by users" },
+          ]}
+          onChange={(v) => setParams({ kind: v || null })}
+        />
+        <div className="date-pair">
+          <label>
+            From
+            <input
+              type="date"
+              value={from}
+              max={to || undefined}
+              onChange={(e) => setParams({ from: e.target.value || null })}
+            />
+          </label>
+          <span aria-hidden="true">–</span>
+          <label>
+            To
+            <input
+              type="date"
+              value={to}
+              min={from || undefined}
+              onChange={(e) => setParams({ to: e.target.value || null })}
+            />
+          </label>
+        </div>
         {filtered && (
           <button
             className="link"
@@ -371,12 +373,12 @@ export default function CardsView() {
                     </td>
                     <td>
                       {c.username}
-                      {c.name && <div className="muted small">{c.name}</div>}
+                      {c.name && <div className="name">{c.name}</div>}
                     </td>
                     <td>
                       <strong>{v(r, "Name") || "—"}</strong>
                       {v(r, "Designation") && (
-                        <div className="muted small">{v(r, "Designation")}</div>
+                        <div className="name">{v(r, "Designation")}</div>
                       )}
                     </td>
                     <td>{v(r, "Business") || "—"}</td>
@@ -466,7 +468,7 @@ function Thumb({
     display: "block",
   } as const;
   if (!card.hasFront || failed)
-    return <span className="muted small">No photo</span>;
+    return <span className="no-photo">No photo</span>;
   if (!src) return <span style={{ ...box, background: "var(--bg)" }} />;
   // eslint-disable-next-line @next/next/no-img-element
   return <img src={src} alt="Card" style={{ ...box, objectFit: "cover" }} />;

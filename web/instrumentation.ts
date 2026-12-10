@@ -7,5 +7,8 @@ export async function register() {
     const { deps, syncApiKeys } = await import("./lib/http");
     const { startEmailWorker } = await import("./lib/email");
     startEmailWorker(deps.email, () => syncApiKeys());
+    // System email (admin panel → Email): scheduled sends and date-based emails, every minute.
+    const { ensureMailWorker } = await import("./lib/mailSend");
+    ensureMailWorker(deps.mail, () => syncApiKeys(), () => deps.mailTriggers.checkDates());
   }
 }

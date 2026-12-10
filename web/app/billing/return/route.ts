@@ -34,7 +34,10 @@ export async function GET(req: Request) {
     return page("Payment not confirmed", "We couldn't confirm this payment. If money was taken, open the app's Plans screen; it checks again. Otherwise contact support.", false);
 
   if (ret.status === "paid") {
-    if (await deps.billing.markPaid(payment.id, ret.paymentId)) console.log(`payment ${payment.id}: ${payment.username} bought ${payment.planName}`);
+    if (await deps.billing.markPaid(payment.id, ret.paymentId)) {
+      console.log(`payment ${payment.id}: ${payment.username} bought ${payment.planName}`);
+      void deps.mailTriggers.planPurchased(payment.id).catch(() => {});
+    }
     return page("Payment received", `Your ${payment.planName} plan is active. Go back to the NoKard app to keep scanning.`, true);
   }
   await syncPayment(payment);

@@ -36,6 +36,7 @@ export const POST = route(async (req) => {
   const photoV = jpeg ? await deps.users.setPhoto(username, jpeg) : null;
   await deps.stats.record(username, "login");
   console.log(`new sign-up: ${username}`);
+  deps.mailTriggers.fire("user_registered", username);
   return json(
     {
       token: createSession(username, deps.sessionSecret),

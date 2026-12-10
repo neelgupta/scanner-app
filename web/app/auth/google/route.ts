@@ -62,6 +62,7 @@ export const POST = route(async (req) => {
       user = (await deps.users.find(username))!;
       created = true;
       console.log(`google: new sign-up ${username} (${g.email})`);
+      deps.mailTriggers.fire("user_registered", username);
     }
   }
 

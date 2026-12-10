@@ -68,6 +68,8 @@ export const POST = route(async (req) => {
     ),
     user.admin ? undefined : deps.billing.status(user.username),
   ]);
+  // That was the last free scan: "Free scans used up" (if the admin has published one).
+  if (charged === "free" && plan?.state === "none" && plan.reason === "free_used") deps.mailTriggers.fire("free_scans_used_up", user.username);
   const s = (ms: number) => (ms / 1000).toFixed(1);
   console.log(
     `scan by ${user.username}${backJpeg ? " (front + back)" : ""}: ${s(Date.now() - t0)}s ` +

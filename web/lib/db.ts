@@ -356,6 +356,137 @@ export const MIGRATIONS: string[] = [
   );
   create index network_lat on network (lat);
   `,
+  // 20: system email, set up by the admin (Email in the admin panel; see lib/mailShared.ts and lib/mailSend.ts).
+  // mail_accounts: the mailboxes NoKard sends from (SMTP, or Gmail connected with OAuth); secrets are encrypted.
+  // mail_templates: what is sent, by category; mail_routing_rules: which mailbox sends a category, and when;
+  // mail_scheduled: emails waiting for their time; mail_logs: one row per attempt; mail_triggers: automatic emails
+  // already sent (plan ending, plan ended…), so each goes once.
+  `
+  create table mail_accounts (
+    id uuid primary key default gen_random_uuid(),
+    auth_type text not null default 'smtp' check (auth_type in ('smtp', 'oauth_google')),
+    label text not null,
+    from_name text,
+    from_email text not null,
+    smtp_host text,
+    smtp_port integer,
+    smtp_user text,
+    smtp_pass text,                                      -- encrypted ("iv.tag.data", base64)
+    google_refresh_token text,                           -- encrypted
+    active boolean not null default true,
+    last_used_at timestamptz,
+    created_by text,
+    created timestamptz not null default now(),
+    updated timestamptz not null default now()
+  );
+  create index mail_accounts_rotation on mail_accounts (active, last_used_at nulls first);
+  create unique index mail_accounts_google on mail_accounts (lower(from_email)) where auth_type = 'oauth_google';
+
+  create table mail_templates (
+    id uuid primary key default gen_random_uuid(),
+    name text not null,
+    category text not null,
+    subject text not null,
+    body text not null,                                  -- built from the blocks on save; used when there are none
+    blocks jsonb not null default '[]',
+    reply_to text,
+    default_cc text,
+    default_bcc text,
+    footer text,
+    attach_invoice boolean not null default false,       -- plan_purchased: attach the payment's GST invoice PDF
+    published boolean not null default false,
+    created_by text,
+    created timestamptz not null default now(),
+    updated timestamptz not null default now()
+  );
+  create index mail_templates_category on mail_templates (category, published, updated desc);
+
+  create table mail_template_files (
+    id uuid primary key default gen_random_uuid(),
+    template_id uuid not null references mail_templates (id) on delete cascade,
+    filename text not null,
+    mime text not null,
+    size integer not null,
+    data bytea not null,
+    created timestamptz not null default now()
+  );
+  create index mail_template_files_template on mail_template_files (template_id);
+
+  -- Pictures for image blocks, served at /mail-image/<id> (emails link to them, so they're public).
+  create table mail_images (
+    id uuid primary key default gen_random_uuid(),
+    template_id uuid references mail_templates (id) on delete set null,
+    mime text not null,
+    data bytea not null,
+    created timestamptz not null default now()
+  );
+
+  create table mail_routing_rules (
+    id uuid primary key default gen_random_uuid(),
+    event_type text not null unique,
+    mail_account_id uuid references mail_accounts (id) on delete set null,
+    timing jsonb not null default '{"mode":"immediate"}',
+    active boolean not null default true,
+    created_by text,
+    created timestamptz not null default now(),
+    updated timestamptz not null default now()
+  );
+
+  create table mail_scheduled (
+    id uuid primary key default gen_random_uuid(),
+    event_type text not null,
+    rule_id uuid,
+    mail_account_id uuid,
+    to_email text not null,
+    subject text not null,
+    html text not null,
+    cc text,
+    bcc text,
+    reply_to text,
+    attachments jsonb not null default '[]',             -- [{filename, contentType, content (base64)}]
+    send_at timestamptz not null,
+    status text not null default 'pending' check (status in ('pending', 'sending', 'sent', 'failed')),
+    error text,
+    username text,
+    payment_id text,
+    template_id uuid,
+    sent_by text,
+    created timestamptz not null default now(),
+    sent_at timestamptz
+  );
+  create index mail_scheduled_due on mail_scheduled (status, send_at);
+
+  create table mail_logs (
+    id uuid primary key default gen_random_uuid(),
+    event_type text not null,
+    mail_account_id uuid,
+    mail_account_label text,
+    mail_account_from_email text,
+    to_email text not null,
+    subject text not null,
+    status text not null check (status in ('sent', 'failed')),
+    message_id text,
+    error text,
+    sent_at timestamptz not null default now(),
+    scheduled_email_id uuid,
+    sent_by text,
+    username text,
+    payment_id text,
+    template_id uuid,
+    resend_payload jsonb,                                -- failed sends only: html, cc, bcc, replyTo, attachments
+    has_resend_payload boolean not null default false,
+    resent_from_log_id uuid,
+    resent_log_id uuid,
+    resent_at timestamptz
+  );
+  create index mail_logs_sent on mail_logs (sent_at desc);
+  create index mail_logs_status on mail_logs (status, sent_at desc);
+
+  create table mail_triggers (
+    key text primary key,
+    at timestamptz not null default now()
+  );
+  `,
 ];
 
 /** Applies the migrations that haven't run yet. Safe if two servers start at once (advisory lock). */
