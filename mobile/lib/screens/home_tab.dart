@@ -15,6 +15,7 @@ import 'contact_screen.dart';
 import 'email_templates_screen.dart';
 import 'follow_up_screen.dart';
 import 'my_card_screen.dart';
+import 'network_screen.dart';
 import '../profile_photo.dart';
 import 'plans_screen.dart';
 import 'purchase_history_screen.dart';
@@ -728,6 +729,15 @@ Future<void> showAccountSheet(BuildContext context) {
                 onTap: () {
                   Navigator.pop(sheetContext);
                   openPage(context, const MyCardScreen());
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.travel_explore_rounded),
+                title: const Text('My network'),
+                subtitle: const Text('NoKard users near you, on a map'),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  openPage(context, const NetworkScreen());
                 },
               ),
               ListTile(

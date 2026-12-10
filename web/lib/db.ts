@@ -343,6 +343,19 @@ export const MIGRATIONS: string[] = [
   alter table events add column current boolean not null default false;
   create unique index events_one_current on events (user_id) where current;
   `,
+  // 19: "My network": where each user who turned it on was last seen (a row = on; turning it off removes the row),
+  // so app users near each other can find one another on a map. `phone` is the WhatsApp number they share (their
+  // My card number, kept on the phone); without one, their account's mobile number is used.
+  `
+  create table network (
+    user_id uuid primary key,
+    lat double precision not null check (lat between -90 and 90),
+    lng double precision not null check (lng between -180 and 180),
+    phone text,
+    updated timestamptz not null default now()
+  );
+  create index network_lat on network (lat);
+  `,
 ];
 
 /** Applies the migrations that haven't run yet. Safe if two servers start at once (advisory lock). */

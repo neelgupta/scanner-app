@@ -11,6 +11,7 @@ import { draftFollowUp } from "./draft";
 import { planSearch } from "./search";
 import { EmailStore, ensureEmailWorker } from "./email";
 import { EventStore } from "./events";
+import { NetworkStore } from "./network";
 import { ExtractionError, extractCard } from "./extract";
 import { type PaymentProvider, razorpay } from "./razorpay";
 import { SecretStore, applySecrets } from "./secrets";
@@ -36,6 +37,7 @@ export const deps = {
   secrets: new SecretStore(db),
   email: new EmailStore(db),
   events: new EventStore(db),
+  network: new NetworkStore(db),
   payments: razorpay(config.razorpay.keyId, config.razorpay.keySecret) as PaymentProvider,
   publicUrl: config.publicUrl,
   sessionSecret: config.sessionSecret,
@@ -130,6 +132,7 @@ export const limits = {
   draft: rateLimiter(() => 120, 60 * 60 * 1000),
   search: rateLimiter(() => 200, 60 * 60 * 1000),
   register: rateLimiter(() => 5, 60 * 60 * 1000), // per address: slows fake sign-ups for free scans
+  network: rateLimiter(() => 1500, 60 * 60 * 1000), // per user: My network map (reloads every 5 s, plus location updates)
 };
 
 export function resetLimits() {

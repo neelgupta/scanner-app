@@ -6,6 +6,7 @@ import 'dart:async';
 
 import '../app_state.dart';
 import '../main.dart';
+import '../network.dart';
 import '../scheduler.dart';
 import '../theme.dart';
 import 'chat_tab.dart';
@@ -66,6 +67,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
       _state.start();
       WidgetsBinding.instance.addObserver(this);
       _checkLogin();
+      _shareLocation();
     }
     // Cards not in the Sheet yet (Drive just connected, or saved while it wasn't): ask before syncing them.
     _state.addListener(_maybeAskToSync);
@@ -104,7 +106,11 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
     if (state != AppLifecycleState.resumed) return;
     _checkLogin();
     _state.syncEvents();
+    _shareLocation();
   }
+
+  /// My network on: tell the server where you are now (never asks for permission here).
+  void _shareLocation() => Network.refreshIfActive(widget.session, phone: _state.myCard?.phone);
 
   bool _checking = false;
 

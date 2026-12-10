@@ -6,6 +6,8 @@
 	<string>Used to record a short voice note about the person you just met.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Turns your voice note into text.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>My network shows you to other NoKard users near you, and them to you, while it is on.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Card Scanner uses the camera to photograph cards.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
