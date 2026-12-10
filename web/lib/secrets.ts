@@ -1,5 +1,5 @@
 /**
- * API keys set in the admin panel (Plans → Settings → API keys): Razorpay, Gemini, OpenAI (and its model) and Azure.
+ * API keys set in the admin panel (Settings → API keys): Razorpay, Gemini, OpenAI (and its model) and Azure.
  *
  * They're kept in the settings table (key 'secrets'), encrypted with a key made from SESSION_SECRET, and copied into
  * `config` so the card readers and payments use them. The admin panel is the only source: the first time the server
@@ -126,7 +126,7 @@ export class SecretStore {
       }
       stored.known = [...known];
       await this.write(stored);
-      if (count) console.log(`API keys: imported ${count} from web/.env into the admin panel. Manage them in Plans → Settings.`);
+      if (count) console.log(`API keys: imported ${count} from web/.env into the admin panel. Manage them in Settings.`);
     }
     const values: Secrets = {};
     const unreadable: SecretName[] = [];

@@ -4,6 +4,7 @@
  * One user, everything the admin can see: profile, plan, activity (last 30 days and totals), AI usage and payments.
  * Also the cards they saved, and whether each is in their Google Sheet yet (synced) or only on our server.
  */
+import { SearchSelect } from "./SearchSelect";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
@@ -209,30 +210,54 @@ export default function UserDetailView({ username }: { username: string }) {
         <span className="muted range-text">
           {data.range.from === data.range.to ? longDay(data.range.from) : `${longDay(data.range.from)} – ${longDay(data.range.to)}`}
         </span>
-        <select value={provider} onChange={(e) => setParams({ provider: e.target.value || null })} aria-label="AI service">
-          <option value="">All AI services</option>
-          <option value="azure-ocr">Azure OCR</option>
-          <option value="openai">OpenAI</option>
-          <option value="gemini">Google Gemini</option>
-        </select>
-        <select value={purpose} onChange={(e) => setParams({ purpose: e.target.value || null })} aria-label="AI purpose">
-          <option value="">All AI purposes</option>
-          <option value="scan">Card scans</option>
-          <option value="draft">Follow-up drafts</option>
-          <option value="search">AI search</option>
-        </select>
-        <select value={status} onChange={(e) => setParams({ status: e.target.value || null })} aria-label="Payment status">
-          <option value="">All payments</option>
-          <option value="paid">Paid</option>
-          <option value="created">Waiting</option>
-          <option value="expired">Not paid</option>
-          <option value="failed">Failed</option>
-        </select>
-        <select value={drive} onChange={(e) => setParams({ drive: e.target.value || null })} aria-label="Google Drive">
-          <option value="">All cards</option>
-          <option value="synced">Synced to Drive</option>
-          <option value="not_synced">Not synced</option>
-        </select>
+        <SearchSelect
+          label="AI service"
+          allLabel="All AI services"
+          placeholder="Search services…"
+          value={provider}
+          options={[
+            { value: "azure-ocr", label: "Azure OCR" },
+            { value: "openai", label: "OpenAI" },
+            { value: "gemini", label: "Google Gemini" },
+          ]}
+          onChange={(v) => setParams({ provider: v || null })}
+        />
+        <SearchSelect
+          label="AI purpose"
+          allLabel="All AI purposes"
+          placeholder="Search purposes…"
+          value={purpose}
+          options={[
+            { value: "scan", label: "Card scans" },
+            { value: "draft", label: "Follow-up drafts" },
+            { value: "search", label: "AI search" },
+          ]}
+          onChange={(v) => setParams({ purpose: v || null })}
+        />
+        <SearchSelect
+          label="Payment status"
+          allLabel="All payments"
+          placeholder="Search payment states…"
+          value={status}
+          options={[
+            { value: "paid", label: "Paid" },
+            { value: "created", label: "Waiting" },
+            { value: "expired", label: "Not paid" },
+            { value: "failed", label: "Failed" },
+          ]}
+          onChange={(v) => setParams({ status: v || null })}
+        />
+        <SearchSelect
+          label="Google Drive"
+          allLabel="All cards"
+          placeholder="Search…"
+          value={drive}
+          options={[
+            { value: "synced", label: "Synced to Drive" },
+            { value: "not_synced", label: "Not synced" },
+          ]}
+          onChange={(v) => setParams({ drive: v || null })}
+        />
         {(provider || purpose || status || drive || params.get("range")) && (
           <button
             className="link"
@@ -395,7 +420,7 @@ export default function UserDetailView({ username }: { username: string }) {
       <div className="card list">
         <div className="card-head">
           <h2>Saved cards</h2>
-          <span className="muted small">
+          <span className="card-head-note">
             {n(cards.counts.total)} saved · {n(cards.counts.synced)} synced · {n(cards.counts.notSynced)} not synced
             {cards.counts.scanned ? ` · ${n(cards.counts.scanned)} scanned only` : ""}
             {cards.counts.deleted ? ` · ${n(cards.counts.deleted)} deleted by the user` : ""}
@@ -422,7 +447,7 @@ export default function UserDetailView({ username }: { username: string }) {
                   <td title={new Date(c.created).toLocaleString()}>{fmtDate(c.created)}</td>
                   <td>
                     <strong>{c.record.Name || "—"}</strong>
-                    {c.record.Designation && <div className="muted small">{c.record.Designation}</div>}
+                    {c.record.Designation && <div className="name">{c.record.Designation}</div>}
                   </td>
                   <td>{c.record.Business || "—"}</td>
                   <td className="mono">{c.record.Contact1 || c.record.Contact2 || "—"}</td>

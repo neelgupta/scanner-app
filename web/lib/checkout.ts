@@ -34,7 +34,10 @@ export async function syncPayment(p: Payment, now = new Date()): Promise<void> {
   try {
     const link = await deps.payments.fetchLink(p.linkId);
     if (link.status === "paid" && link.amountPaid >= p.total) {
-      if (await deps.billing.markPaid(p.id, link.paymentId, now)) console.log(`payment ${p.id}: ${p.username} bought ${p.planName}`);
+      if (await deps.billing.markPaid(p.id, link.paymentId, now)) {
+        console.log(`payment ${p.id}: ${p.username} bought ${p.planName}`);
+        void deps.mailTriggers.planPurchased(p.id).catch(() => {});
+      }
     } else if (link.status === "expired" || link.status === "cancelled") {
       await deps.billing.updatePayment(p.id, { status: "expired" });
     }

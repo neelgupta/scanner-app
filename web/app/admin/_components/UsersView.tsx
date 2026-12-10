@@ -4,6 +4,8 @@
  * Users page: add, reset password, rename and remove app users; see their plan and give or end one; make them staff
  * (they can then log in to this panel). Staff see the page too, but can only add users and edit regular users.
  */
+import { ICON, Svg } from "./emailClient";
+import { SearchSelect } from "./SearchSelect";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
@@ -288,8 +290,8 @@ export default function UsersView() {
             {users ? `${counts.all} app ${counts.all === 1 ? "user" : "users"}${counts.removed ? ` · ${counts.removed} removed` : ""}` : "Loading…"}
           </p>
         </div>
-        <button className="primary" onClick={() => (setEditing(null), setAdding(true))}>
-          + Add user
+        <button className="primary btn-icon" onClick={() => (setEditing(null), setAdding(true))}>
+          <Svg d={ICON.plus} /> Add user
         </button>
       </div>
 
@@ -343,16 +345,16 @@ export default function UsersView() {
             onKeyDown={(e) => e.key === "Escape" && setSearch("")}
           />
         </label>
-        <label className="sort">
+        <div className="sort">
           <span>Sort</span>
-          <select value={sort} onChange={(e) => setParams({ sort: e.target.value })}>
-            {SORTS.map((x) => (
-              <option key={x.key} value={x.key}>
-                {x.label}
-              </option>
-            ))}
-          </select>
-        </label>
+          <SearchSelect
+            label="Sort"
+            placeholder="Search sort orders…"
+            value={sort}
+            options={SORTS.map((x) => ({ value: x.key, label: x.label }))}
+            onChange={(v) => setParams({ sort: v })}
+          />
+        </div>
       </div>
       <div className="chips" role="group" aria-label="Filter users">
         {FILTERS.map((f) => (

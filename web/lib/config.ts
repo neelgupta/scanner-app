@@ -17,7 +17,7 @@ export const config = {
     .filter(Boolean),
   /**
    * Sending template emails from users' Gmail: the OAuth web client and its secret, used to turn the sign-in code the
-   * app gets into a Gmail refresh token. Set in the admin panel (Plans → Settings → API keys).
+   * app gets into a Gmail refresh token. Set in the admin panel (Settings → API keys).
    */
   google: { webClientId: "", clientSecret: "" },
   /**
@@ -61,6 +61,25 @@ export const config = {
    * /app.apk (PUBLIC_URL, or the address the app reached it at, which is localhost while developing).
    */
   appDownloadUrl: process.env.APP_DOWNLOAD_URL?.trim() ?? "",
+  /**
+   * System email (admin panel → Email): the mailbox used when no mail account is active there. Optional.
+   * EMAIL_FROM is the sender, e.g. "NoKard <hello@example.com>" or just the address.
+   */
+  smtp: {
+    host: process.env.SMTP_HOST?.trim() ?? "",
+    port: Number(process.env.SMTP_PORT ?? 587),
+    user: process.env.SMTP_USER?.trim() ?? "",
+    pass: process.env.SMTP_PASS ?? "",
+    from: process.env.EMAIL_FROM?.trim() ?? "",
+  },
+  /** Which library sends system email (lib/mailProvider.ts). Only "nodemailer" so far. */
+  emailProvider: process.env.EMAIL_PROVIDER?.trim() || "nodemailer",
+  /**
+   * Where Google sends the admin back after connecting a Gmail mailbox (admin panel → Email → Mail accounts). Empty:
+   * <PUBLIC_URL, or the admin panel's address>/admin/api/mail-accounts/oauth/google/callback. It must be listed under
+   * "Authorized redirect URIs" of the Google web client (the one in Settings → API keys).
+   */
+  googleOauthRedirectUri: process.env.GOOGLE_OAUTH_REDIRECT_URI?.trim() ?? "",
 };
 
 /** Settings the Azure reader still needs (Document Intelligence for the text, OpenAI to sort it). */

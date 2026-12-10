@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Plans → Settings → API keys: Razorpay, OpenAI, Gemini and Azure. The server keeps them encrypted and uses them
+ * Settings → API keys: Razorpay, OpenAI, Gemini and Azure. The server keeps them encrypted and uses them
  * within seconds of saving; secrets are only ever shown here as ••••1234. Each service has a Test button.
  */
 import { type FormEvent, useCallback, useEffect, useState } from "react";

@@ -15,5 +15,6 @@ export const POST = route(async (req, ctx: Ctx) => {
   if (!parsed.success) throw new HttpError(400, "A password must be at least 8 characters.");
   const pw = await deps.users.setPassword(user.username, { password: parsed.data.password, create: false });
   console.log(`admin ${me.username} reset the password of ${user.username}`);
+  deps.mailTriggers.fire("password_reset", user.username, { extra: { new_password: pw }, sentBy: me.username });
   return json({ username: user.username, password: pw });
 });

@@ -70,6 +70,12 @@ Open `http://localhost:8000/admin` (from another computer on the Wi-Fi: `http://
 - rename a user
 - remove a user (they're signed out immediately)
 
+- **Email** (`/admin/email`, admins only): the emails NoKard itself sends to app users. These are separate from the templates users make in the app, which go from their own Gmail.
+  - **Templates:** built from blocks (text, image, buttons, divider, space), with `{{variables}}` and a live preview. Categories marked ⚡ go out on their own: welcome, plan bought (can attach the GST invoice), plan given, plan ending soon (7 days before), plan ended, free scans used up, and password reset. Each of those uses the newest *published* template of its category; drafts never send. General and Announcement templates are sent by hand (**Send**, to chosen users).
+  - **Mail accounts:** SMTP mailboxes, or Gmail connected with **Connect Google Account**. That uses the Google web client from Settings → API keys; add `<PUBLIC_URL>/admin/api/mail-accounts/oauth/google/callback` to its Authorized redirect URIs. Active mailboxes take turns sending. With none active, `SMTP_HOST`… in `.env` is used.
+  - **Routing:** optional rules per category: which mailbox sends it, and when (right away, after a delay, at a time of day, or days before or after the plan's end date). Later sends wait in a queue that is checked every minute.
+  - **Logs:** every attempt, with filters and CSV export. A failed email can be viewed and sent again.
+
 Users created here are app users. The only admin is the panel login made by the seeder: set `ADMIN_USERNAME` and `ADMIN_PASSWORD` in `web/.env`, then run:
 
 ```bash

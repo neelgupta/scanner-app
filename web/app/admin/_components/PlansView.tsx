@@ -1,10 +1,11 @@
 "use client";
 
 /** Plans page: free scans, subscription plans (add, edit, hide, delete), GST invoice details, payments and revenue. */
+import { ICON, Svg } from "./emailClient";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { type AdminPlan, type InvoiceSettings, type Payment, Expired, api, rupees, timeAgo, useAdmin } from "./client";
 import { csvTime, downloadCsv } from "./csv";
-import { ApiKeysCard } from "./ApiKeysCard";
+import Link from "next/link";
 import { Dialog, type DialogSpec } from "./Dialog";
 import { RowMenu } from "./RowMenu";
 
@@ -17,8 +18,8 @@ type Billing = {
   totals: { revenue: number; gst: number; paidCount: number; activeSubscribers: number; outOfScans: number };
 };
 
-type Tab = "plans" | "payments" | "settings";
-const TABS: Tab[] = ["plans", "payments", "settings"];
+type Tab = "plans" | "payments";
+const TABS: Tab[] = ["plans", "payments"];
 
 const STATUS_LABEL: Record<Payment["status"], string> = { paid: "Paid", created: "Waiting", expired: "Not paid", failed: "Failed" };
 
@@ -27,12 +28,13 @@ export default function PlansView() {
   const [data, setData] = useState<Billing | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<AdminPlan | "new" | null>(null);
-  const [editingInvoice, setEditingInvoice] = useState(false);
   const [dialog, setDialog] = useState<DialogSpec | null>(null);
   // The open tab, kept in the address (#payments) so a refresh stays on it.
   const [tab, setTab] = useState<Tab>("plans");
   useEffect(() => {
     const read = () => {
+      // Settings used to be a tab here: old links go to the Settings page.
+      if (window.location.hash === "#settings") return void window.location.replace("/admin/settings");
       const h = window.location.hash.slice(1) as Tab;
       setTab(TABS.includes(h) ? h : "plans");
     };
@@ -85,22 +87,6 @@ export default function PlansView() {
       },
     });
 
-  const editFreeScans = () =>
-    setDialog({
-      title: "Free scans",
-      message: "How many scans every user gets before they need a plan. Changing it applies to existing users too.",
-      confirmLabel: "Save",
-      input: { label: "Free scans per user", initial: String(data?.settings.freeScans ?? 10) },
-      onConfirm: async (v) => {
-        const n = Number(v.trim());
-        if (!Number.isInteger(n) || n < 0 || n > 1000) return "Enter a whole number from 0 to 1000.";
-        await act(async () => {
-          await api("PATCH", "/admin/api/billing", { freeScans: n });
-          await load();
-        });
-      },
-    });
-
   const exportPayments = () => {
     if (!data) return;
     downloadCsv("nokard-payments.csv", [
@@ -128,8 +114,8 @@ export default function PlansView() {
           <p className="muted">What users can buy in the app after their free scans.</p>
         </div>
         {tab === "plans" && (
-          <button className="primary" onClick={() => setEditing("new")}>
-            + Add plan
+          <button className="primary btn-icon" onClick={() => setEditing("new")}>
+            <Svg d={ICON.plus} /> Add plan
           </button>
         )}
       </div>
@@ -142,9 +128,9 @@ export default function PlansView() {
           {!data.paymentsEnabled && (
             <div className="card notice">
               <strong>Online payment is off.</strong> Users can see the plans but can't pay in the app yet. Add the Razorpay keys under{" "}
-              <button className="link" style={{ padding: 0 }} onClick={() => open("settings")}>
+              <Link className="link" href="/admin/settings#api-keys">
                 Settings → API keys
-              </button>
+              </Link>
               . Until then you can give a plan from the Users page.
             </div>
           )}
@@ -161,15 +147,11 @@ export default function PlansView() {
               [
                 ["plans", "Plans", data.plans.length],
                 ["payments", "Payments", data.payments.length],
-                ["settings", "Settings", null],
               ] as const
             ).map(([id, label, count]) => (
               <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? "tab on" : "tab"} onClick={() => open(id)}>
                 {label}
-                {count !== null && <span className="tab-count">{count}</span>}
-                {id === "settings" && (!data.invoice.ready || !data.paymentsEnabled) && (
-                  <span className="tab-dot" title={!data.paymentsEnabled ? "Razorpay keys aren't set" : "GST invoices aren't set up"} />
-                )}
+                <span className="tab-count">{count}</span>
               </button>
             ))}
           </div>
@@ -214,7 +196,7 @@ export default function PlansView() {
                         />
                       </div>
                     </div>
-                    {p.description && <p className="muted">{p.description}</p>}
+                    <p className="muted plan-desc">{p.description}</p>
                     <div className="price">
                       {rupees(p.price)} <span>+ {p.gstPercent}% GST</span>
                     </div>
@@ -228,7 +210,7 @@ export default function PlansView() {
                         ))}
                       </ul>
                     )}
-                    <p className="muted small-line">
+                    <p className="muted small-line plan-foot">
                       {p.subscribers} {p.subscribers === 1 ? "user" : "users"} on this plan now
                     </p>
                   </article>
@@ -302,162 +284,10 @@ export default function PlansView() {
             </div>
           )}
 
-          {tab === "settings" && (
-            <>
-              <ApiKeysCard onExpired={onExpired} />
-              <div className="card free-row">
-                <div>
-                  <h2>Free scans</h2>
-                  <p className="muted">
-                    Every user gets <strong>{data.settings.freeScans}</strong> free scans when they sign up. After that, they need a plan.
-                  </p>
-                </div>
-                <button onClick={editFreeScans}>Change</button>
-              </div>
-
-              {editingInvoice ? (
-                <InvoiceForm
-                  initial={data.invoice}
-                  onCancel={() => setEditingInvoice(false)}
-                  onSaved={async () => {
-                    setEditingInvoice(false);
-                    await load();
-                  }}
-                  onExpired={onExpired}
-                />
-              ) : (
-                <div className={data.invoice.ready ? "card free-row" : "card free-row notice"}>
-                  <div>
-                    <h2>GST invoices</h2>
-                    {data.invoice.ready ? (
-                      <p className="muted">
-                        {data.invoice.legalName} · GSTIN {data.invoice.gstin}
-                        {data.invoice.state && ` · ${data.invoice.state.name}`} · SAC {data.invoice.sac} · numbers like{" "}
-                        <strong>{data.invoice.prefix}/26-27/0001</strong>. Buyers download theirs from Purchase history in the app.
-                      </p>
-                    ) : (
-                      <p className="muted">
-                        <strong>Not set up.</strong> Add your business's legal name, address and GSTIN so buyers can download GST invoices.
-                        Purchases already get invoice numbers.
-                      </p>
-                    )}
-                  </div>
-                  <button className={data.invoice.ready ? "" : "primary"} onClick={() => setEditingInvoice(true)}>
-                    {data.invoice.ready ? "Edit" : "Set up"}
-                  </button>
-                </div>
-              )}
-            </>
-          )}
         </>
       )}
       {dialog && <Dialog spec={dialog} onClose={() => setDialog(null)} />}
     </section>
-  );
-}
-
-/** The seller's details printed on GST invoices. */
-function InvoiceForm({
-  initial,
-  onCancel,
-  onSaved,
-  onExpired,
-}: {
-  initial: InvoiceSettings;
-  onCancel: () => void;
-  onSaved: () => void;
-  onExpired: (message: string) => void;
-}) {
-  const [legalName, setLegalName] = useState(initial.legalName ?? "");
-  const [address, setAddress] = useState(initial.address ?? "");
-  const [gstin, setGstin] = useState(initial.gstin ?? "");
-  const [sac, setSac] = useState(initial.sac ?? "");
-  const [email, setEmail] = useState(initial.email ?? "");
-  const [phone, setPhone] = useState(initial.phone ?? "");
-  const [prefix, setPrefix] = useState(initial.prefix ?? "NC");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    setError(null);
-    setBusy(true);
-    try {
-      await api("PUT", "/admin/api/billing/invoice", {
-        legalName: legalName.trim(),
-        address: address.trim(),
-        gstin: gstin.trim().toUpperCase(),
-        sac: sac.trim(),
-        email: email.trim(),
-        phone: phone.trim(),
-        prefix: prefix.trim().toUpperCase(),
-      });
-      onSaved();
-    } catch (err) {
-      if (err instanceof Expired) onExpired(err.message);
-      else setError((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <form className="card" onSubmit={submit}>
-      <h2>GST invoice details</h2>
-      <p className="muted">
-        Printed on every invoice. Invoices already downloaded keep the details they were issued with. Check the SAC code with your CA.
-      </p>
-      <div className="grid">
-        <label>
-          Legal business name
-          <input required maxLength={120} value={legalName} onChange={(e) => setLegalName(e.target.value)} />
-        </label>
-        <label>
-          GSTIN
-          <input
-            required
-            maxLength={15}
-            placeholder="24ABCDE1234F1Z5"
-            value={gstin}
-            onChange={(e) => setGstin(e.target.value.toUpperCase())}
-            style={{ textTransform: "uppercase" }}
-          />
-          <span className="hint">Your state is taken from its first two digits.</span>
-        </label>
-        <label>
-          SAC code
-          <input required inputMode="numeric" maxLength={8} placeholder="e.g. 998314" value={sac} onChange={(e) => setSac(e.target.value)} />
-        </label>
-        <label>
-          Invoice number prefix
-          <input required maxLength={4} value={prefix} onChange={(e) => setPrefix(e.target.value.toUpperCase())} />
-          <span className="hint">
-            Numbers look like {prefix.trim().toUpperCase() || "NC"}/26-27/0001 and restart every April. Changing it applies to new invoices.
-          </span>
-        </label>
-        <label>
-          Billing email (optional)
-          <input type="email" maxLength={100} value={email} onChange={(e) => setEmail(e.target.value)} />
-        </label>
-        <label>
-          Phone (optional)
-          <input maxLength={30} value={phone} onChange={(e) => setPhone(e.target.value)} />
-        </label>
-      </div>
-      <label>
-        Registered address
-        <textarea required rows={3} maxLength={300} value={address} onChange={(e) => setAddress(e.target.value)} />
-      </label>
-      {error && <p className="error">{error}</p>}
-      <div className="row">
-        <button className="primary" type="submit" disabled={busy}>
-          Save invoice details
-        </button>
-        <button type="button" className="link" onClick={onCancel}>
-          Cancel
-        </button>
-      </div>
-    </form>
   );
 }
 

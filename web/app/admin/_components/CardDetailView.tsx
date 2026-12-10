@@ -359,7 +359,8 @@ function Photos({
           display: "grid",
           placeItems: "center",
           background: "var(--bg)",
-          borderRadius: 12,
+          borderRadius: 8,
+          margin: 0,
         }}
       >
         No photo
@@ -387,9 +388,9 @@ function Photos({
                 alt={`Card ${p.label.toLowerCase()}`}
                 style={{
                   width: "100%",
-                  borderRadius: 12,
+                  borderRadius: 8,
                   display: "block",
-                  border: "1px solid var(--line, #ddd)",
+                  border: "1px solid var(--border)",
                 }}
               />
             </a>
@@ -402,14 +403,15 @@ function Photos({
                 display: "grid",
                 placeItems: "center",
                 background: "var(--bg)",
-                borderRadius: 12,
+                borderRadius: 8,
+                margin: 0,
               }}
             >
               Loading photo…
             </div>
           )}
           {shown.length > 1 && (
-            <figcaption className="muted small" style={{ marginTop: 4 }}>
+            <figcaption className="cd-caption">
               {p.label}
             </figcaption>
           )}

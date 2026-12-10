@@ -4,6 +4,7 @@
  * AI usage: every call the server made to an AI service (Azure OCR, OpenAI, Gemini) in a date range:
  * cost, who used it, for what, which model, how much (pages, photos, tokens), how long it took and failures.
  */
+import { SearchSelect } from "./SearchSelect";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
@@ -156,29 +157,34 @@ export default function AiUsageView() {
       <div className="toolbar ai-toolbar">
         <DateFilter range={range} earliest={data.range.earliest} onChange={setRange} />
         <span className="muted range-text">{rangeText}</span>
-        <select value={user} onChange={(e) => setParams({ user: e.target.value || null })} aria-label="User">
-          <option value="">All users</option>
-          {data.options.users.map((u) => (
-            <option key={u.id} value={u.id}>
-              {u.username}
-              {u.removed ? " (removed)" : ""}
-            </option>
-          ))}
-        </select>
-        <select value={provider} onChange={(e) => setParams({ provider: e.target.value || null })} aria-label="Service">
-          <option value="">All services</option>
-          {data.options.providers.map((p) => (
-            <option key={p} value={p}>
-              {PROVIDER[p] ?? p}
-            </option>
-          ))}
-        </select>
-        <select value={purpose} onChange={(e) => setParams({ purpose: e.target.value || null })} aria-label="Purpose">
-          <option value="">All purposes</option>
-          <option value="scan">Card scans</option>
-          <option value="draft">Follow-up drafts</option>
-          <option value="search">AI search</option>
-        </select>
+        <SearchSelect
+          label="User"
+          allLabel="All users"
+          placeholder="Search users…"
+          value={user}
+          options={data.options.users.map((u) => ({ value: u.id, label: u.username, sub: u.removed ? "removed" : undefined }))}
+          onChange={(v) => setParams({ user: v || null })}
+        />
+        <SearchSelect
+          label="Service"
+          allLabel="All services"
+          placeholder="Search services…"
+          value={provider}
+          options={data.options.providers.map((p) => ({ value: p, label: PROVIDER[p] ?? p }))}
+          onChange={(v) => setParams({ provider: v || null })}
+        />
+        <SearchSelect
+          label="Purpose"
+          allLabel="All purposes"
+          placeholder="Search purposes…"
+          value={purpose}
+          options={[
+            { value: "scan", label: "Card scans" },
+            { value: "draft", label: "Follow-up drafts" },
+            { value: "search", label: "AI search" },
+          ]}
+          onChange={(v) => setParams({ purpose: v || null })}
+        />
         {filtered && (
           <button className="link" onClick={() => setParams({ user: null, provider: null, purpose: null })}>
             Clear filters
@@ -188,7 +194,7 @@ export default function AiUsageView() {
 
       {error && <p className="error">{error}</p>}
 
-      <div className="tiles">
+      <div className="tiles tiles-4">
         <Tile label="Estimated cost" value={inr(t.cost)} sub={`${usd(t.cost)} · at ₹${data.usdToInr}/$`} />
         <Tile label="AI calls" value={n(t.calls)} sub={t.errors ? `${n(t.errors)} failed` : "none failed"} warn={t.errors > 0} />
         <Tile label="Cards scanned" value={n(scans)} sub={scans ? `${inr(data.byPurpose.find((p) => p.purpose === "scan")?.cost ?? 0)} total` : undefined} />

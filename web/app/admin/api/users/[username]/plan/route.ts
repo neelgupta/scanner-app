@@ -21,7 +21,9 @@ export const POST = route(async (req, ctx: Ctx) => {
   if (!plan) throw new HttpError(400, "Choose a plan.");
   await deps.billing.activate(user.username, plan.id, "admin");
   console.log(`admin ${me.username} gave ${user.username} the ${plan.name} plan`);
-  return json({ plan: await deps.billing.status(user.username) });
+  const status = await deps.billing.status(user.username);
+  deps.mailTriggers.fire("plan_given", user.username, { referenceDate: status.expiresAt, sentBy: me.username });
+  return json({ plan: status });
 });
 
 /** Ends the user's plan now. Payments already made aren't refunded here (do that in Razorpay). */

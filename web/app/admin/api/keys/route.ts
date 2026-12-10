@@ -5,7 +5,7 @@ import { SECRET_NAMES } from "@/lib/secrets";
 
 export const dynamic = "force-dynamic";
 
-/** Plans → Settings → API keys: which keys are set (secrets only as ••••1234) and which AI reads cards. */
+/** Settings → API keys: which keys are set (secrets only as ••••1234) and which AI reads cards. */
 export const GET = route(async (req) => {
   await requireAdmin(req);
   return json({ ...(await deps.secrets.view()), reader: cardReader(), googleDefaultClientId: config.googleClientIds[0] ?? null });
