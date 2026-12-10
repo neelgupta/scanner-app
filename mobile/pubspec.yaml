@@ -51,6 +51,9 @@ dependencies:
   font_awesome_flutter: ^11.0.0
   path_provider: ^2.1.6
   file_picker: ^13.5.0
+  flutter_map: ^8.4.0
+  latlong2: ^0.10.1
+  geolocator: ^14.0.1
 dev_dependencies:
   flutter_test:
     sdk: flutter
