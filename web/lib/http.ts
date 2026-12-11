@@ -19,6 +19,7 @@ import { NetworkStore } from "./network";
 import { ExtractionError, extractCard } from "./extract";
 import { type PaymentProvider, razorpay } from "./razorpay";
 import { SecretStore, applySecrets } from "./secrets";
+import { ReportStore } from "./reports";
 import { readSessionInfo } from "./session";
 import { StatsStore } from "./stats";
 import { type UserRecord, UserStore } from "./users";
@@ -49,6 +50,7 @@ export const deps = {
   email: new EmailStore(db),
   events: new EventStore(db),
   network: new NetworkStore(db),
+  reports: new ReportStore(db, Number(process.env.USD_TO_INR) || 88),
   mailAccounts,
   mail,
   mailTemplates,
@@ -93,6 +95,13 @@ export class HttpError extends Error {
   }
 }
 
+/** The minute worker's other jobs: date-based emails, and settling payments left waiting after their link closed. */
+export async function workerExtras() {
+  await deps.mailTriggers.checkDates().catch((e) => console.warn(`Date-based emails: ${(e as Error).message}`));
+  const { settleStalePayments } = await import("./checkout"); // imported here: checkout.ts imports this file
+  await settleStalePayments().catch((e) => console.warn(`Payment check: ${(e as Error).message}`));
+}
+
 export const json = (data: unknown, status = 200, headers?: HeadersInit) => Response.json(data, { status, headers });
 
 /** Wraps a route handler so thrown errors become { detail } JSON responses. */
@@ -104,7 +113,7 @@ export function route<A extends unknown[]>(fn: (req: Request, ...rest: A) => Pro
       // that was already running when it was added, or where that didn't run.
       ensureEmailWorker(deps.email, () => syncApiKeys());
       // System email: scheduled sends and the date-based automatic emails (see lib/mailSend.ts).
-      ensureMailWorker(deps.mail, () => syncApiKeys(), () => deps.mailTriggers.checkDates());
+      ensureMailWorker(deps.mail, () => syncApiKeys(), workerExtras);
       rememberOrigin(publicOrigin(req));
       return await fn(req, ...rest);
     } catch (e) {
