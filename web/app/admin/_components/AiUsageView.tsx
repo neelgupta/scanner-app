@@ -53,7 +53,7 @@ type Usage = {
 };
 
 const PROVIDER: Record<string, string> = { "azure-ocr": "Azure OCR", openai: "OpenAI", gemini: "Google Gemini" };
-const PURPOSE: Record<string, string> = { scan: "Card scan", draft: "Follow-up draft" };
+const PURPOSE: Record<string, string> = { scan: "Card scan", draft: "Follow-up draft", search: "AI search", ask: "Ask Nitya" };
 const n = (v: number) => v.toLocaleString("en-IN");
 const secs = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 
@@ -182,6 +182,7 @@ export default function AiUsageView() {
             { value: "scan", label: "Card scans" },
             { value: "draft", label: "Follow-up drafts" },
             { value: "search", label: "AI search" },
+            { value: "ask", label: "Ask Nitya" },
           ]}
           onChange={(v) => setParams({ purpose: v || null })}
         />

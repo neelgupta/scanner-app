@@ -487,6 +487,22 @@ export const MIGRATIONS: string[] = [
     at timestamptz not null default now()
   );
   `,
+  // 21: Ask Nitya chats, one row per message, by user and card (card_key: the card's id, or for a card not on the
+  // server a key the phone makes), so a chat is still there after closing the app or on another phone.
+  `
+  create table nitya_messages (
+    id bigserial primary key,
+    user_id uuid not null,
+    card_key text not null,
+    role text not null check (role in ('user', 'nitya')),
+    text text not null,
+    sources jsonb not null default '[]',
+    searched jsonb not null default '[]',
+    off_topic boolean not null default false,
+    created timestamptz not null default now()
+  );
+  create index nitya_messages_chat on nitya_messages (user_id, card_key, id);
+  `,
 ];
 
 /** Applies the migrations that haven't run yet. Safe if two servers start at once (advisory lock). */

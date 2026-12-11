@@ -83,7 +83,7 @@ type SavedCard = {
 };
 
 const PROVIDER: Record<string, string> = { "azure-ocr": "Azure OCR", openai: "OpenAI", gemini: "Google Gemini" };
-const PURPOSE: Record<string, string> = { scan: "Card scan", draft: "Follow-up draft" };
+const PURPOSE: Record<string, string> = { scan: "Card scan", draft: "Follow-up draft", search: "AI search", ask: "Ask Nitya" };
 const STATUS: Record<string, string> = { paid: "Paid", created: "Waiting", expired: "Not paid", failed: "Failed" };
 const n = (v: number) => v.toLocaleString("en-IN");
 const shortDay = (date: string) => new Date(`${date}T00:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short" });
@@ -231,6 +231,7 @@ export default function UserDetailView({ username }: { username: string }) {
             { value: "scan", label: "Card scans" },
             { value: "draft", label: "Follow-up drafts" },
             { value: "search", label: "AI search" },
+            { value: "ask", label: "Ask Nitya" },
           ]}
           onChange={(v) => setParams({ purpose: v || null })}
         />

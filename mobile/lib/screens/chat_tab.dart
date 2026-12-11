@@ -21,6 +21,7 @@ import 'contact_screen.dart';
 import 'email_details.dart';
 import 'email_templates_screen.dart';
 import 'home_tab.dart';
+import 'nitya_screen.dart';
 import 'plans_screen.dart';
 
 /// Chat: send card photos (camera or gallery) and, if you like, notes by typing or voice. Cards are read in the
@@ -939,7 +940,7 @@ class _ReplyBubble extends StatelessWidget {
           if (c['Card'] != null) ...[_Quote(target: c, line: 'Photo you sent'), const SizedBox(height: 8)],
           _ContactSummary(contact: c, canShowPhoto: onShowPhoto != null),
           if (emails.isNotEmpty) ...[const SizedBox(height: 8), _EmailStatus(emails: emails)],
-          if (!deleting && (onSave != null || onNote != null || onEmail != null)) ...[
+          if (!deleting) ...[
             const SizedBox(height: 8),
             Wrap(
               spacing: 8,
@@ -966,6 +967,12 @@ class _ReplyBubble extends StatelessWidget {
                     icon: const Icon(Icons.mail_outline_rounded, size: 18),
                     label: const Text('Email'),
                   ),
+                FilledButton.icon(
+                  onPressed: () => openPage(context, NityaScreen(contact: c)),
+                  style: _nityaButton,
+                  icon: const Icon(Icons.auto_awesome, size: 17),
+                  label: const Text('Ask Nitya'),
+                ),
               ],
             ),
           ],
@@ -990,6 +997,16 @@ final _smallButton = OutlinedButton.styleFrom(
   minimumSize: const Size(0, 38),
   padding: const EdgeInsets.symmetric(horizontal: 12),
   visualDensity: VisualDensity.compact,
+  textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+);
+
+/// "Ask Nitya" on a reply: the same size as the other buttons, in Nitya's violet.
+final _nityaButton = FilledButton.styleFrom(
+  minimumSize: const Size(0, 38),
+  padding: const EdgeInsets.symmetric(horizontal: 12),
+  visualDensity: VisualDensity.compact,
+  backgroundColor: const Color(0xFF7C3AED),
+  foregroundColor: Colors.white,
   textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
 );
 

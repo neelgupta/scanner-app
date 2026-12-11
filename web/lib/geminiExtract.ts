@@ -35,7 +35,7 @@ export function toGeminiSchema(node: unknown): unknown {
 export const RESPONSE_SCHEMA = toGeminiSchema(z.toJSONSchema(CardData));
 
 let client: { key: string; ai: GoogleGenAI } | undefined;
-function getClient(): GoogleGenAI {
+export function getClient(): GoogleGenAI {
   if (!config.geminiApiKey) throw new ExtractionError("The Gemini API key isn't set (admin panel → Settings → API keys).", 500);
   // Made again when the admin changes the key.
   // JSON-schema output (responseJsonSchema) is only available on v1beta; v1 rejects it with a 400.
@@ -48,12 +48,12 @@ const ATTEMPT_TIMEOUT_MS = 30_000;
 const TOTAL_BUDGET_MS = 75_000;
 
 /** Overloaded, rate-limited, timed out or flaky: worth trying the next model. */
-function isTransient(e: unknown): boolean {
+export function isTransient(e: unknown): boolean {
   if (e instanceof ApiError) return e.status === 429 || e.status >= 500;
   return true; // network error / timeout
 }
 
-function toExtractionError(e: unknown, model: string): ExtractionError {
+export function toExtractionError(e: unknown, model: string): ExtractionError {
   if (e instanceof ApiError) {
     if (e.status === 400 && /api key/i.test(e.message)) return new ExtractionError("The server's Gemini API key is invalid.", 500);
     if (e.status === 401 || e.status === 403)

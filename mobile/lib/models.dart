@@ -49,3 +49,35 @@ class Draft {
   final String? subject;
   final String message;
 }
+
+/// Nitya's answer about a card: plain text, the web pages it came from, and whether the question was off-topic.
+class NityaReply {
+  NityaReply(this.answer, this.sources, {this.searched = const [], this.offTopic = false});
+  final String answer;
+  final List<({String title, String url})> sources;
+
+  /// What was searched on the web for this answer (empty: answered without searching).
+  final List<String> searched;
+  final bool offTopic;
+
+  static List<({String title, String url})> sourcesFrom(Object? json) => [
+        for (final s in (json as List? ?? const []))
+          if (s is Map && s['url'] is String) (title: (s['title'] as String?) ?? (s['url'] as String), url: s['url'] as String),
+      ];
+
+  static List<String> searchedFrom(Object? json) => [for (final q in (json as List? ?? const [])) if (q is String) q];
+}
+
+/// A message in a saved Ask Nitya chat: the user's question, or Nitya's answer (`reply`).
+class NityaMessage {
+  NityaMessage.fromJson(Map json)
+      : fromUser = json['role'] == 'user',
+        reply = NityaReply(
+          json['text'] as String? ?? '',
+          NityaReply.sourcesFrom(json['sources']),
+          searched: NityaReply.searchedFrom(json['searched']),
+          offTopic: json['offTopic'] == true,
+        );
+  final bool fromUser;
+  final NityaReply reply;
+}

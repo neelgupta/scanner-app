@@ -8,6 +8,7 @@ import '../ui.dart';
 import 'contact_screen.dart';
 import 'duplicate_compare_screen.dart';
 import 'home_tab.dart';
+import 'nitya_screen.dart';
 
 class ContactsTab extends StatefulWidget {
   const ContactsTab({super.key});
@@ -275,24 +276,33 @@ class ContactCard extends StatelessWidget {
                   Text('"${c.note}"', style: theme.textTheme.bodyMedium, maxLines: 2, overflow: TextOverflow.ellipsis),
                 ],
                 const SizedBox(height: 6),
-                // Tags in their colours, then where and when they were met.
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
+                // Tags in their colours, then where and when they were met; Ask Nitya on the right.
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    for (final t in c.tags.take(3))
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
+                    Expanded(
+                      child: Wrap(
+                        spacing: 10,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          Icon(Icons.circle, size: 8, color: tagTone(t).strong),
-                          const SizedBox(width: 4),
-                          Text(t, style: TextStyle(color: tagTone(t).strong, fontWeight: FontWeight.w600, fontSize: 12.5)),
+                          for (final t in c.tags.take(3))
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.circle, size: 8, color: tagTone(t).strong),
+                                const SizedBox(width: 4),
+                                Text(t, style: TextStyle(color: tagTone(t).strong, fontWeight: FontWeight.w600, fontSize: 12.5)),
+                              ],
+                            ),
+                          if (footer.isNotEmpty)
+                            Text(footer, style: const TextStyle(color: AppColors.muted, fontWeight: FontWeight.w600, fontSize: 12.5)),
+                          if (!c.synced) const NotSyncedBadge(),
                         ],
                       ),
-                    if (footer.isNotEmpty)
-                      Text(footer, style: const TextStyle(color: AppColors.muted, fontWeight: FontWeight.w600, fontSize: 12.5)),
-                    if (!c.synced) const NotSyncedBadge(),
+                    ),
+                    const SizedBox(width: 8),
+                    AskNityaPill(onTap: () => openPage(context, NityaScreen(contact: c))),
                   ],
                 ),
               ],

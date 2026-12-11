@@ -15,6 +15,7 @@ import '../voice_note.dart';
 import 'email_details.dart';
 import 'email_templates_screen.dart';
 import 'follow_up_screen.dart';
+import 'nitya_screen.dart';
 
 /// One saved contact: quick actions, status, tags, note, the card photos and everything read from the card.
 /// Status, tag and note changes are kept on screen until Save, then written to the sheet in one update.
@@ -344,7 +345,9 @@ class _ContactScreenState extends State<ContactScreen> {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 14),
+                    _AskNityaButton(onTap: () => openPage(context, NityaScreen(contact: _c))),
+                    const SizedBox(height: 8),
                     OutlinedButton.icon(
                       onPressed: _saveToPhone,
                       icon: const Icon(Icons.person_add_alt_1_outlined),
@@ -777,6 +780,43 @@ class _DetailRow extends StatelessWidget {
               icon: const FaIcon(FontAwesomeIcons.whatsapp, size: 20, color: Color(0xFF25D366)),
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// "Ask Nitya": opens the AI chat about this card (answers from the card and the web).
+class _AskNityaButton extends StatelessWidget {
+  const _AskNityaButton({required this.onTap});
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(14),
+        gradient: const LinearGradient(colors: [AppColors.primary, Color(0xFF7C3AED)]),
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: onTap,
+          child: const SizedBox(
+            height: 48,
+            width: double.infinity,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(Icons.auto_awesome, color: Colors.white, size: 20),
+                SizedBox(width: 8),
+                Text('Ask Nitya', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 15)),
+                SizedBox(width: 6),
+                Text('· AI about this card', style: TextStyle(color: Color(0xDDFFFFFF), fontWeight: FontWeight.w500, fontSize: 13)),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

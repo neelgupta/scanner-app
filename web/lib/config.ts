@@ -39,6 +39,8 @@ export const config = {
   openai: {
     apiKey: process.env.OPENAI_API_KEY?.trim() ?? "",
     model: process.env.OPENAI_MODEL?.trim() || "gpt-4.1-mini",
+    /** Ask Nitya: a reasoning model, which plans several web searches (simpler models search the bare question). */
+    askModel: process.env.OPENAI_ASK_MODEL?.trim() || "gpt-5-mini",
   },
   /** Tried in order; later ones are fallbacks when a model is overloaded or slow. Comma- or semicolon-separated. */
   geminiModels: (process.env.GEMINI_MODEL || "gemini-2.5-flash,gemini-3.5-flash")
