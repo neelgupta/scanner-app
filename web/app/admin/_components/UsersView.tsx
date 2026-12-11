@@ -1,15 +1,17 @@
 "use client";
 
 /**
- * Users page: add, reset password, rename and remove app users; see their plan and give or end one; make them staff
- * (they can then log in to this panel). Staff see the page too, but can only add users and edit regular users.
+ * Users page: add, reset password, rename and remove app users; see their plan and give or end one; give them a role
+ * (Roles page), which lets them into this panel with what it allows. Every action needs its permission, and only
+ * accounts with less access than your own can be changed (lib/permissions.ts).
  */
 import { ICON, Svg } from "./emailClient";
 import { SearchSelect } from "./SearchSelect";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
-import { type AdminPlan, type PlanStatus, type User, Expired, api, fmtDate, rupees, timeAgo, useAdmin } from "./client";
+import { canManage, can } from "@/lib/permissions";
+import { type AdminPlan, type AdminRole, type PlanStatus, type User, Expired, api, fmtDate, rupees, timeAgo, useAdmin } from "./client";
 import { Dialog, type DialogSpec } from "./Dialog";
 import { Drawer } from "./Drawer";
 import { type MenuItem, RowMenu } from "./RowMenu";
@@ -25,7 +27,7 @@ const FILTERS = [
   { key: "free", label: "Free scans" },
   { key: "noscans", label: "Out of scans" },
   { key: "overlimit", label: "Over fair use" },
-  { key: "staff", label: "Staff" },
+  { key: "staff", label: "Has a role" },
   { key: "removed", label: "Removed" },
 ] as const;
 type FilterKey = (typeof FILTERS)[number]["key"];
@@ -56,7 +58,7 @@ function planGroup(u: User): FilterKey | null {
 const inFilter = (u: User, f: FilterKey, now: number) =>
   f === "removed"
     ? !!u.removedAt
-    : !u.removedAt && (f === "all" || (f === "staff" && !!u.staff) || activity(u, now) === f || planGroup(u) === f || (f === "overlimit" && !!u.plan?.limitReached));
+    : !u.removedAt && (f === "all" || (f === "staff" && !!u.role) || activity(u, now) === f || planGroup(u) === f || (f === "overlimit" && !!u.plan?.limitReached));
 
 export default function UsersView() {
   const { me, onExpired } = useAdmin();
@@ -98,6 +100,8 @@ export default function UsersView() {
   const q = params.get("q") ?? "";
   const filter = (FILTERS.some((f) => f.key === params.get("filter")) ? params.get("filter") : "all") as FilterKey;
   const sort = (SORTS.some((x) => x.key === params.get("sort")) ? params.get("sort") : "name") as SortKey;
+  // ?role=<id> (from the Roles page), or "none" for app users without one.
+  const roleFilter = params.get("role") ?? "";
   const [search, setSearch] = useState(q);
   useEffect(() => setSearch(q), [q]);
 
@@ -135,7 +139,7 @@ export default function UsersView() {
       const p = planGroup(u);
       if (p) c[p]++;
       if (u.plan?.limitReached) c.overlimit++;
-      if (u.staff) c.staff++;
+      if (u.role) c.staff++;
     }
     return c;
   }, [users, now]);
@@ -145,6 +149,7 @@ export default function UsersView() {
     const list = (users ?? []).filter(
       (u) =>
         inFilter(u, filter, now) &&
+        (!roleFilter || (roleFilter === "none" ? !u.role : u.role?.id === roleFilter)) &&
         (!needle ||
           u.username.toLowerCase().includes(needle) ||
           (u.name ?? "").toLowerCase().includes(needle) ||
@@ -157,12 +162,19 @@ export default function UsersView() {
           ? b.created.localeCompare(a.created)
           : (a.name || a.username).localeCompare(b.name || b.username),
     );
-  }, [users, search, filter, sort, now]);
+  }, [users, search, filter, sort, now, roleFilter]);
 
-  const filtered = search.trim() !== "" || filter !== "all";
+  // The roles users have now, for the Role filter.
+  const roleOptions = useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const u of users ?? []) if (u.role) seen.set(u.role.id, u.role.name);
+    return [...seen].sort((a, b) => a[1].localeCompare(b[1])).map(([value, label]) => ({ value, label }));
+  }, [users]);
+
+  const filtered = search.trim() !== "" || filter !== "all" || roleFilter !== "";
   const clearFilters = () => {
     setSearch("");
-    setParams({ q: "", filter: "all" });
+    setParams({ q: "", filter: "all", role: "" });
   };
 
   const path = (u: User) => `/admin/api/users/${encodeURIComponent(u.username)}`;
@@ -239,34 +251,38 @@ export default function UsersView() {
       },
     });
   };
-  const setStaff = (u: User, staff: boolean) =>
-    setDialog(
-      staff
-        ? {
-            title: `Make ${u.username} staff?`,
-            message:
-              "They can log in to this admin panel with their own username and password and see the dashboard, users, cards and AI usage. They can add users and edit regular users' details, but can't give or end plans, remove users, or open Plans and settings. Their app keeps working as before.",
-            confirmLabel: "Make staff",
-            onConfirm: async () => {
-              await act(async () => {
-                await api("POST", `${path(u)}/staff`);
-                await load();
-              });
-            },
-          }
-        : {
-            title: `Remove ${u.username} from staff?`,
-            message: "They can't open the admin panel any more. They stay an app user with their plan and cards.",
-            confirmLabel: "Remove from staff",
-            danger: true,
-            onConfirm: async () => {
-              await act(async () => {
-                await api("DELETE", `${path(u)}/staff`);
-                await load();
-              });
-            },
-          },
-    );
+  const changeRole = async (u: User) => {
+    let roles: AdminRole[] = [];
+    await act(async () => {
+      roles = (await api<{ roles: AdminRole[] }>("GET", "/admin/api/roles")).roles;
+    });
+    // Only roles with permissions you have yourself can be given.
+    const givable = roles.filter((r) => r.permissions.every((p) => can(me, p)));
+    if (!givable.length && !u.role)
+      return setError(can(me, "roles.manage") ? "Make a role on the Roles page first." : "There are no roles you can give yet.");
+    const current = u.role?.id ?? "";
+    setDialog({
+      title: `Role for ${u.username}`,
+      message:
+        "A role lets them log in to this panel with their own username and password, and see and do only what the role allows. Without one they're an app user only. Their app keeps working either way.",
+      confirmLabel: "Save role",
+      select: {
+        label: "Role",
+        options: [
+          ...(current && !givable.some((r) => r.id === current) ? [{ value: current, label: `${u.role!.name} (current)` }] : []),
+          ...givable.map((r) => ({ value: r.id, label: `${r.name}${r.id === current ? " (current)" : ""} · ${r.permissions.length} permissions` })),
+          { value: "", label: `No role: app user only${current ? "" : " (current)"}` },
+        ].sort((a, b) => Number(b.value === current) - Number(a.value === current)),
+      },
+      onConfirm: async (roleId) => {
+        if (roleId === current) return;
+        await act(async () => {
+          await api("PUT", `${path(u)}/role`, { roleId: roleId || null });
+          await load();
+        });
+      },
+    });
+  };
   const endPlan = (u: User) =>
     setDialog({
       title: `End ${u.username}'s plan?`,
@@ -290,9 +306,11 @@ export default function UsersView() {
             {users ? `${counts.all} app ${counts.all === 1 ? "user" : "users"}${counts.removed ? ` · ${counts.removed} removed` : ""}` : "Loading…"}
           </p>
         </div>
-        <button className="primary btn-icon" onClick={() => (setEditing(null), setAdding(true))}>
-          <Svg d={ICON.plus} /> Add user
-        </button>
+        {can(me, "users.create") && (
+          <button className="primary btn-icon" onClick={() => (setEditing(null), setAdding(true))}>
+            <Svg d={ICON.plus} /> Add user
+          </button>
+        )}
       </div>
 
       {creds && <CredentialsBox creds={creds} onDone={() => setCreds(null)} />}
@@ -345,6 +363,18 @@ export default function UsersView() {
             onKeyDown={(e) => e.key === "Escape" && setSearch("")}
           />
         </label>
+        {roleOptions.length > 0 && (
+          <div className="sort">
+            <span>Role</span>
+            <SearchSelect
+              label="Role"
+              placeholder="Search roles…"
+              value={roleFilter}
+              options={[{ value: "", label: "Any role" }, ...roleOptions, { value: "none", label: "No role" }]}
+              onChange={(v) => setParams({ role: v })}
+            />
+          </div>
+        )}
         <div className="sort">
           <span>Sort</span>
           <SearchSelect
@@ -402,8 +432,9 @@ export default function UsersView() {
             )}
             {visible.map((u) => {
               const isMe = u.username === me.username;
-              // Staff can only change regular users (not admins, other staff or themselves).
-              const canEdit = me.admin || (!u.admin && !u.staff);
+              // Only accounts with less access than your own (never admins, yourself or your own role).
+              const manageable = canManage(me, u);
+              const canEdit = manageable && can(me, "users.edit");
               return (
                 <tr key={u.username}>
                   <td>
@@ -427,8 +458,11 @@ export default function UsersView() {
                         REMOVED
                       </span>
                     ) : (
-                      <span className={u.admin ? "badge admin" : u.staff ? "badge staff" : "badge"}>
-                        {u.admin ? "ADMIN" : u.staff ? "STAFF" : "USER"}
+                      <span
+                        className={u.admin ? "badge admin" : u.role ? "badge staff" : "badge"}
+                        title={u.role ? `${u.permissions.length} permissions` : undefined}
+                      >
+                        {u.admin ? "ADMIN" : u.role ? u.role.name.toUpperCase() : "USER"}
                       </span>
                     )}
                   </td>
@@ -440,19 +474,19 @@ export default function UsersView() {
                       label={`Actions for ${u.username}`}
                       items={u.removedAt ? [
                         { label: "View details", onSelect: () => router.push(`/admin/users/${encodeURIComponent(u.username)}`) },
-                        ...(me.admin ? [{ label: "Restore user", onSelect: () => restore(u) }] : []),
+                        ...(can(me, "users.remove") && manageable ? [{ label: "Restore user", onSelect: () => restore(u) }] : []),
                       ] : [
                         { label: "View details", onSelect: () => router.push(`/admin/users/${encodeURIComponent(u.username)}`) },
-                        ...(me.admin && !u.admin ? [{ label: "Give plan", onSelect: () => givePlan(u) }] : []),
-                        ...(me.admin && u.plan?.planName && u.plan.expiresAt && Date.parse(u.plan.expiresAt) > now
+                        ...(can(me, "users.plans") && !u.admin ? [{ label: "Give plan", onSelect: () => givePlan(u) }] : []),
+                        ...(can(me, "users.plans") && u.plan?.planName && u.plan.expiresAt && Date.parse(u.plan.expiresAt) > now
                           ? [{ label: "End plan", onSelect: () => endPlan(u) }]
                           : []),
                         ...(canEdit ? [{ label: "Reset password", onSelect: () => resetPassword(u) }] : []),
                         ...(canEdit ? [{ label: "Edit details", onSelect: () => edit(u) }] : []),
-                        ...(me.admin && !u.admin
-                          ? [u.staff ? { label: "Remove from staff", onSelect: () => setStaff(u, false) } : { label: "Make staff", onSelect: () => setStaff(u, true) }]
+                        ...(can(me, "users.roles") && manageable && !u.admin ? [{ label: "Change role", onSelect: () => changeRole(u) }] : []),
+                        ...(can(me, "users.remove") && manageable && !isMe && !u.admin
+                          ? [{ label: "Remove user", onSelect: () => remove(u), danger: true }]
                           : []),
-                        ...(me.admin && !isMe && !u.admin ? [{ label: "Remove user", onSelect: () => remove(u), danger: true }] : []),
                       ] satisfies MenuItem[]}
                     />
                   </td>

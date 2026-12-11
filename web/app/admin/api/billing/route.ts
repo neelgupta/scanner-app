@@ -1,14 +1,18 @@
 import { z } from "zod";
 import { statusOf } from "@/lib/billing";
 import { planView } from "@/lib/checkout";
-import { HttpError, deps, json, publicOrigin, readJson, requireAdmin, route } from "@/lib/http";
+import { HttpError, deps, json, publicOrigin, readJson, requirePermission, route } from "@/lib/http";
+import { can } from "@/lib/permissions";
 import { invoiceLink, sellerReady, stateOf } from "@/lib/invoice";
 
 export const dynamic = "force-dynamic";
 
-/** The Plans page: settings, every plan (with how many users are on it), payments and totals. */
+/**
+ * The Plans page: settings, every plan (with how many users are on it), payments and totals. Settings and the Users
+ * page (Give plan) use it too; payments and revenue are only sent to those who can manage plans.
+ */
 export const GET = route(async (req) => {
-  await requireAdmin(req);
+  const me = await requirePermission(req, "plans.manage", "settings.manage", "users.plans");
   const [settings, accounts, users, allPayments, plans, invoice] = await Promise.all([
     deps.billing.settings(),
     deps.billing.accounts(),
@@ -34,16 +38,17 @@ export const GET = route(async (req) => {
     .filter((p) => p.status !== "failed")
     .sort((a, b) => (b.paidAt ?? b.created).localeCompare(a.paidAt ?? a.created));
   const paid = payments.filter((p) => p.status === "paid");
+  const money = can(me, "plans.manage");
   return json({
     settings,
     paymentsEnabled: deps.payments.configured(),
     plans: plans.map((p) => ({ ...planView(p), active: p.active, created: p.created, subscribers: onPlan[p.id] ?? 0 })),
     invoice: { ...invoice, ready: invoicesReady, state: invoice.gstin ? stateOf(invoice.gstin) : null },
-    payments: payments.slice(0, 500).map((p) => ({
+    payments: (money ? payments.slice(0, 500) : []).map((p) => ({
       ...p,
       invoiceUrl: p.status === "paid" && p.invoiceNo && invoicesReady ? invoiceLink(origin, p.id, deps.sessionSecret) : null,
     })),
-    totals: {
+    totals: money && {
       revenue: paid.reduce((s, p) => s + p.total, 0),
       gst: paid.reduce((s, p) => s + p.gst, 0),
       paidCount: paid.length,
@@ -57,7 +62,7 @@ const SettingsIn = z.object({ freeScans: z.number().int().min(0).max(1000) });
 
 /** Changes the number of free scans new and existing users get. */
 export const PATCH = route(async (req) => {
-  const me = await requireAdmin(req);
+  const me = await requirePermission(req, "settings.manage");
   const parsed = SettingsIn.safeParse(await readJson(req));
   if (!parsed.success) throw new HttpError(400, "Free scans must be a whole number from 0 to 1000.");
   const settings = await deps.billing.setSettings(parsed.data);

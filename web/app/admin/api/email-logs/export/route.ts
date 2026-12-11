@@ -1,4 +1,4 @@
-import { deps, requireAdmin, route } from "@/lib/http";
+import { deps, requirePermission, route } from "@/lib/http";
 import { logFilter } from "@/lib/mailLogQuery";
 import { categoryLabel } from "@/lib/mailShared";
 
@@ -14,7 +14,7 @@ function cell(v: unknown): string {
 
 /** The logs matching the filters as a CSV file (opens in Excel or Google Sheets). */
 export const GET = route(async (req) => {
-  await requireAdmin(req);
+  await requirePermission(req, "email.logs");
   const logs = await deps.mail.allLogs({ ...logFilter(req.url), limit: undefined, offset: undefined });
   const rows = [
     ["Time (UTC)", "Status", "Category", "To", "Subject", "From mailbox", "From address", "User", "Error", "Message ID", "Sent by", "Resent"],

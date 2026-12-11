@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import { cardReader, config } from "@/lib/config";
-import { deps, json, requireStaff, route } from "@/lib/http";
+import { deps, json, requireUser, route } from "@/lib/http";
+import { ownDataOnly } from "@/lib/permissions";
 import { dayKey } from "@/lib/stats";
 
 export const dynamic = "force-dynamic";
@@ -22,13 +23,14 @@ function datesBetween(from: string, to: string): string[] {
 
 /**
  * Everything the dashboard shows for a date range (?from=YYYY-MM-DD&to=YYYY-MM-DD, default the last 14 days):
- * totals, one entry per day, per-user activity and server status.
+ * totals, one entry per day, per-user activity and server status. Anyone with a role sees only their own account.
  */
 export const GET = route(async (req) => {
-  await requireStaff(req);
+  const me = await requireUser(req); // admins see everyone's; anyone else only their own (user portal)
+  const own = ownDataOnly(me, req);
   const [stats, allUsers] = await Promise.all([deps.stats.snapshot(), deps.users.list()]);
   // Removed users still count in the history (scans per day, activity), just not as current app users.
-  const appUsers = allUsers.filter((u) => !u.admin);
+  const appUsers = allUsers.filter((u) => (own ? u.username === me.username && !u.removedAt : !u.admin));
   const activeAppUsers = appUsers.filter((u) => !u.removedAt);
   const now = new Date();
   const today = dayKey(now);
@@ -82,6 +84,7 @@ export const GET = route(async (req) => {
 
   return json({
     since: stats.since,
+    own,
     range: { from, to, days: dates.length, earliest },
     totals: {
       appUsers: activeAppUsers.length,

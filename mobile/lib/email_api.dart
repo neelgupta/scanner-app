@@ -269,6 +269,7 @@ class EmailSetup {
   EmailSetup.fromJson(Map j)
       : templates = [for (final t in j['templates'] as List) EmailTemplate.fromJson(t as Map)],
         gmail = (j['gmail'] as Map?)?['email'] as String?,
+        accountKind = (j['account'] as Map?)?['kind'] as String? ?? ((j['gmail'] as Map?) != null ? 'gmail' : null),
         gmailAvailable = j['gmailAvailable'] as bool? ?? false,
         waitingForGmail = (j['waitingForGmail'] as num?)?.toInt() ?? 0,
         maxTemplates = ((j['limits'] as Map?)?['templates'] as num?)?.toInt() ?? 5,
@@ -277,8 +278,12 @@ class EmailSetup {
         maxButtons = ((j['limits'] as Map?)?['buttons'] as num?)?.toInt() ?? 3;
   final List<EmailTemplate> templates;
 
-  /// The connected Gmail address, or null.
+  /// The sending account's address (Gmail or SMTP), or null.
   final String? gmail;
+
+  /// 'gmail' or 'smtp' (an SMTP account is connected in the web portal), or null without an account.
+  final String? accountKind;
+  bool get isSmtp => accountKind == 'smtp';
 
   /// The server is set up for Gmail sending (the admin added Google's client secret).
   final bool gmailAvailable;

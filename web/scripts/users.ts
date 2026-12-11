@@ -49,7 +49,7 @@ try {
       const users = await store.list();
       if (!users.length) console.log("No users yet. Add one with: npm run users -- add <username>");
       for (const u of users)
-        console.log(`  ${u.username.padEnd(30)} ${(u.name ?? "").padEnd(24)} ${u.admin ? "admin" : "     "}  created ${u.created.slice(0, 10)}`);
+        console.log(`  ${u.username.padEnd(30)} ${(u.name ?? "").padEnd(24)} ${(u.admin ? "admin" : (u.role?.name ?? "")).padEnd(16)}  created ${u.created.slice(0, 10)}`);
       break;
     }
     default:

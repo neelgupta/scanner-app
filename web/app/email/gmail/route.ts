@@ -20,11 +20,11 @@ export const POST = route(async (req) => {
   return json({ gmail: await deps.email.gmail(user.id) });
 });
 
-/** Stops sending from Gmail; unsent emails wait until it's connected again. */
+/** Disconnects the sending account (Gmail or SMTP); unsent emails wait until one is connected again. */
 export const DELETE = route(async (req) => {
   const user = await requireUser(req);
   const [row] = await deps.email.gmailToken(user.id);
   await deps.email.disconnectGmail(user.id);
-  if (row) await revokeGmail(row.refresh_token);
+  if (row?.kind !== "smtp" && row?.refresh_token) await revokeGmail(row.refresh_token);
   return json({ ok: true });
 });

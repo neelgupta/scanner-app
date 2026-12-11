@@ -1,4 +1,4 @@
-import { HttpError, deps, json, readJson, requireAdmin, route } from "@/lib/http";
+import { HttpError, deps, json, readJson, requirePermission, route } from "@/lib/http";
 import { GoogleAccountIn, SmtpAccountIn, parse } from "@/lib/mailInput";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -11,7 +11,7 @@ async function target(ctx: Ctx) {
 
 /** Edits a mailbox. SMTP: a blank password keeps the stored one. Google: only the label. */
 export const PUT = route(async (req, ctx: Ctx) => {
-  const me = await requireAdmin(req);
+  const me = await requirePermission(req, "email.manage");
   const current = await target(ctx);
   const body = await readJson(req);
   const account =
@@ -28,7 +28,7 @@ export const PUT = route(async (req, ctx: Ctx) => {
 
 /** Deletes a mailbox. Routing rules that used it fall back to the rotation; past logs keep its name. */
 export const DELETE = route(async (req, ctx: Ctx) => {
-  const me = await requireAdmin(req);
+  const me = await requirePermission(req, "email.manage");
   const a = await target(ctx);
   await deps.mailAccounts.delete(a.id);
   console.log(`admin ${me.username} deleted mail account ${a.label} (${a.fromEmail})`);

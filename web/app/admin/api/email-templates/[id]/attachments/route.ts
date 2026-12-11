@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { HttpError, deps, json, readJson, requireAdmin, route } from "@/lib/http";
+import { HttpError, deps, json, readJson, requirePermission, route } from "@/lib/http";
 import { MAX_FILES, MAX_FILE_BYTES, MAX_TOTAL_FILE_BYTES } from "@/lib/mailTemplates";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -13,7 +13,7 @@ const FileIn = z.object({
 
 /** Adds a fixed file: it goes with every email of this template. */
 export const POST = route(async (req, ctx: Ctx) => {
-  await requireAdmin(req);
+  await requirePermission(req, "email.manage");
   const t = await deps.mailTemplates.get((await ctx.params).id);
   if (!t) throw new HttpError(404, "No such template.");
   const parsed = FileIn.safeParse(await readJson(req, Math.ceil(MAX_FILE_BYTES * 1.4) + 4096));

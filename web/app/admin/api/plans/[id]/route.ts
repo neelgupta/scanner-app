@@ -1,5 +1,5 @@
 import { BillingError } from "@/lib/billing";
-import { HttpError, deps, json, readJson, requireAdmin, route } from "@/lib/http";
+import { HttpError, deps, json, readJson, requirePermission, route } from "@/lib/http";
 import { PlanPatch, planInError } from "@/lib/planInput";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -12,7 +12,7 @@ async function target(ctx: Ctx) {
 
 /** Edits a plan, or shows/hides it in the app (active). Users already on it keep what they bought. */
 export const PATCH = route(async (req, ctx: Ctx) => {
-  const me = await requireAdmin(req);
+  const me = await requirePermission(req, "plans.manage");
   const plan = await target(ctx);
   const parsed = PlanPatch.safeParse(await readJson(req));
   if (!parsed.success) throw new HttpError(400, planInError);
@@ -25,7 +25,7 @@ export const PATCH = route(async (req, ctx: Ctx) => {
 
 /** Deletes a plan nobody has bought yet. */
 export const DELETE = route(async (req, ctx: Ctx) => {
-  const me = await requireAdmin(req);
+  const me = await requirePermission(req, "plans.manage");
   const plan = await target(ctx);
   try {
     await deps.billing.deletePlan(plan.id);

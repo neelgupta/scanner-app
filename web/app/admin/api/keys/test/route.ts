@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { config } from "@/lib/config";
-import { HttpError, deps, json, readJson, requireAdmin, route, syncApiKeys } from "@/lib/http";
+import { HttpError, deps, json, readJson, requirePermission, route, syncApiKeys } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
 
@@ -8,7 +8,7 @@ const TestIn = z.object({ service: z.enum(["razorpay", "openai", "gemini", "azur
 
 /** Tries the saved key for one service with a harmless read (lists models / payments): ok, or the service's reason. */
 export const POST = route(async (req) => {
-  await requireAdmin(req);
+  await requirePermission(req, "settings.manage");
   const parsed = TestIn.safeParse(await readJson(req));
   if (!parsed.success) throw new HttpError(400, "Choose a service to test.");
   await syncApiKeys(true);

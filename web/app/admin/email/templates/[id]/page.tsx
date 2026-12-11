@@ -1,4 +1,3 @@
-import { AdminOnly } from "../../../_components/AdminShell";
 import TemplateBuilder from "../../../_components/TemplateBuilder";
 
 export const metadata = { title: "Email template · NoKard" };
@@ -12,9 +11,5 @@ export default async function TemplatePage({
   searchParams: Promise<{ category?: string }>;
 }) {
   const [{ id }, { category }] = await Promise.all([params, searchParams]);
-  return (
-    <AdminOnly>
-      <TemplateBuilder id={id} initialCategory={category} />
-    </AdminOnly>
-  );
+  return <TemplateBuilder id={id} initialCategory={category} />;
 }

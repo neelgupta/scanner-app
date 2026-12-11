@@ -5,17 +5,19 @@ import { config } from "@/lib/config";
 
 export const dynamic = "force-dynamic";
 
-/** The user's templates, their Gmail connection and how many emails are waiting for it. */
+/** The user's templates, their sending account (Gmail or SMTP) and how many emails are waiting for one. */
 export const GET = route(async (req) => {
   const user = await requireUser(req);
-  const [templates, gmail, outbox] = await Promise.all([
+  const [templates, account, outbox] = await Promise.all([
     deps.email.templates(user.id),
-    deps.email.gmail(user.id),
+    deps.email.account(user.id),
     deps.email.outbox(user.id, 200),
   ]);
   return json({
     templates,
-    gmail,
+    // The sending account's address under its old name (apps from before SMTP read it), and the account in full.
+    gmail: account ? { email: account.email, connectedAt: account.connectedAt } : null,
+    account,
     gmailAvailable: !!(config.google.webClientId && config.google.clientSecret),
     waitingForGmail: outbox.filter((o) => o.status === "waiting_gmail").length,
     limits: { templates: MAX_TEMPLATES, attachments: MAX_ATTACHMENTS, attachmentBytes: MAX_ATTACHMENT_BYTES, buttons: MAX_BUTTONS },

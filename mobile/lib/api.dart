@@ -534,6 +534,14 @@ class Api {
     return _photoCache[key] = res.bodyBytes;
   }
 
+  /// "Open on the web": the web portal's address for this account. mode "auto": a one-time link that logs straight in
+  /// (accounts signed in with Google); "password": the login with the username filled in, to type the password.
+  static Future<({String mode, Uri url})> webLink(Session session) async {
+    final req = http.Request('POST', await _uri('/auth/web-link'))..headers['Authorization'] = 'Bearer ${session.token}';
+    final json = await _send(req, const Duration(seconds: 20)) as Map;
+    return (mode: json['mode'] as String? ?? 'password', url: Uri.parse(json['url'] as String));
+  }
+
   /// AI-written follow-up message. `channel` is "whatsapp" or "email".
   static Future<Draft> draft(Session session, {required String channel, required Map<String, String?> contact,
       String? note, List<String> tags = const []}) async {

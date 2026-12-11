@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
+import { config } from "@/lib/config";
 import { GoogleAuthError, verifyGoogleIdToken } from "@/lib/googleAuth";
-import { HttpError, clientIp, deps, json, limits, publicOrigin, readJson, route } from "@/lib/http";
+import { HttpError, accessOf, clientIp, deps, json, limits, publicOrigin, readJson, route } from "@/lib/http";
 import { avatarUrl, toAvatar } from "@/lib/profile";
 import { createSession } from "@/lib/session";
 import type { UserRecord } from "@/lib/users";
@@ -20,7 +21,17 @@ async function googlePhoto(url: string): Promise<Buffer | null> {
 }
 
 /**
- * "Continue with Google" from the app. The app sends the ID token Google Sign-In gave it; then:
+ * The Google client ID for "Continue with Google" on the web (the user portal's login): public, it's in every page that
+ * shows Google's button. The web client the app uses too, so a sign-in from either finds the same account. null: not
+ * set up (GOOGLE_CLIENT_ID).
+ */
+export const GET = route(async () => {
+  const web = config.google.webClientId;
+  return json({ clientId: web && config.googleClientIds.includes(web) ? web : (config.googleClientIds[0] ?? null) });
+});
+
+/**
+ * "Continue with Google" from the app, and from the user portal (the same ID token, from Google's web button). The app sends the ID token Google Sign-In gave it; then:
  * - the Google account is linked to a user → log in;
  * - a user has the same (verified) email → link Google to that account and log in;
  * - otherwise → create the account (name, email and photo from Google, a username from the email), with the free
@@ -82,7 +93,7 @@ export const POST = route(async (req) => {
         name: user.name ?? null,
         email: user.email ?? g.email,
         phone: user.phone ?? null,
-        admin: !!user.admin,
+        ...accessOf(user),
         photoUrl: photo ? avatarUrl(publicOrigin(req), user.username, photo.v, deps.sessionSecret) : null,
       },
       created,

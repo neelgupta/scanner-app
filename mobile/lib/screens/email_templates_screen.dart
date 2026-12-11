@@ -250,7 +250,7 @@ class _GmailPanel extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Sending from your Gmail', style: theme.textTheme.titleSmall),
+                  Text(setup.isSmtp ? 'Sending from your email account' : 'Sending from your Gmail', style: theme.textTheme.titleSmall),
                   Text(setup.gmail!, style: theme.textTheme.bodyMedium),
                 ],
               ),
@@ -259,7 +259,7 @@ class _GmailPanel extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                TextButton(onPressed: busy ? null : onPickAccount, child: const Text('Change')),
+                TextButton(onPressed: busy ? null : onPickAccount, child: Text(setup.isSmtp ? 'Use Gmail' : 'Change')),
                 TextButton(
                   onPressed: busy ? null : onDisconnect,
                   style: TextButton.styleFrom(foregroundColor: const Color(0xFFDC2626)),

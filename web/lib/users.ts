@@ -5,6 +5,7 @@
 import { randomBytes, scrypt as scryptCb, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import { type Db, type Row, iso, isDuplicate, isoOrUndef } from "./db";
+import { type Permission, cleanPermissions } from "./permissions";
 
 const scrypt = promisify(scryptCb) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
 
@@ -19,10 +20,13 @@ export type UserRecord = {
   /** Signed up in the app (self-registered users; admin-created ones may not have these). */
   email?: string;
   phone?: string;
-  /** Can use the admin panel (/admin). */
+  /** Every permission, without a role (made by `npm run seed`). */
   admin?: boolean;
-  /** An app user an admin made staff: can see the admin panel, but not change plans, settings or remove users. */
-  staff?: boolean;
+  /** Their role (Roles page), if any: what they may do in the admin panel. */
+  roleId?: string;
+  roleName?: string;
+  /** Their role's permissions ([] without one; admins have every permission anyway). */
+  permissions: Permission[];
   /** When the password was last set; logins from before then are signed out. */
   passwordChanged?: string;
   /** The linked Google account ("Continue with Google"). */
@@ -30,7 +34,8 @@ export type UserRecord = {
   /** Set when the admin removed the user (soft delete). */
   removedAt?: string;
 };
-export type PublicUser = Pick<UserRecord, "username" | "name" | "created" | "admin" | "staff" | "email" | "phone"> & {
+export type PublicUser = Pick<UserRecord, "username" | "name" | "created" | "admin" | "email" | "phone" | "permissions"> & {
+  role: { id: string; name: string } | null;
   /** When the profile photo last changed (ms), or null without one. */
   photoV: number | null;
   /** When the user was removed, or null for an active user. */
@@ -74,38 +79,54 @@ function toUser(r: Row): UserRecord {
     ...(r.email != null ? { email: r.email } : {}),
     ...(r.phone != null ? { phone: r.phone } : {}),
     ...(r.admin ? { admin: true } : {}),
-    ...(r.staff ? { staff: true } : {}),
+    ...(r.role_id != null ? { roleId: r.role_id, roleName: r.role_name ?? "" } : {}),
+    permissions: r.role_id != null ? cleanPermissions(r.role_permissions) : [],
     ...(r.password_changed != null ? { passwordChanged: isoOrUndef(r.password_changed) } : {}),
     ...(r.google_sub != null ? { googleSub: r.google_sub } : {}),
     ...(r.removed_at != null ? { removedAt: iso(r.removed_at) } : {}),
   };
 }
 
+/** A user with their role's name and permissions (looked up on every request, so a role change applies at once). */
+const SELECT = "select u.*, r.name as role_name, r.permissions as role_permissions from users u left join roles r on r.id = u.role_id";
+
 export class UserStore {
   constructor(private readonly db: Db) {}
 
   async list(): Promise<PublicUser[]> {
     const rows = await this.db.query(
-      `select u.username, u.name, u.created, u.admin, u.staff, coalesce(u.email, u.removed_email) as email, u.phone, u.removed_at,
-         p.updated as photo_updated
-       from users u left join user_photos p using (username) order by u.created, u.username`,
+      `select u.username, u.name, u.created, u.admin, coalesce(u.email, u.removed_email) as email, u.phone, u.removed_at,
+         u.role_id, r.name as role_name, r.permissions as role_permissions, p.updated as photo_updated
+       from users u left join user_photos p using (username) left join roles r on r.id = u.role_id
+       order by u.created, u.username`,
     );
     return rows.map((r) => {
-      const { username, name, created, admin, staff, email, phone } = toUser({ ...r, salt: "", hash: "" });
+      const { username, name, created, admin, email, phone, roleId, roleName, permissions } = toUser({ ...r, salt: "", hash: "" });
       const photoV = r.photo_updated ? new Date(r.photo_updated).getTime() : null;
-      return { username, name, created, admin: !!admin, staff: !!staff, email, phone, photoV, removedAt: r.removed_at ? iso(r.removed_at) : null };
+      return {
+        username,
+        name,
+        created,
+        admin: !!admin,
+        email,
+        phone,
+        role: roleId ? { id: roleId, name: roleName ?? "" } : null,
+        permissions,
+        photoV,
+        removedAt: r.removed_at ? iso(r.removed_at) : null,
+      };
     });
   }
 
   /** The account with this email (any case), if there is one. */
   async findByEmail(email: string): Promise<UserRecord | undefined> {
-    const [r] = await this.db.query("select * from users where lower(email) = lower($1) and removed_at is null limit 1", [email.trim()]);
+    const [r] = await this.db.query(`${SELECT} where lower(u.email) = lower($1) and u.removed_at is null limit 1`, [email.trim()]);
     return r ? toUser(r) : undefined;
   }
 
   /** The account linked to this Google account, if any. */
   async findByGoogle(sub: string): Promise<UserRecord | undefined> {
-    const [r] = await this.db.query("select * from users where google_sub = $1 and removed_at is null", [sub]);
+    const [r] = await this.db.query(`${SELECT} where u.google_sub = $1 and u.removed_at is null`, [sub]);
     return r ? toUser(r) : undefined;
   }
 
@@ -137,13 +158,13 @@ export class UserStore {
 
   /** An active user. Looked up on every request, so removed users are locked out immediately. */
   async find(username: string): Promise<UserRecord | undefined> {
-    const [r] = await this.db.query("select * from users where username = $1 and removed_at is null", [normalizeUsername(username)]);
+    const [r] = await this.db.query(`${SELECT} where u.username = $1 and u.removed_at is null`, [normalizeUsername(username)]);
     return r ? toUser(r) : undefined;
   }
 
   /** Any user, removed ones too (the admin panel, and checking a username is free). */
   async findAny(username: string): Promise<UserRecord | undefined> {
-    const [r] = await this.db.query("select * from users where username = $1", [normalizeUsername(username)]);
+    const [r] = await this.db.query(`${SELECT} where u.username = $1`, [normalizeUsername(username)]);
     return r ? toUser(r) : undefined;
   }
 
@@ -189,10 +210,10 @@ export class UserStore {
     return password;
   }
 
-  /** Changes the full name, email or mobile (null or "" clears it) and/or the admin and staff flags. */
+  /** Changes the full name, email or mobile (null or "" clears it), the admin flag and/or the role (null: none). */
   async update(
     username: string,
-    changes: { name?: string | null; email?: string | null; phone?: string | null; admin?: boolean; staff?: boolean },
+    changes: { name?: string | null; email?: string | null; phone?: string | null; admin?: boolean; roleId?: string | null },
   ): Promise<boolean> {
     const sets: string[] = [];
     const params: unknown[] = [normalizeUsername(username)];
@@ -201,10 +222,13 @@ export class UserStore {
       params.push(changes[col]?.trim() || null);
       sets.push(`${col} = $${params.length}`);
     }
-    for (const col of ["admin", "staff"] as const) {
-      if (changes[col] === undefined) continue;
-      params.push(changes[col]);
-      sets.push(`${col} = $${params.length}`);
+    if (changes.admin !== undefined) {
+      params.push(changes.admin);
+      sets.push(`admin = $${params.length}`);
+    }
+    if (changes.roleId !== undefined) {
+      params.push(changes.roleId);
+      sets.push(`role_id = $${params.length}`);
     }
     if (!sets.length) return !!(await this.find(username));
     const rows = await this.db.query(`update users set ${sets.join(", ")} where username = $1 returning username`, params);

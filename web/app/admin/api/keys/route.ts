@@ -1,13 +1,13 @@
 import { z } from "zod";
 import { cardReader, config } from "@/lib/config";
-import { HttpError, deps, json, readJson, requireAdmin, route, syncApiKeys } from "@/lib/http";
+import { HttpError, deps, json, readJson, requirePermission, route, syncApiKeys } from "@/lib/http";
 import { SECRET_NAMES } from "@/lib/secrets";
 
 export const dynamic = "force-dynamic";
 
 /** Settings → API keys: which keys are set (secrets only as ••••1234) and which AI reads cards. */
 export const GET = route(async (req) => {
-  await requireAdmin(req);
+  await requirePermission(req, "settings.manage");
   return json({ ...(await deps.secrets.view()), reader: cardReader(), googleDefaultClientId: config.googleClientIds[0] ?? null });
 });
 
@@ -18,7 +18,7 @@ const KeysIn = z
 
 /** Saves keys: a string sets one, null clears it, a key not sent stays as it is. In use within seconds. */
 export const PUT = route(async (req) => {
-  const me = await requireAdmin(req);
+  const me = await requirePermission(req, "settings.manage");
   const parsed = KeysIn.safeParse(await readJson(req));
   if (!parsed.success) throw new HttpError(400, "Invalid keys.");
   const k = parsed.data;

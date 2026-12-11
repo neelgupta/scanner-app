@@ -241,13 +241,19 @@ const STATE_PURPOSE = "mail_account_google_oauth";
 const STATE_MINUTES = 10;
 
 /** A signed state (HMAC, like the login sessions): who started the connect, for what, until when. */
-export function signState(username: string, secret: string, now = Date.now()): string {
-  const body = Buffer.from(JSON.stringify({ u: username, p: STATE_PURPOSE, exp: now + STATE_MINUTES * 60_000 })).toString("base64url");
+/**
+ * The same Google redirect serves two purposes: an admin connecting a system mailbox (STATE_PURPOSE) and a user
+ * connecting the Gmail their template emails go from (USER_GMAIL_PURPOSE, from the web portal).
+ */
+export const USER_GMAIL_PURPOSE = "user_gmail_oauth";
+
+export function signState(username: string, secret: string, now = Date.now(), purpose = STATE_PURPOSE): string {
+  const body = Buffer.from(JSON.stringify({ u: username, p: purpose, exp: now + STATE_MINUTES * 60_000 })).toString("base64url");
   return `${body}.${createHmac("sha256", secret).update(body).digest("base64url")}`;
 }
 
 /** The username in a valid, unexpired state, or null. */
-export function readState(state: string, secret: string, now = Date.now()): string | null {
+export function readState(state: string, secret: string, now = Date.now(), purpose = STATE_PURPOSE): string | null {
   const [body, sig] = state.split(".");
   if (!body || !sig) return null;
   const expected = createHmac("sha256", secret).update(body).digest();
@@ -255,7 +261,7 @@ export function readState(state: string, secret: string, now = Date.now()): stri
   if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
   try {
     const p = JSON.parse(Buffer.from(body, "base64url").toString()) as { u?: string; p?: string; exp?: number };
-    return p.p === STATE_PURPOSE && typeof p.u === "string" && typeof p.exp === "number" && p.exp > now ? p.u : null;
+    return p.p === purpose && typeof p.u === "string" && typeof p.exp === "number" && p.exp > now ? p.u : null;
   } catch {
     return null;
   }
@@ -266,14 +272,14 @@ export function redirectUri(origin: string): string {
 }
 
 /** Google's consent page: full mail access (needed to send over SMTP with XOAUTH2), offline, always asking. */
-export function consentUrl(state: string, origin: string): string {
+export function consentUrl(state: string, origin: string, scopes: readonly string[] = GOOGLE_MAIL_SCOPES): string {
   if (!config.google.webClientId || !config.google.clientSecret)
     throw new Error("Set up the Google web client first: Settings → API keys → Google (client ID and secret).");
   const q = new URLSearchParams({
     client_id: config.google.webClientId,
     redirect_uri: redirectUri(origin),
     response_type: "code",
-    scope: GOOGLE_MAIL_SCOPES.join(" "),
+    scope: scopes.join(" "),
     access_type: "offline",
     // consent: Google gives a refresh token on every connect; select_account: the admin can pick another mailbox.
     prompt: "consent select_account",
@@ -284,7 +290,7 @@ export function consentUrl(state: string, origin: string): string {
 }
 
 /** The code Google sent back → the Gmail address and a refresh token. */
-export async function exchangeCode(code: string, origin: string): Promise<{ email: string; refreshToken: string }> {
+export async function exchangeCode(code: string, origin: string, requiredScope = GOOGLE_MAIL_SCOPES[0]): Promise<{ email: string; refreshToken: string }> {
   const res = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -305,7 +311,7 @@ export async function exchangeCode(code: string, origin: string): Promise<{ emai
     error_description?: string;
   };
   if (!res.ok || !body.access_token) throw new Error(`Google didn't accept the sign-in (${body.error_description ?? body.error ?? res.status}).`);
-  if (!body.scope?.split(" ").includes(GOOGLE_MAIL_SCOPES[0])) throw new Error("Allow NoKard to send email as this Gmail account (tick the Gmail box on Google's page).");
+  if (!body.scope?.split(" ").includes(requiredScope)) throw new Error("Allow NoKard to send email as this Gmail account (tick the Gmail box on Google's page).");
   if (!body.refresh_token)
     throw new Error("Google didn't give lasting access. Remove NoKard's access in that Google account (myaccount.google.com → Security → Third-party access) and connect again.");
   const info = (await fetch("https://openidconnect.googleapis.com/v1/userinfo", {

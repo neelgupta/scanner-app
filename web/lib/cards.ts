@@ -32,6 +32,8 @@ export type AdminCard = Card & { username: string; name: string | null };
 export type AdminCardQuery = {
   q?: string;
   user?: string;
+  /** Only this account's cards (someone with a role sees only their own). */
+  userId?: string;
   /** Local dates (YYYY-MM-DD) of the card's Date column. */
   from?: string;
   to?: string;
@@ -157,6 +159,7 @@ export class CardStore {
       where.push(sql(`$${params.length}`));
     };
     if (query.user) add((p) => `u.username = ${p}`, query.user);
+    if (query.userId) add((p) => `c.user_id = ${p}`, query.userId);
     if (query.from) add((p) => `left(c.record->>'Date', 10) >= ${p}`, query.from);
     if (query.to) add((p) => `left(c.record->>'Date', 10) <= ${p}`, query.to);
     if (query.drive) add((p) => `c.drive = ${p} and c.saved_at is not null`, query.drive);
@@ -186,16 +189,16 @@ export class CardStore {
     return r ? toCard(r) : undefined;
   }
 
-  async getAny(id: string): Promise<AdminCard | undefined> {
+  async getAny(id: string, userId?: string): Promise<AdminCard | undefined> {
     const [r] = await this.db.query(
-      `select ${cols("c")}, u.username, u.name from cards c join users u on u.id = c.user_id where c.id = $1`,
-      [id],
+      `select ${cols("c")}, u.username, u.name from cards c join users u on u.id = c.user_id where c.id = $1 ${userId ? "and c.user_id = $2" : ""}`,
+      userId ? [id, userId] : [id],
     );
     return r ? { ...toCard(r), username: r.username, name: r.name ?? null } : undefined;
   }
 
-  /** Admin: totals over all users. */
-  async summary(): Promise<{ saved: number; scanned: number; removed: number; notSynced: number; users: number; today: number }> {
+  /** Admin: totals over all users, or over one account's cards. */
+  async summary(userId?: string): Promise<{ saved: number; scanned: number; removed: number; notSynced: number; users: number; today: number }> {
     const [r] = await this.db.query(
       `select count(*) filter (where saved_at is not null and deleted_at is null)::int as saved,
          count(*) filter (where saved_at is null and deleted_at is null)::int as scanned,
@@ -203,7 +206,8 @@ export class CardStore {
          count(*) filter (where saved_at is not null and deleted_at is null and drive = 'not_synced')::int as not_synced,
          count(distinct user_id)::int as users,
          count(*) filter (where created >= now() - interval '24 hours')::int as today
-       from cards`,
+       from cards ${userId ? "where user_id = $1" : ""}`,
+      userId ? [userId] : [],
     );
     return { saved: r.saved, scanned: r.scanned, removed: r.removed, notSynced: r.not_synced, users: r.users, today: r.today };
   }
@@ -215,9 +219,9 @@ export class CardStore {
   }
 
   /** Admin: a card's photo whoever it belongs to. */
-  async photoAny(id: string, side: "front" | "back"): Promise<Buffer | undefined> {
+  async photoAny(id: string, side: "front" | "back", userId?: string): Promise<Buffer | undefined> {
     const col = side === "back" ? "back" : "front";
-    const [r] = await this.db.query(`select ${col} as image from cards where id = $1`, [id]);
+    const [r] = await this.db.query(`select ${col} as image from cards where id = $1 ${userId ? "and user_id = $2" : ""}`, userId ? [id, userId] : [id]);
     return r?.image ? Buffer.from(r.image) : undefined;
   }
 

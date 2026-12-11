@@ -10,6 +10,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { DEFAULT_RANGE, DateFilter, longDay, rangeFromParams } from "./DateRange";
 import { Avatar } from "./UsersView";
+import { can, canManage, permissionLabel } from "@/lib/permissions";
 import { type Payment, type PlanStatus, Expired, api, fmtDate, rupees, timeAgo, useAdmin } from "./client";
 
 type Day = { date: string; scans: number; scanErrors: number; drafts: number; logins: number };
@@ -37,7 +38,8 @@ type Detail = {
     email: string | null;
     phone: string | null;
     admin: boolean;
-    staff: boolean;
+    role: { id: string; name: string } | null;
+    permissions: string[];
     created: string;
     passwordChanged: string | null;
     google: boolean;
@@ -162,7 +164,7 @@ export default function UserDetailView({ username }: { username: string }) {
             <strong>Removed on {fmtDate(u.removedAt)}.</strong> They can't log in. Everything below is kept, and counts in the
             Dashboard and AI usage totals.
           </div>
-          {me.admin && (
+          {can(me, "users.remove") && canManage(me, u) && (
             <button
               className="primary"
               onClick={async () => {
@@ -190,7 +192,11 @@ export default function UserDetailView({ username }: { username: string }) {
           <p className="muted">
             @{u.username}
             {u.admin && <span className="badge admin">ADMIN</span>}
-            {u.staff && <span className="badge staff">STAFF</span>}
+            {u.role && (
+              <span className="badge staff" title={u.permissions.map(permissionLabel).join("\n")}>
+                {u.role.name.toUpperCase()}
+              </span>
+            )}
             {u.google && <span className="badge google">GOOGLE</span>}
           </p>
           <div className="profile-facts">

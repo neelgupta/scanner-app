@@ -1,4 +1,4 @@
-import { HttpError, deps, json, readJson, requireAdmin, route } from "@/lib/http";
+import { HttpError, deps, json, readJson, requirePermission, route } from "@/lib/http";
 import { checked } from "@/lib/mailInput";
 import { TemplateIn, prepareTemplate } from "@/lib/mailTemplates";
 
@@ -13,13 +13,13 @@ async function target(ctx: Ctx) {
 }
 
 export const GET = route(async (req, ctx: Ctx) => {
-  await requireAdmin(req);
+  await requirePermission(req, "email.manage");
   return json({ template: await target(ctx) });
 });
 
 /** Saves the template; the body is built again from the blocks. */
 export const PUT = route(async (req, ctx: Ctx) => {
-  const me = await requireAdmin(req);
+  const me = await requirePermission(req, "email.manage");
   const current = await target(ctx);
   const parsed = TemplateIn.safeParse(await readJson(req, 1024 * 1024));
   if (!parsed.success) throw new HttpError(400, parsed.error.issues[0]?.message ?? "Invalid template.");
@@ -29,7 +29,7 @@ export const PUT = route(async (req, ctx: Ctx) => {
 });
 
 export const DELETE = route(async (req, ctx: Ctx) => {
-  const me = await requireAdmin(req);
+  const me = await requirePermission(req, "email.manage");
   const t = await target(ctx);
   await deps.mailTemplates.delete(t.id);
   console.log(`admin ${me.username} deleted email template ${t.name}`);

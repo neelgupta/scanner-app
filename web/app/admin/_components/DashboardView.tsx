@@ -21,6 +21,8 @@ type UserRow = {
 };
 type Stats = {
   since: string;
+  /** Only the signed-in account's numbers (anyone with a role; admins see everyone). */
+  own?: boolean;
   range: { from: string; to: string; days: number; earliest: string };
   totals: {
     appUsers: number;
@@ -89,7 +91,9 @@ export default function DashboardView() {
       <div className="head">
         <div>
           <h1>Dashboard</h1>
-          <p className="muted">How the app is being used. Counted since {fmtDate(stats.since)}.</p>
+          <p className="muted">
+            {stats.own ? "How you use the app" : "How the app is being used"}. Counted since {fmtDate(stats.since)}.
+          </p>
         </div>
       </div>
 
@@ -108,8 +112,14 @@ export default function DashboardView() {
       {/* While new numbers load, the old ones stay in place, faded (no jump). */}
       <div className={loading ? "dash-body loading" : "dash-body"} aria-busy={loading}>
         <div className="tiles">
-          <Tile label="App users" value={t.appUsers} sub="All accounts" />
-          <Tile label="Active users" value={t.activeUsers} sub={t.appUsers ? `of ${fmt(t.appUsers)} used the app` : undefined} />
+          {stats.own ? (
+            <Tile label="Days active" value={stats.days.filter((d) => d.active > 0).length} sub={`of ${fmt(stats.range.days)} days`} />
+          ) : (
+            <>
+              <Tile label="App users" value={t.appUsers} sub="All accounts" />
+              <Tile label="Active users" value={t.activeUsers} sub={t.appUsers ? `of ${fmt(t.appUsers)} used the app` : undefined} />
+            </>
+          )}
           <Tile label="Scans" value={t.scans} sub={`${perDay < 10 ? perDay.toFixed(1) : Math.round(perDay)} per day on average`} />
           <Tile label="Couldn't be read" value={t.scanErrors} sub={t.scans + t.scanErrors ? `${Math.round((t.scanErrors / (t.scans + t.scanErrors)) * 100)}% of attempts` : undefined} />
           <Tile label="AI drafts" value={t.drafts} sub="Follow-up messages" />
@@ -120,8 +130,9 @@ export default function DashboardView() {
           />
         </div>
 
-        <ScansChart days={stats.days} subtitle={`${range.label}, all users`} today={ymd(new Date())} />
+        <ScansChart days={stats.days} subtitle={`${range.label}, ${stats.own ? "your scans" : "all users"}`} today={ymd(new Date())} />
 
+        {!stats.own && (
         <div className="card list">
           <div className="card-head">
             <h2>User activity</h2>
@@ -159,6 +170,7 @@ export default function DashboardView() {
             </table>
           )}
         </div>
+        )}
       </div>
 
       {/* <div className="card">

@@ -2,6 +2,7 @@
 
 /** Shared by the admin pages: the API helper, the login token (this browser tab only) and the signed-in admin. */
 import { createContext, useContext } from "react";
+import type { Permission } from "@/lib/permissions";
 
 export type PlanStatus = {
   state: "free" | "active" | "none";
@@ -27,8 +28,10 @@ export type User = {
   removedAt?: string | null;
   created: string;
   admin: boolean;
-  /** An app user who can also use the admin panel (with less access than an admin). */
-  staff?: boolean;
+  /** Their role (Roles page): what they may do in this panel. None: an app user only. */
+  role: { id: string; name: string } | null;
+  /** Their role's permissions ([] without one). */
+  permissions: Permission[];
   lastSeen?: string | null;
   plan?: PlanStatus | null;
 };
@@ -83,18 +86,57 @@ export function rupees(paise: number): string {
   const r = paise / 100;
   return `₹${r.toLocaleString("en-IN", { minimumFractionDigits: Number.isInteger(r) ? 0 : 2, maximumFractionDigits: 2 })}`;
 }
-/** admin: everything. staff: an app user an admin let in: sees the panel, but no plans, settings or removing users. */
-export type Me = { username: string; name: string | null; admin: boolean; staff?: boolean };
+/** Who is signed in: admins have every permission; anyone else what their role allows (see lib/permissions.ts). */
+export type Me = { username: string; name: string | null; admin: boolean; role: string | null; permissions: Permission[] };
+
+/** A role from the Roles page. */
+export type AdminRole = {
+  id: string;
+  name: string;
+  description: string | null;
+  permissions: Permission[];
+  members: number;
+  createdBy: string | null;
+  created: string;
+  updated: string;
+};
 
 const TOKEN_KEY = "nocard.admin.token";
 
+/**
+ * Whose login api() sends: the admin panel's, or the user portal's while the portal shows the shared pages
+ * (Dashboard, Cards) for the signed-in user. Each frame sets it before showing a page.
+ */
+let activeKey = TOKEN_KEY;
+export function setLoginFrom(frame: "admin" | "portal") {
+  activeKey = frame === "portal" ? PORTAL_TOKEN_KEY : TOKEN_KEY;
+}
+
 export function readToken(): string | null {
   try {
-    return sessionStorage.getItem(TOKEN_KEY);
+    return sessionStorage.getItem(activeKey);
   } catch {
     return null;
   }
 }
+/**
+ * One login for the whole website: the admin panel and the user portal keep their logins apart (each its own key, this
+ * tab only), but moving from one to the other keeps you logged in: with none of its own, a page takes the other's.
+ */
+export function adoptLogin(otherKey: string): boolean {
+  try {
+    if (sessionStorage.getItem(TOKEN_KEY)) return false;
+    const other = sessionStorage.getItem(otherKey);
+    if (!other) return false;
+    sessionStorage.setItem(TOKEN_KEY, other);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export const PORTAL_TOKEN_KEY = "nokard.portal.token";
+
 export function saveToken(t: string | null) {
   try {
     if (t) sessionStorage.setItem(TOKEN_KEY, t);
@@ -104,7 +146,14 @@ export function saveToken(t: string | null) {
 
 export class Expired extends Error {}
 
-export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
+/** In the user portal the shared pages are about the signed-in account, admins included (?mine=1). */
+function scoped(path: string): string {
+  if (activeKey !== PORTAL_TOKEN_KEY || !path.startsWith("/admin/api/")) return path;
+  return `${path}${path.includes("?") ? "&" : "?"}mine=1`;
+}
+
+export async function api<T>(method: string, rawPath: string, body?: unknown): Promise<T> {
+  const path = scoped(rawPath);
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   const t = readToken();
   if (t) headers.Authorization = `Bearer ${t}`;
@@ -122,7 +171,7 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
 /** An image the admin API serves (needs the login, so <img src> can't load it directly): a blob: URL, or null. */
 export async function adminImage(path: string): Promise<string | null> {
   const t = readToken();
-  const res = await fetch(path, { headers: t ? { Authorization: `Bearer ${t}` } : {} });
+  const res = await fetch(scoped(path), { headers: t ? { Authorization: `Bearer ${t}` } : {} });
   if (res.status === 401) throw new Expired("Your login has expired. Please log in again.");
   if (!res.ok) return null;
   return URL.createObjectURL(await res.blob());
@@ -149,7 +198,8 @@ export function timeAgo(iso: string | null, now = Date.now()): string {
   return fmtDate(iso);
 }
 
-type AdminContext = { me: Me; onExpired: (message: string) => void };
+/** base: where the shared pages' links point ("/admin", or "/portal" when the portal shows them). */
+type AdminContext = { me: Me; onExpired: (message: string) => void; base?: "/admin" | "/portal" };
 export const AdminCtx = createContext<AdminContext | null>(null);
 
 /** The signed-in admin, and what to call when the login has expired. */

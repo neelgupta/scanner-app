@@ -8,6 +8,7 @@
 import "leaflet/dist/leaflet.css";
 import type * as Leaflet from "leaflet";
 import { useEffect, useRef, useState } from "react";
+import { can } from "@/lib/permissions";
 import { Expired, api, timeAgo, useAdmin } from "./client";
 
 type Member = {
@@ -70,6 +71,7 @@ const initials = (name: string) =>
 
 export default function NetworkView() {
   const { me, onExpired } = useAdmin();
+  const allowed = can(me, "network.view");
   const box = useRef<HTMLDivElement>(null);
   const L = useRef<typeof Leaflet | null>(null);
   const map = useRef<Leaflet.Map | null>(null);
@@ -110,7 +112,7 @@ export default function NetworkView() {
 
   // Who's where, every few seconds.
   useEffect(() => {
-    if (!me?.admin) return;
+    if (!allowed) return;
     let stop = false;
     let timer: ReturnType<typeof setTimeout>;
     const load = async () => {
@@ -149,7 +151,7 @@ export default function NetworkView() {
       stop = true;
       clearTimeout(timer);
     };
-  }, [me?.admin, onExpired]);
+  }, [allowed, onExpired]);
 
   const shown = (members ?? []).filter((m) => showStale || !m.stale);
 
@@ -205,7 +207,7 @@ export default function NetworkView() {
     map.current.fitBounds(L.current.latLngBounds(shown.map((p) => [p.lat, p.lng] as [number, number])).pad(0.3), { maxZoom: 15 });
   };
 
-  if (me && !me.admin) return <p className="center">Only admins can see the Live map.</p>;
+  if (!allowed) return <p className="center">Your role doesn't include the Live map.</p>;
 
   const live = (members ?? []).filter((m) => !m.stale).length;
   const stale = (members ?? []).length - live;

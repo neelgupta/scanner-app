@@ -122,7 +122,7 @@ class AppState extends ChangeNotifier {
     try {
       final api = EmailApi(session);
       final setup = await api.setup();
-      if (drive != null && setup.gmail?.toLowerCase() == drive.toLowerCase()) await api.disconnectGmail();
+      if (drive != null && !setup.isSmtp && setup.gmail?.toLowerCase() == drive.toLowerCase()) await api.disconnectGmail();
     } catch (_) {}
     googleEmail = null;
     _sheetContacts = [];

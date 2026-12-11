@@ -487,6 +487,51 @@ export const MIGRATIONS: string[] = [
     at timestamptz not null default now()
   );
   `,
+  // 21: roles (RBAC). A role is a named set of admin-panel permissions (see lib/permissions.ts); each user has at most
+  // one (role_id; none: an app user who can't open the panel). Admins (users.admin) have every permission without one.
+  // Staff become the "Staff" role, which has exactly what staff could do before; the staff column is no longer used.
+  // Runs only if there's no roles table yet: another branch used number 21 on a shared database, so this may have to
+  // run again under a later number when the branches are merged, and must then change nothing.
+  `
+  do $rbac$
+  begin
+    if to_regclass('public.roles') is null then
+      create table roles (
+        id uuid primary key default gen_random_uuid(),
+        name text not null,
+        description text,
+        permissions jsonb not null default '[]',
+        created_by text,
+        created timestamptz not null default now(),
+        updated timestamptz not null default now()
+      );
+      create unique index roles_name on roles (lower(name));
+
+      alter table users add column if not exists role_id uuid references roles (id) on delete set null;
+      create index if not exists users_role on users (role_id);
+
+      if exists (select 1 from users where staff and not admin) then
+        insert into roles (name, description, permissions, created_by)
+        values ('Staff', 'Sees the dashboard, users, cards and AI usage; adds users and edits regular users.',
+                '["dashboard.view", "users.view", "users.create", "users.edit", "cards.view", "ai.view"]', 'migration');
+        update users set role_id = (select id from roles where name = 'Staff') where staff and not admin;
+      end if;
+    end if;
+  end
+  $rbac$;
+  `,
+  // 22: each user's sending account for template emails can be SMTP (Outlook, Zoho, company mail) as well as Gmail.
+  // gmail_accounts keeps one row per user: kind 'gmail' (refresh_token) or 'smtp' (host, port, login; the password
+  // encrypted). Written to run safely more than once (see 21).
+  `
+  alter table gmail_accounts add column if not exists kind text not null default 'gmail';
+  alter table gmail_accounts alter column refresh_token drop not null;
+  alter table gmail_accounts add column if not exists from_name text;
+  alter table gmail_accounts add column if not exists smtp_host text;
+  alter table gmail_accounts add column if not exists smtp_port integer;
+  alter table gmail_accounts add column if not exists smtp_user text;
+  alter table gmail_accounts add column if not exists smtp_pass text;
+  `,
 ];
 
 /** Applies the migrations that haven't run yet. Safe if two servers start at once (advisory lock). */

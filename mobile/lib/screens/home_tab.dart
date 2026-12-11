@@ -684,7 +684,24 @@ String _planLine(PlanStatus p) {
   ].join(' · ');
 }
 
-/// Account menu: plan, purchases, card, email templates, sheet, Google connection, share the app (staff), log out.
+/// Opens the NoKard web portal in the browser: logged in already for a Google account, or with the username filled in
+/// (and the password to type) for an account with a password.
+Future<void> openOnWeb(BuildContext context) async {
+  final s = AppScope.read(context);
+  try {
+    final link = await Api.webLink(s.session);
+    if (!context.mounted) return;
+    if (link.mode == 'password') snack(context, 'Enter your NoKard password on the website to continue.');
+    await openLink(context, link.url);
+  } on SessionExpired catch (e) {
+    if (context.mounted) await goToLogin(context, message: e.message);
+  } on ApiException catch (e) {
+    if (context.mounted) snack(context, e.message);
+  }
+}
+
+/// Account menu: plan, purchases, card, email templates, open on the web, sheet, Google connection, share the app
+/// (staff), log out.
 Future<void> showAccountSheet(BuildContext context) {
   final s = AppScope.read(context);
   return showModalBottomSheet<void>(
@@ -747,6 +764,15 @@ Future<void> showAccountSheet(BuildContext context) {
                 onTap: () {
                   Navigator.pop(sheetContext);
                   openPage(context, const EmailTemplatesScreen());
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.open_in_browser_rounded),
+                title: const Text('Open on the web'),
+                subtitle: const Text('Templates, sent emails and clicks in your browser'),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  openOnWeb(context);
                 },
               ),
               if (s.connected)

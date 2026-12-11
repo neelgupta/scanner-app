@@ -57,7 +57,7 @@ The paths the phone app uses (`/login`, `/me`, `/scan`, `/draft`, `/card`, `/app
 
 **Public address:** none during development: the server runs locally and the phone reaches it over USB or the same Wi-Fi (see *Running on a phone over USB*). `PUBLIC_URL` in `.env` is left empty. For going live: Tailscale Funnel (`https://card-scanner.tail3994d8.ts.net`, needs Tailscale installed and `tailscale funnel --bg 8000`) and set `PUBLIC_URL` to it. Alternatively, `npm run online` starts the server plus a Cloudflare tunnel: a temporary trycloudflare.com address, or a fixed one with `CLOUDFLARE_TUNNEL_TOKEN` + `PUBLIC_URL`.
 
-**On this computer** the server runs as a background service (`~/.config/systemd/user/card-scanner.service`, runs `next start -p 8000`). After changing code: `npm run build && systemctl --user restart card-scanner`.
+**On this computer** the server runs as a background service (`~/.config/systemd/user/card-scanner.service`) in dev mode (`next dev -p 8000`): code changes reload by themselves, so don't also run `npm run dev` (both want port 8000). Logs: `journalctl --user -u card-scanner -f`. Restart: `systemctl --user restart card-scanner`; stop: `systemctl --user stop card-scanner`.
 
 ### Admin panel
 
@@ -76,7 +76,20 @@ Open `http://localhost:8000/admin` (from another computer on the Wi-Fi: `http://
   - **Routing:** optional rules per category: which mailbox sends it, and when (right away, after a delay, at a time of day, or days before or after the plan's end date). Later sends wait in a queue that is checked every minute.
   - **Logs:** every attempt, with filters and CSV export. A failed email can be viewed and sent again.
 
-Users created here are app users. The only admin is the panel login made by the seeder: set `ADMIN_USERNAME` and `ADMIN_PASSWORD` in `web/.env`, then run:
+- **Roles** (`/admin/roles`): who can open which parts of the panel (RBAC). A role is a named set of permissions: live map, email (manage, logs), plans, settings and roles. Everyone's dashboard, cards and AI usage, the Users page and changing other accounts (details, passwords, plans, roles) are for admins only; every user sees their own dashboard and cards in the user portal. Give a user a role on the Users page (**Change role**) and they log in to the panel with their own username and password and see only what it allows; the sidebar, every page and every admin API route check the same permissions (`web/lib/permissions.ts`). A change applies at once. Users without a role are app users only. Staff from before roles are in the **Staff** role.
+  - Nobody can give a role (or a permission in a role) they don't have themselves, so no one can raise their own access.
+  - On a phone the panel has a top bar (your initials open the menu) and tabs at the bottom, like the user portal.
+
+### User portal
+
+`/portal` is for app users (any account; the same login as the app: **Continue with Google**, or username/email and password). For the Google button, add each address the portal is opened at (e.g. `http://localhost:8000` and `PUBLIC_URL`) under the Web client's **Authorized JavaScript origins** in Google Cloud (Google Auth Platform → Clients). Every user gets their own **Dashboard** (`/portal/dashboard`, where "Open on the web" in the app lands) and **Your cards** (`/portal/cards`, every card they scanned, with photos), no role needed. It also manages their own email, through the same API the app uses, so everything is the same on the phone and the web:
+
+- **Templates:** the user's email templates (text with `{{variables}}`, up to 3 buttons, files, when to send, which event). A change on either side shows on the other the next time that screen opens.
+- **Sent emails:** waiting, scheduled, sent and failed emails, with clicks per button; unsent ones can be cancelled.
+- **Clicks:** every button link goes through `/email/click/…`, which counts the click (not link checkers) and sends the person on. Totals, the last 14 days, latest clicks, and who clicked what per template.
+- **Email account:** Gmail (Google asks only to send email; it uses the same redirect URI as admin mailboxes, so nothing new to add in Google Cloud) or any SMTP account (Outlook, Zoho, company mail; the login is checked before saving and the password is stored encrypted). One account per user, also shown in the app; connecting another replaces it. SMTP only connects to public servers on ports 25, 465, 587 or 2525.
+
+Users created here are app users. Admins have every permission without a role; they're made by the seeder: set `ADMIN_USERNAME` and `ADMIN_PASSWORD` in `web/.env`, then run:
 
 ```bash
 npm run seed                      # creates the admin (safe to re-run)

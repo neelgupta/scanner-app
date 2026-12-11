@@ -41,6 +41,8 @@ type Call = {
 type Usage = {
   range: { from: string; to: string; earliest: string };
   filter: { user: string | null; provider: string | null; purpose: string | null };
+  /** Only the signed-in account's calls (anyone with a role). */
+  own?: boolean;
   usdToInr: number;
   setup: { reader: string; ocr: string | null; model: string | null };
   options: { users: { id: string; username: string; removed: boolean }[]; providers: string[] };
@@ -149,7 +151,8 @@ export default function AiUsageView() {
         <div>
           <h1>AI usage</h1>
           <p className="muted">
-            Every call to an AI service, with who, what for and what it cost. Now reading cards with: <strong>{setupText}</strong>
+            {data.own ? "Your calls to AI services, what for and what they cost." : "Every call to an AI service, with who, what for and what it cost."} Now
+            reading cards with: <strong>{setupText}</strong>
           </p>
         </div>
       </div>
@@ -157,14 +160,16 @@ export default function AiUsageView() {
       <div className="toolbar ai-toolbar">
         <DateFilter range={range} earliest={data.range.earliest} onChange={setRange} />
         <span className="muted range-text">{rangeText}</span>
-        <SearchSelect
-          label="User"
-          allLabel="All users"
-          placeholder="Search users…"
-          value={user}
-          options={data.options.users.map((u) => ({ value: u.id, label: u.username, sub: u.removed ? "removed" : undefined }))}
-          onChange={(v) => setParams({ user: v || null })}
-        />
+        {!data.own && (
+          <SearchSelect
+            label="User"
+            allLabel="All users"
+            placeholder="Search users…"
+            value={user}
+            options={data.options.users.map((u) => ({ value: u.id, label: u.username, sub: u.removed ? "removed" : undefined }))}
+            onChange={(v) => setParams({ user: v || null })}
+          />
+        )}
         <SearchSelect
           label="Service"
           allLabel="All services"
@@ -202,7 +207,7 @@ export default function AiUsageView() {
         <Tile label="Tokens" value={n(t.input_tokens + t.output_tokens)} sub={`${n(t.input_tokens)} in · ${n(t.output_tokens)} out`} />
         <Tile label="OCR pages" value={n(t.pages)} sub={`${n(t.images)} photos sent to AI`} />
         <Tile label="Average time" value={secs(t.avg_ms)} sub="per call" />
-        <Tile label="Users" value={n(t.users)} />
+        {!data.own && <Tile label="Users" value={n(t.users)} />}
       </div>
 
       {t.calls === 0 ? (
@@ -304,6 +309,7 @@ export default function AiUsageView() {
             </div>
           </div>
 
+          {!data.own && (
           <div className="card list">
             <div className="card-head">
               <div>
@@ -351,6 +357,7 @@ export default function AiUsageView() {
               </tbody>
             </table>
           </div>
+          )}
 
           <div className="card list">
             <div className="card-head">
@@ -364,7 +371,7 @@ export default function AiUsageView() {
               <thead>
                 <tr>
                   <th>Time</th>
-                  <th>User</th>
+                  {!data.own && <th>User</th>}
                   <th>Purpose</th>
                   <th>Service · model</th>
                   <th className="num">Used</th>
@@ -377,7 +384,7 @@ export default function AiUsageView() {
                 {data.recent.map((c) => (
                   <tr key={c.id}>
                     <td title={new Date(c.at).toLocaleString()}>{timeAgo(c.at)}</td>
-                    <td>{c.username ?? <span className="muted">—</span>}</td>
+                    {!data.own && <td>{c.username ?? <span className="muted">—</span>}</td>}
                     <td>{PURPOSE[c.purpose] ?? c.purpose}</td>
                     <td>
                       <span className={`svc svc-${c.provider}`}>{PROVIDER[c.provider] ?? c.provider}</span> <span className="mono">{c.model}</span>

@@ -19,6 +19,8 @@ import { NetworkStore } from "./network";
 import { ExtractionError, extractCard } from "./extract";
 import { type PaymentProvider, razorpay } from "./razorpay";
 import { SecretStore, applySecrets } from "./secrets";
+import { type Permission, type Principal, canAny, canManage as canManagePerm, hasPanel, permissionsOf } from "./permissions";
+import { RoleStore } from "./roles";
 import { readSessionInfo } from "./session";
 import { StatsStore } from "./stats";
 import { type UserRecord, UserStore } from "./users";
@@ -41,6 +43,7 @@ const billing = new BillingStore(db);
 /** What the routes use. Tests swap these for fakes. */
 export const deps = {
   users,
+  roles: new RoleStore(db),
   stats: new StatsStore(db),
   billing,
   cards: new CardStore(db),
@@ -151,6 +154,7 @@ export const limits = {
   search: rateLimiter(() => 200, 60 * 60 * 1000),
   register: rateLimiter(() => 5, 60 * 60 * 1000), // per address: slows fake sign-ups for free scans
   network: rateLimiter(() => 1500, 60 * 60 * 1000), // per user: My network map (reloads every 5 s, plus location updates)
+  smtp: rateLimiter(() => 20, 60 * 60 * 1000), // per user: connecting an SMTP account (each try opens a connection)
 };
 
 export function resetLimits() {
@@ -174,22 +178,44 @@ export async function requireUser(req: Request): Promise<UserRecord> {
   return user;
 }
 
+/** Only admins (made by `npm run seed`): for the few things no role can be given. */
 export async function requireAdmin(req: Request): Promise<UserRecord> {
   const user = await requireUser(req);
   if (!user.admin) throw new HttpError(403, "Only admins can do this.");
   return user;
 }
 
-/** An admin or a staff member: for looking around the admin panel (and the few changes staff may make). */
-export async function requireStaff(req: Request): Promise<UserRecord> {
+/**
+ * The logged-in user if they have any of these permissions (admins have all of them), else a 403. See
+ * lib/permissions.ts for the list; the user's role is read on every request, so a change applies at once.
+ */
+export async function requirePermission(req: Request, ...anyOf: Permission[]): Promise<UserRecord> {
   const user = await requireUser(req);
-  if (!user.admin && !user.staff) throw new HttpError(403, "Only admins and staff can do this.");
+  if (!canAny(user, anyOf)) throw new HttpError(403, "Your role doesn't allow this. Ask an admin for access.");
   return user;
 }
 
-/** Staff may only change regular app users; admins may change anyone. */
-export function canManage(me: UserRecord, target: { admin?: boolean; staff?: boolean }): boolean {
-  return !!me.admin || (!target.admin && !target.staff);
+/**
+ * Whether `me` may change `target` (details, password, role, removing): admins anyone; others only accounts with
+ * strictly less access than their own (so never an admin, themselves, or someone in the same role).
+ */
+export function canManage(me: UserRecord, target: Principal & { username?: string }): boolean {
+  return canManagePerm(me, target);
+}
+
+export const NOT_MANAGEABLE = "You can only change accounts with less access than your own.";
+
+/**
+ * What the user may do, for the login responses (/login, /me, Google): admin, their role and its permissions.
+ * `staff` (any panel access without being an admin) is kept for older admin-panel and app versions.
+ */
+export function accessOf(user: UserRecord) {
+  return {
+    admin: !!user.admin,
+    staff: !user.admin && hasPanel(user),
+    role: user.admin ? "Admin" : (user.roleName ?? null),
+    permissions: permissionsOf(user),
+  };
 }
 
 /** The caller's address (behind Tailscale/Cloudflare it's in X-Forwarded-For). */
@@ -197,13 +223,13 @@ export function clientIp(req: Request): string {
   return (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || req.headers.get("x-real-ip") || "unknown";
 }
 
-/** This server's public address, for links that come back to it (payment return). */
-/** Staff (and admins) get the link to share the app; others get nothing. */
+/** Admins and anyone with a role get the link to share the app; others get nothing. */
 export function appLinkFor(req: Request, user: UserRecord): { appLink?: string } {
-  if (!user.staff && !user.admin) return {};
+  if (!hasPanel(user)) return {};
   return { appLink: config.appDownloadUrl || `${publicOrigin(req)}/app.apk` };
 }
 
+/** This server's public address, for links that come back to it (payment return). */
 export function publicOrigin(req: Request): string {
   if (deps.publicUrl) return deps.publicUrl;
   const host = req.headers.get("x-forwarded-host") ?? req.headers.get("host");

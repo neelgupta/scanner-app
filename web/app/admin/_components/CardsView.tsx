@@ -37,6 +37,8 @@ type Result = {
     today: number;
   };
   users: { username: string; name: string | null }[];
+  /** Only the signed-in account's cards (anyone with a role). */
+  own?: boolean;
 };
 
 /** The Sheet's columns, in order (details and CSV). */
@@ -97,7 +99,7 @@ export function stateOf(c: AdminCard): {
 }
 
 export default function CardsView() {
-  const { onExpired } = useAdmin();
+  const { onExpired, base = "/admin" } = useAdmin();
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
@@ -203,10 +205,11 @@ export default function CardsView() {
     <section>
       <div className="head">
         <div>
-          <h1>Cards</h1>
+          <h1>{data.own ? "Your cards" : "Cards"}</h1>
           <p className="muted">
-            Every card your users scan, stored on the server as it&apos;s read
-            (photos included), and whether they saved it.
+            {data.own
+              ? "Every card you scan, stored on the server as it's read (photos included), and whether you saved it."
+              : "Every card your users scan, stored on the server as it's read (photos included), and whether they saved it."}
           </p>
         </div>
         <button onClick={exportCsv} disabled={exporting || data.total === 0}>
@@ -218,7 +221,7 @@ export default function CardsView() {
         <Tile
           label="Cards"
           value={n(sm.saved + sm.scanned)}
-          sub={`${n(sm.users)} ${sm.users === 1 ? "user" : "users"}`}
+          sub={data.own ? undefined : `${n(sm.users)} ${sm.users === 1 ? "user" : "users"}`}
         />
         <Tile
           label="Saved in the app"
@@ -270,14 +273,16 @@ export default function CardsView() {
             style={{ minWidth: 280 }}
           />
         </form>
-        <SearchSelect
-          label="User"
-          allLabel="All users"
-          placeholder="Search name or username…"
-          value={user}
-          options={data.users.map((u) => ({ value: u.username, label: u.name || u.username, sub: u.name ? u.username : undefined }))}
-          onChange={(v) => setParams({ user: v || null })}
-        />
+        {!data.own && (
+          <SearchSelect
+            label="User"
+            allLabel="All users"
+            placeholder="Search name or username…"
+            value={user}
+            options={data.users.map((u) => ({ value: u.username, label: u.name || u.username, sub: u.name ? u.username : undefined }))}
+            onChange={(v) => setParams({ user: v || null })}
+          />
+        )}
         <SearchSelect
           label="State"
           allLabel="All cards"
@@ -340,12 +345,12 @@ export default function CardsView() {
               : "No cards yet. They appear here as users scan."}
           </p>
         ) : (
-          <table className="compact">
+          <table className="compact cards-table">
             <thead>
               <tr>
                 <th>Photo</th>
                 <th>Date</th>
-                <th>User</th>
+                {!data.own && <th>User</th>}
                 <th>Name</th>
                 <th>Business</th>
                 <th>Mobile</th>
@@ -361,33 +366,35 @@ export default function CardsView() {
                 return (
                   <tr
                     key={c.id}
-                    onClick={() => router.push(`/admin/cards/${c.id}`)}
+                    onClick={() => router.push(`${base}/cards/${c.id}`)}
                     style={{ cursor: "pointer" }}
                     title="Open this card"
                   >
-                    <td>
+                    <td className="c-photo">
                       <Thumb card={c} onExpired={onExpired} />
                     </td>
-                    <td title={new Date(c.created).toLocaleString()}>
+                    <td className="c-date" title={new Date(c.created).toLocaleString()}>
                       {v(r, "Date").slice(0, 16) || fmtDate(c.created)}
                     </td>
-                    <td>
-                      {c.username}
-                      {c.name && <div className="name">{c.name}</div>}
-                    </td>
-                    <td>
+                    {!data.own && (
+                      <td className="c-user">
+                        {c.username}
+                        {c.name && <div className="name">{c.name}</div>}
+                      </td>
+                    )}
+                    <td className="c-name">
                       <strong>{v(r, "Name") || "—"}</strong>
                       {v(r, "Designation") && (
                         <div className="name">{v(r, "Designation")}</div>
                       )}
                     </td>
-                    <td>{v(r, "Business") || "—"}</td>
-                    <td className="mono">
+                    <td className="c-business">{v(r, "Business") || "—"}</td>
+                    <td className="mono c-mobile">
                       {v(r, "Contact1") || v(r, "Contact2") || "—"}
                     </td>
-                    <td>{v(r, "Email1") || v(r, "Email2") || "—"}</td>
-                    <td>{v(r, "City") || "—"}</td>
-                    <td>
+                    <td className="c-email">{v(r, "Email1") || v(r, "Email2") || "—"}</td>
+                    <td className="c-city">{v(r, "City") || "—"}</td>
+                    <td className="c-state">
                       <span className={st.cls} title={st.title}>
                         {st.label}
                       </span>

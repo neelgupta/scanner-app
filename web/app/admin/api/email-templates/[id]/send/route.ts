@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { HttpError, deps, json, readJson, requireAdmin, route } from "@/lib/http";
+import { HttpError, deps, json, readJson, requirePermission, route } from "@/lib/http";
 import { checked, parse } from "@/lib/mailInput";
 import { addressList } from "@/lib/mailTemplates";
 
@@ -16,7 +16,7 @@ const SendIn = z.object({
  * the mailbox and time). One failure doesn't stop the rest. Skipped: no valid email address.
  */
 export const POST = route(async (req, ctx: Ctx) => {
-  const me = await requireAdmin(req);
+  const me = await requirePermission(req, "email.manage");
   const t = await deps.mailTemplates.get((await ctx.params).id);
   if (!t) throw new HttpError(404, "No such template.");
   const body = parse(SendIn, await readJson(req));

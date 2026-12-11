@@ -10,13 +10,16 @@
  * - up to 3 buttons (a label and a link) under the text. Their links go through this server (/email/click/…), which
  *   counts the click and sends the person on, so the report (Email templates → Clicks) shows who clicked what.
  *
- * Gmail: the app gets a one-time code (gmail.send permission) that the server turns into a refresh token, kept
- * encrypted in gmail_accounts. Without Gmail connected, emails wait (status waiting_gmail) and go out once it is.
+ * Sending account (one per user, in gmail_accounts): Gmail or SMTP. Gmail: the app (or the web portal, through
+ * Google's consent page) gets a one-time code (gmail.send permission) that the server turns into a refresh token, kept
+ * encrypted. SMTP (Outlook, Zoho, company mail): host, port and login, the password encrypted. Without an account,
+ * emails wait (status waiting_gmail: the name is from before SMTP) and go out once one is connected.
  * A worker (startEmailWorker, from instrumentation.ts) sends what's due every 30 seconds.
  */
 import { config } from "./config";
 import type { Db } from "./db";
 import { iso } from "./db";
+import { mailProvider } from "./mailProvider";
 import { decrypt, encrypt } from "./secrets";
 
 export const MAX_TEMPLATES = 5;
@@ -49,6 +52,17 @@ export type Template = {
 };
 
 export type TemplateButton = { label: string; url: string };
+
+/** Where a user's template emails are sent from. The SMTP password is never sent back. */
+export type SendingAccount = {
+  kind: "gmail" | "smtp";
+  email: string;
+  fromName: string | null;
+  connectedAt: string;
+  smtp: { host: string; port: number; user: string | null } | null;
+};
+
+export type SmtpAccountIn = { fromName: string | null; fromEmail: string; host: string; port: number; user: string | null; pass: string | null };
 
 /** buttons undefined (an app from before buttons): a change keeps the template's buttons as they are. */
 export type TemplateIn = Omit<Template, "id" | "attachments" | "created" | "updated" | "buttons"> & { buttons?: TemplateButton[] };
@@ -110,6 +124,25 @@ export type OverallReport = {
   /** The latest clicks. */
   recent: { cardId: string; name: string | null; email: string; label: string; template: string | null; at: string }[];
 };
+
+/** Old time zone names some systems still report, and their names today. */
+export const OLD_ZONE_NAMES: Record<string, string> = {
+  "Asia/Calcutta": "Asia/Kolkata",
+  "Asia/Katmandu": "Asia/Kathmandu",
+  "Asia/Saigon": "Asia/Ho_Chi_Minh",
+  "Asia/Rangoon": "Asia/Yangon",
+  "Asia/Dacca": "Asia/Dhaka",
+  "Asia/Thimbu": "Asia/Thimphu",
+  "Asia/Ulan_Bator": "Asia/Ulaanbaatar",
+  "Europe/Kiev": "Europe/Kyiv",
+  "America/Buenos_Aires": "America/Argentina/Buenos_Aires",
+  "Atlantic/Faeroe": "Atlantic/Faroe",
+  "Pacific/Truk": "Pacific/Chuuk",
+  "Pacific/Ponape": "Pacific/Pohnpei",
+};
+
+/** Zone names already found in the database (checked once each). */
+const knownZones = new Set<string>(["Asia/Kolkata", "UTC"]);
 
 /** The link in an email for its button n: counts the click, then goes to the button's link. */
 export const clickLink = (base: string, outboxId: string, n: number) => `${base}/email/click/${outboxId}/${n}`;
@@ -304,26 +337,68 @@ export class EmailStore {
     return this.db.query("select filename, mime, data from email_attachments where template_id = $1 order by created", [templateId]);
   }
 
-  // ---------- Gmail ----------
+  // ---------- Sending account (Gmail or SMTP) ----------
 
+  /** The sending account's address (any kind), or null: the app calls it "gmail", from before SMTP. */
   async gmail(userId: string): Promise<{ email: string; connectedAt: string } | null> {
-    const [r] = await this.db.query("select email, connected_at from gmail_accounts where user_id = $1", [userId]);
-    return r ? { email: r.email, connectedAt: iso(r.connected_at) } : null;
+    const a = await this.account(userId);
+    return a ? { email: a.email, connectedAt: a.connectedAt } : null;
   }
 
-  /** The stored (encrypted) refresh token, to revoke it at Google on disconnect. */
-  async gmailToken(userId: string) {
-    return this.db.query("select refresh_token from gmail_accounts where user_id = $1", [userId]);
+  async account(userId: string): Promise<SendingAccount | null> {
+    const [r] = await this.db.query(
+      "select kind, email, from_name, connected_at, smtp_host, smtp_port, smtp_user from gmail_accounts where user_id = $1",
+      [userId],
+    );
+    if (!r) return null;
+    const smtp = r.kind === "smtp";
+    return {
+      kind: smtp ? "smtp" : "gmail",
+      email: r.email,
+      fromName: r.from_name ?? null,
+      connectedAt: iso(r.connected_at),
+      smtp: smtp ? { host: r.smtp_host ?? "", port: r.smtp_port ?? 587, user: r.smtp_user ?? null } : null,
+    };
   }
 
-  /** Saves the Gmail connection; emails that were waiting for it go out now (or at their time). */
+  /** The stored (encrypted) refresh token and the kind, to revoke a Gmail one at Google on disconnect. */
+  async gmailToken(userId: string): Promise<{ kind: string; refresh_token: string | null }[]> {
+    return this.db.query("select kind, refresh_token from gmail_accounts where user_id = $1", [userId]);
+  }
+
+  /** Saves the Gmail connection (replacing an SMTP one); emails that were waiting for it go out now (or at their time). */
   async connectGmail(userId: string, email: string, refreshToken: string) {
     await this.db.query(
-      `insert into gmail_accounts (user_id, email, refresh_token, connected_at) values ($1, $2, $3, now())
-       on conflict (user_id) do update set email = excluded.email, refresh_token = excluded.refresh_token, connected_at = now()`,
+      `insert into gmail_accounts (user_id, kind, email, refresh_token, connected_at) values ($1, 'gmail', $2, $3, now())
+       on conflict (user_id) do update set kind = 'gmail', email = excluded.email, refresh_token = excluded.refresh_token,
+         from_name = null, smtp_host = null, smtp_port = null, smtp_user = null, smtp_pass = null, connected_at = now()`,
       [userId, email, encrypt(refreshToken)],
     );
     accessTokens.delete(userId);
+    await this.resumeWaiting(userId);
+  }
+
+  /** The stored SMTP password (decrypted), to keep it when the user saves the account again without retyping it. */
+  async smtpPassword(userId: string): Promise<string | null> {
+    const [r] = await this.db.query("select smtp_pass from gmail_accounts where user_id = $1 and kind = 'smtp'", [userId]);
+    return r?.smtp_pass ? decrypt(r.smtp_pass) : null;
+  }
+
+  /** Saves an SMTP account (replacing a Gmail one; the caller checked the login first). Waiting emails go out. */
+  async connectSmtp(userId: string, a: SmtpAccountIn) {
+    await this.db.query(
+      `insert into gmail_accounts (user_id, kind, email, refresh_token, from_name, smtp_host, smtp_port, smtp_user, smtp_pass, connected_at)
+       values ($1, 'smtp', $2, null, $3, $4, $5, $6, $7, now())
+       on conflict (user_id) do update set kind = 'smtp', email = excluded.email, refresh_token = null,
+         from_name = excluded.from_name, smtp_host = excluded.smtp_host, smtp_port = excluded.smtp_port,
+         smtp_user = excluded.smtp_user, smtp_pass = excluded.smtp_pass, connected_at = now()`,
+      [userId, a.fromEmail, a.fromName, a.host, a.port, a.user, a.pass ? encrypt(a.pass) : null],
+    );
+    accessTokens.delete(userId);
+    await this.resumeWaiting(userId);
+  }
+
+  private async resumeWaiting(userId: string) {
     await this.db.query(
       `update email_outbox set status = 'pending', error = null, send_at = greatest(send_at, now())
        where user_id = $1 and status = 'waiting_gmail'`,
@@ -331,7 +406,7 @@ export class EmailStore {
     );
   }
 
-  /** Forgets the Gmail connection: unsent emails wait until Gmail is connected again. */
+  /** Forgets the sending account: unsent emails wait until one is connected again. */
   async disconnectGmail(userId: string, error?: string) {
     await this.db.query("delete from gmail_accounts where user_id = $1", [userId]);
     accessTokens.delete(userId);
@@ -461,15 +536,16 @@ export class EmailStore {
     let sent = 0;
     for (const r of due) {
       try {
-        const account = await this.db.query("select email, refresh_token from gmail_accounts where user_id = $1", [r.user_id]);
+        const account = await this.db.query("select * from gmail_accounts where user_id = $1", [r.user_id]);
         if (!account.length) {
           await this.db.query("update email_outbox set status = 'waiting_gmail' where id = $1", [r.id]);
           continue;
         }
         const [user] = await this.db.query("select name, username from users where id = $1", [r.user_id]);
         const files = r.template_id ? await this.attachmentData(r.template_id) : [];
-        await sendGmail(r.user_id, account[0].refresh_token, {
-          from: { name: user?.name || user?.username || "", email: account[0].email },
+        const a = account[0];
+        const mail: Mail = {
+          from: { name: a.from_name || user?.name || user?.username || "", email: a.email },
           to: { name: r.to_name, email: r.to_email },
           subject: r.subject,
           body: r.body,
@@ -478,7 +554,8 @@ export class EmailStore {
             href: r.link_base ? clickLink(r.link_base, r.id, i) : b.url,
           })),
           attachments: files.map((f) => ({ filename: f.filename, mime: f.mime, data: Buffer.from(f.data) })),
-        });
+        };
+        await (a.kind === "smtp" ? sendSmtp(a, mail) : sendGmail(r.user_id, a.refresh_token, mail));
         await this.db.query(
           "update email_outbox set status = 'sent', sent_at = now(), error = null, from_email = $2, attachments = $3 where id = $1",
           [r.id, account[0].email, JSON.stringify(files.map((f) => f.filename))],
@@ -525,7 +602,22 @@ export class EmailStore {
   }
 
   /** Every template email of the user's together: totals, the last 14 days, top buttons and the latest clicks. */
-  async overallReport(userId: string, tz: string): Promise<OverallReport> {
+  /**
+   * A time zone name this database knows (for "at time zone" in the reports). Browsers and phones may send an old
+   * name (Asia/Calcutta) that Node accepts but PostgreSQL doesn't: those become today's name; anything else unknown
+   * becomes India's.
+   */
+  private async dbZone(tz: string): Promise<string> {
+    const name = OLD_ZONE_NAMES[tz] ?? tz;
+    if (knownZones.has(name)) return name;
+    const [r] = await this.db.query("select name from pg_timezone_names where name = $1", [name]);
+    if (!r) return "Asia/Kolkata";
+    knownZones.add(name);
+    return name;
+  }
+
+  async overallReport(userId: string, rawTz: string): Promise<OverallReport> {
+    const tz = await this.dbZone(rawTz);
     const [totals] = await this.db.query(
       `select count(*) filter (where status = 'sent')::int as sent,
          count(*) filter (where status = 'sent' and jsonb_array_length(coalesce(buttons, '[]')) > 0)::int as with_buttons,
@@ -825,6 +917,32 @@ export function buildMime(m: Mail): string {
   }
   lines.push(`--${mixed}--`, "");
   return lines.join("\r\n");
+}
+
+/** The SMTP login of a stored account row, ready for the mail library (the password decrypted). */
+export function smtpSender(a: Record<string, any>) {
+  const pass = a.smtp_pass ? decrypt(a.smtp_pass) : null;
+  if (a.smtp_pass && pass === null) throw new GmailRevoked("The email account's password can't be read (the server's secret changed). Connect it again.");
+  return {
+    kind: "smtp" as const,
+    fromName: a.from_name ?? null,
+    fromEmail: a.email,
+    host: a.smtp_host ?? "",
+    port: a.smtp_port ?? 587,
+    user: a.smtp_user ?? null,
+    pass,
+  };
+}
+
+/** Sends through the user's own SMTP server: the same email as through Gmail (text, buttons, files). */
+async function sendSmtp(row: Record<string, any>, mail: Mail) {
+  await mailProvider().send(smtpSender(row), {
+    to: mail.to.email,
+    subject: mail.subject,
+    html: toHtml(mail.body, mail.buttons),
+    text: toText(mail.body, mail.buttons),
+    attachments: mail.attachments.map((f) => ({ filename: f.filename, content: f.data, contentType: f.mime })),
+  });
 }
 
 async function sendGmail(userId: string, encryptedRefresh: string, mail: Mail) {

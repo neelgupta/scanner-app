@@ -1,6 +1,6 @@
 import { z } from "zod";
 import sharp from "sharp";
-import { HttpError, deps, json, readJson, requireAdmin, route } from "@/lib/http";
+import { HttpError, deps, json, readJson, requirePermission, route } from "@/lib/http";
 import { MAX_IMAGE_BYTES } from "@/lib/mailTemplates";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -12,7 +12,7 @@ const ImageIn = z.object({ data: z.string().min(1) });
  * Kept as PNG/JPEG no wider than 1200 px. Returns its id, which the block stores.
  */
 export const PUT = route(async (req, ctx: Ctx) => {
-  await requireAdmin(req);
+  await requirePermission(req, "email.manage");
   const { id } = await ctx.params;
   const templateId = id === "new" ? null : ((await deps.mailTemplates.get(id))?.id ?? null);
   if (id !== "new" && !templateId) throw new HttpError(404, "No such template.");

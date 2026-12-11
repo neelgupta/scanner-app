@@ -1,5 +1,5 @@
 import { config } from "@/lib/config";
-import { HttpError, deps, json, publicOrigin, readJson, requireAdmin, route } from "@/lib/http";
+import { HttpError, deps, json, publicOrigin, readJson, requirePermission, route } from "@/lib/http";
 import { envSender, redirectUri } from "@/lib/mailAccounts";
 import { SmtpAccountIn, parse } from "@/lib/mailInput";
 
@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
  * fallback mailbox, and what Connect Google Account needs.
  */
 export const GET = route(async (req) => {
-  await requireAdmin(req);
+  await requirePermission(req, "email.manage");
   const env = envSender();
   return json({
     accounts: await deps.mailAccounts.list(),
@@ -21,7 +21,7 @@ export const GET = route(async (req) => {
 
 /** Adds an SMTP mailbox (Google ones are added with Connect Google Account). */
 export const POST = route(async (req) => {
-  const me = await requireAdmin(req);
+  const me = await requirePermission(req, "email.manage");
   const a = parse(SmtpAccountIn, await readJson(req));
   if (!a.smtpPass && a.smtpUser) throw new HttpError(400, "Enter the password for this SMTP user.");
   const account = await deps.mailAccounts.createSmtp(

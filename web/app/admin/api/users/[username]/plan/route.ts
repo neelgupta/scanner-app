@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { HttpError, deps, json, readJson, requireAdmin, route } from "@/lib/http";
+import { HttpError, deps, json, readJson, requirePermission, route } from "@/lib/http";
 
 type Ctx = { params: Promise<{ username: string }> };
 
@@ -14,7 +14,7 @@ const GiveIn = z.object({ planId: z.string().min(1).max(64) });
 
 /** Gives a user a plan without online payment (e.g. paid by bank transfer, or a trial). Adds to a running plan. */
 export const POST = route(async (req, ctx: Ctx) => {
-  const me = await requireAdmin(req);
+  const me = await requirePermission(req, "users.plans");
   const user = await target(ctx);
   const parsed = GiveIn.safeParse(await readJson(req));
   const plan = parsed.success ? await deps.billing.plan(parsed.data.planId) : undefined;
@@ -28,7 +28,7 @@ export const POST = route(async (req, ctx: Ctx) => {
 
 /** Ends the user's plan now. Payments already made aren't refunded here (do that in Razorpay). */
 export const DELETE = route(async (req, ctx: Ctx) => {
-  const me = await requireAdmin(req);
+  const me = await requirePermission(req, "users.plans");
   const user = await target(ctx);
   if (!(await deps.billing.endPlan(user.username))) throw new HttpError(400, "This user has no plan.");
   console.log(`admin ${me.username} ended ${user.username}'s plan`);
