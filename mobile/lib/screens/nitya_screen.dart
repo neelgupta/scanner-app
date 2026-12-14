@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -10,7 +11,7 @@ import '../theme.dart';
 import '../ui.dart';
 
 /// Ask Nitya: a chat about one card. Nitya answers from the card and from the web (the person, their company, news,
-/// how to approach them), with the pages it used; questions about anything else get an "only about this card" reply.
+/// how to approach them); questions about anything else get an "only about this card" reply.
 /// Each card's chat is kept on the server (and in memory while the app is open, so it shows straight away).
 class NityaScreen extends StatefulWidget {
   const NityaScreen({super.key, required this.contact});
@@ -22,26 +23,13 @@ class NityaScreen extends StatefulWidget {
 
 /// One message. `failed`: the question couldn't be answered (shown with Try again).
 class _Msg {
-  _Msg.user(this.text) : fromUser = true, sources = const [], searched = const [], offTopic = false, failed = false;
-  _Msg.nitya(NityaReply r)
-      : fromUser = false,
-        text = r.answer,
-        sources = r.sources,
-        searched = r.searched,
-        offTopic = r.offTopic,
-        failed = false;
+  _Msg.user(this.text) : fromUser = true, offTopic = false, failed = false;
+  _Msg.nitya(NityaReply r) : fromUser = false, text = r.answer, offTopic = r.offTopic, failed = false;
   _Msg.saved(NityaMessage m) : this._reply(m.fromUser, m.reply);
-  _Msg._reply(this.fromUser, NityaReply r)
-      : text = r.answer,
-        sources = r.sources,
-        searched = r.searched,
-        offTopic = r.offTopic,
-        failed = false;
-  _Msg.error(this.text) : fromUser = false, sources = const [], searched = const [], offTopic = false, failed = true;
+  _Msg._reply(this.fromUser, NityaReply r) : text = r.answer, offTopic = r.offTopic, failed = false;
+  _Msg.error(this.text) : fromUser = false, offTopic = false, failed = true;
   final bool fromUser;
   final String text;
-  final List<({String title, String url})> sources;
-  final List<String> searched;
   final bool offTopic;
   final bool failed;
 }
@@ -114,6 +102,7 @@ class _NityaScreenState extends State<NityaScreen> {
         'address': _c['Address'],
         'city': _c['City'],
         'state': _c['State'],
+        'zip': _c['Zip Code'],
         'country': _c['Country'],
         'notes': _c['Notes'],
         'event': _c.event,
@@ -473,18 +462,7 @@ class _NityaBubble extends StatelessWidget {
                             ],
                           ),
                         ),
-                      SelectableText(m.text, style: const TextStyle(height: 1.45, color: AppColors.text)),
-                      if (!m.failed && !m.offTopic) _Searched(m.searched),
-                      if (m.sources.isNotEmpty) ...[
-                        const SizedBox(height: 10),
-                        const Text('Sources', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.muted)),
-                        const SizedBox(height: 6),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: [for (final s in m.sources) _SourceChip(s)],
-                        ),
-                      ],
+                      _LinkedText(m.text),
                       if (onRetry != null)
                         Align(
                           alignment: Alignment.centerLeft,
@@ -507,96 +485,129 @@ class _NityaBubble extends StatelessWidget {
   }
 }
 
-/// Under an answer: what Nitya searched on the web (tap to see every search), or that it didn't search.
-class _Searched extends StatefulWidget {
-  const _Searched(this.queries);
-  final List<String> queries;
+/// An answer's text laid out as a briefing (headings, bullets), with its websites, emails and phone numbers tappable.
+class _LinkedText extends StatefulWidget {
+  const _LinkedText(this.text);
+  final String text;
 
   @override
-  State<_Searched> createState() => _SearchedState();
+  State<_LinkedText> createState() => _LinkedTextState();
 }
 
-class _SearchedState extends State<_Searched> {
-  bool _open = false;
+class _LinkedTextState extends State<_LinkedText> {
+  // Emails first, so an email's domain isn't taken for a website. Bare domains only with common endings, so
+  // ordinary words with a dot ("Nashik.India") stay text.
+  static final _links = RegExp(
+    r'[\w.+-]+@[\w-]+(?:\.[\w-]+)+'
+    r'|(?:https?://|www\.)[^\s<>()]+'
+    r'|\b(?:[a-z0-9-]+\.)+(?:com|co|in|net|org|io|biz|info|ai|app|dev|me|us|uk|ae|tech|store|shop|online|site|xyz)\b(?:/[^\s<>()]*)?'
+    r'|\+?\d[\d -]{8,16}\d',
+    caseSensitive: false,
+  );
+  static final _trailing = RegExp(r'[.,;:!?]+$');
+
+  /// What the server writes after a website that no longer works (OFFLINE_NOTE in web/lib/askCard.ts).
+  static const _offlineNote = ' (website no longer online)';
+
+  final _recognizers = <TapGestureRecognizer>[];
+  late List<InlineSpan> _spans;
 
   @override
-  Widget build(BuildContext context) {
-    final q = widget.queries;
-    const style = TextStyle(fontSize: 12, color: AppColors.muted, fontWeight: FontWeight.w600);
-    if (q.isEmpty) {
-      return const Padding(
-        padding: EdgeInsets.only(top: 8),
-        child: Row(children: [
-          Icon(Icons.description_outlined, size: 14, color: AppColors.muted),
-          SizedBox(width: 4),
-          Text('Answered from the card (no web search)', style: style),
-        ]),
-      );
+  void initState() {
+    super.initState();
+    _spans = _build();
+  }
+
+  @override
+  void didUpdateWidget(_LinkedText old) {
+    super.didUpdateWidget(old);
+    if (old.text != widget.text) _spans = _build();
+  }
+
+  @override
+  void dispose() {
+    _clear();
+    super.dispose();
+  }
+
+  void _clear() {
+    for (final r in _recognizers) {
+      r.dispose();
     }
-    return Padding(
-      padding: const EdgeInsets.only(top: 8),
-      child: InkWell(
-        onTap: () => setState(() => _open = !_open),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(children: [
-              const Icon(Icons.travel_explore_rounded, size: 14, color: AppColors.primary),
-              const SizedBox(width: 4),
-              Text('Searched the web ${q.length == 1 ? 'once' : '${q.length} times'}', style: style),
-              Icon(_open ? Icons.expand_less_rounded : Icons.expand_more_rounded, size: 16, color: AppColors.muted),
-            ]),
-            if (_open)
-              for (final s in q)
-                Padding(
-                  padding: const EdgeInsets.only(left: 18, top: 3),
-                  child: Text('“$s”', style: const TextStyle(fontSize: 12, color: AppColors.muted)),
-                ),
-          ],
-        ),
-      ),
-    );
+    _recognizers.clear();
   }
-}
 
-class _SourceChip extends StatelessWidget {
-  const _SourceChip(this.s);
-  final ({String title, String url}) s;
+  /// What a match opens, or null when it isn't a link after all (a year range, a short number).
+  Uri? _target(String s) {
+    if (s.contains('@')) return Uri(scheme: 'mailto', path: s);
+    if (RegExp(r'^\+?\d').hasMatch(s)) {
+      final digits = s.replaceAll(RegExp(r'\D'), '').length;
+      return digits >= 10 && digits <= 13 ? phoneUri(s) : null;
+    }
+    return Uri.tryParse(RegExp(r'^https?://', caseSensitive: false).hasMatch(s) ? s : 'https://$s');
+  }
+
+  /// The answer laid out as the server writes it: a "Contact:" line is a section heading, "- Hours: …" a bullet with
+  /// its label in bold; websites, emails and phone numbers are links.
+  List<InlineSpan> _build() {
+    _clear();
+    final spans = <InlineSpan>[];
+    final lines = widget.text.split('\n');
+    for (var i = 0; i < lines.length; i++) {
+      final line = lines[i];
+      final t = line.trim();
+      if (_heading.hasMatch(t)) {
+        spans.add(TextSpan(text: t.substring(0, t.length - 1), style: _headingStyle));
+      } else if (t.startsWith('- ') || t.startsWith('• ')) {
+        final item = t.substring(2).trim();
+        final label = _label.firstMatch(item);
+        spans.add(const TextSpan(text: '•  ', style: TextStyle(color: _violet, fontWeight: FontWeight.w700)));
+        if (label != null) spans.add(TextSpan(text: label[0], style: const TextStyle(fontWeight: FontWeight.w700)));
+        _linked(label == null ? item : item.substring(label.end), spans);
+      } else {
+        _linked(line, spans);
+      }
+      if (i < lines.length - 1) spans.add(const TextSpan(text: '\n'));
+    }
+    return spans;
+  }
+
+  /// A section heading: a short line ending with ":" ("Services & products:").
+  static final _heading = RegExp(r'^[^\-•\s][^.!?:]{0,40}:$');
+
+  /// A bullet's label: "Hours: " in "Hours: Mon-Fri 10 AM-7 PM".
+  static final _label = RegExp(r'^[^:@]{1,40}:\s');
+  static const _headingStyle = TextStyle(fontWeight: FontWeight.w800, fontSize: 15, height: 2.0);
+
+  /// `text`, with its websites, emails and phone numbers as links.
+  void _linked(String text, List<InlineSpan> spans) {
+    var at = 0;
+    for (final m in _links.allMatches(text)) {
+      final link = m[0]!.replaceFirst(_trailing, '');
+      final uri = _target(link);
+      if (uri == null) continue;
+      // The server checked this website and it's gone: show it, but not as a link.
+      if (uri.scheme.startsWith('http') && text.startsWith(_offlineNote, m.start + link.length)) continue;
+      if (m.start > at) spans.add(TextSpan(text: text.substring(at, m.start)));
+      final tap = TapGestureRecognizer()..onTap = () => openLink(context, uri);
+      _recognizers.add(tap);
+      spans.add(TextSpan(
+        text: link,
+        recognizer: tap,
+        style: const TextStyle(color: AppColors.primary, fontWeight: FontWeight.w600, decoration: TextDecoration.underline),
+      ));
+      at = m.start + link.length;
+    }
+    if (at < text.length) spans.add(TextSpan(text: text.substring(at)));
+  }
 
   @override
-  Widget build(BuildContext context) {
-    final uri = Uri.tryParse(s.url);
-    return Material(
-      color: AppColors.primarySoft,
-      borderRadius: BorderRadius.circular(99),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(99),
-        onTap: uri == null ? null : () => openLink(context, uri),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(8, 5, 10, 5),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.link_rounded, size: 14, color: AppColors.primary),
-              const SizedBox(width: 4),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 180),
-                child: Text(
-                  s.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.primary),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => SelectableText.rich(
+        TextSpan(style: const TextStyle(height: 1.45, color: AppColors.text), children: _spans),
+      );
 }
 
-/// While Nitya works: "Searching the web…".
+/// While Nitya works.
 class _Thinking extends StatelessWidget {
   const _Thinking();
 
@@ -609,7 +620,7 @@ class _Thinking extends StatelessWidget {
             SizedBox(width: 8),
             SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: _violet)),
             SizedBox(width: 10),
-            Text('Searching the web…', style: TextStyle(color: AppColors.muted, fontWeight: FontWeight.w600)),
+            Text('Thinking…', style: TextStyle(color: AppColors.muted, fontWeight: FontWeight.w600)),
           ],
         ),
       );
