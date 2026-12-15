@@ -12,6 +12,7 @@ import '../app_state.dart';
 import '../email_api.dart';
 import '../event_picker.dart';
 import '../phone_contact.dart';
+import '../photo_viewer.dart';
 import '../records.dart';
 import '../scan_queue.dart';
 import '../search.dart';
@@ -822,10 +823,20 @@ class _PhotoBubble extends StatelessWidget {
     final t = target;
     Widget local(String path) =>
         ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.file(File(path), width: 220, fit: BoxFit.cover));
-    // Front, and the back under it when both sides were taken (Front + back).
-    final photos = t is QueueItem
-        ? [local(t.photoPath), if (t.backPath != null) local(t.backPath!)]
-        : [_DrivePhoto(link: (t as Contact)['Card']!), if (t['Card Back'] != null) _DrivePhoto(link: t['Card Back']!)];
+    // Front, and the back under it when both sides were taken (Front + back). Tap one to see it full screen.
+    final full = t is QueueItem
+        ? [ViewerPhoto.file(t.photoPath, label: 'Front'), if (t.backPath != null) ViewerPhoto.file(t.backPath!, label: 'Back')]
+        : [
+            ViewerPhoto.drive((t as Contact)['Card']!, label: 'Front'),
+            if (t['Card Back'] != null) ViewerPhoto.drive(t['Card Back']!, label: 'Back'),
+          ];
+    final photos = [
+      for (final (i, p) in full.indexed)
+        GestureDetector(
+          onTap: () => openPhotoViewer(context, full, initial: i),
+          child: p.path != null ? local(p.path!) : _DrivePhoto(link: p.link!),
+        ),
+    ];
     final Widget photo = photos.length == 1
         ? photos.first
         : Column(mainAxisSize: MainAxisSize.min, children: [photos[0], const SizedBox(height: 4), photos[1]]);

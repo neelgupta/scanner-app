@@ -9,6 +9,7 @@ import { useCallback, useEffect, useState } from "react";
 import { CATEGORIES, categoryLabel } from "@/lib/mailShared";
 import { Expired, api, readToken } from "./client";
 import { Dialog, type DialogSpec } from "./Dialog";
+import { Pages } from "./Pages";
 import { EmailFrame, EmailHeader, type MailLog, type Scheduled, fmtDateTime, useFail } from "./emailClient";
 
 type Page = { logs: MailLog[]; total: number; counts: { sent: number; failed: number } };
@@ -271,12 +272,7 @@ export default function EmailLogsView() {
             <span className="muted">
               {offset + 1}–{Math.min(offset + PAGE, page.total)} of {page.total}
             </span>
-            <button onClick={() => setOffset(Math.max(0, offset - PAGE))} disabled={!offset}>
-              Newer
-            </button>
-            <button onClick={() => setOffset(offset + PAGE)} disabled={offset + PAGE >= page.total}>
-              Older
-            </button>
+            <Pages page={offset / PAGE + 1} count={Math.ceil(page.total / PAGE)} onPage={(pg) => setOffset((pg - 1) * PAGE)} />
           </div>
         )}
       </section>

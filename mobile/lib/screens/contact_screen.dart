@@ -8,6 +8,7 @@ import '../app_state.dart';
 import '../email_api.dart';
 import '../main.dart';
 import '../phone_contact.dart';
+import '../photo_viewer.dart';
 import '../records.dart';
 import '../theme.dart';
 import '../ui.dart';
@@ -447,7 +448,8 @@ class _CardPhotosState extends State<_CardPhotos> {
   }
 
   // openPage keeps the app state reachable in the new page (the gallery loads the photos through it).
-  void _open(int index) => openPage<void>(context, _PhotoGallery(photos: widget.photos, initial: index));
+  void _open(int index) =>
+      openPhotoViewer(context, [for (final (link, label) in widget.photos) ViewerPhoto.drive(link, label: label)], initial: index);
 
   @override
   Widget build(BuildContext context) {
@@ -492,56 +494,6 @@ class _CardPhotosState extends State<_CardPhotos> {
           ],
         ),
       ],
-    );
-  }
-}
-
-/// Full screen: swipe between the photos, pinch to zoom.
-class _PhotoGallery extends StatefulWidget {
-  const _PhotoGallery({required this.photos, required this.initial});
-  final List<(String, String)> photos;
-  final int initial;
-
-  @override
-  State<_PhotoGallery> createState() => _PhotoGalleryState();
-}
-
-class _PhotoGalleryState extends State<_PhotoGallery> {
-  late final _pages = PageController(initialPage: widget.initial);
-  late int _index = widget.initial;
-
-  @override
-  void dispose() {
-    _pages.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final s = AppScope.read(context);
-    final many = widget.photos.length > 1;
-    return Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(
-        backgroundColor: Colors.black,
-        foregroundColor: Colors.white,
-        title: Text('${widget.photos[_index].$2} of card${many ? '  (${_index + 1}/${widget.photos.length})' : ''}'),
-      ),
-      body: PageView.builder(
-        controller: _pages,
-        itemCount: widget.photos.length,
-        onPageChanged: (i) => setState(() => _index = i),
-        itemBuilder: (context, i) => FutureBuilder<Uint8List>(
-          future: s.photo(widget.photos[i].$1), // already downloaded: comes from memory
-          builder: (context, snap) => snap.hasData
-              ? InteractiveViewer(maxScale: 5, child: Center(child: Image.memory(snap.data!, fit: BoxFit.contain)))
-              : Center(
-                  child: snap.hasError
-                      ? const Text("Couldn't load this photo.", style: TextStyle(color: Colors.white70))
-                      : const CircularProgressIndicator(color: Colors.white),
-                ),
-        ),
-      ),
     );
   }
 }

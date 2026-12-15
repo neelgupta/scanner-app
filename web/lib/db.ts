@@ -503,6 +503,15 @@ export const MIGRATIONS: string[] = [
   );
   create index nitya_messages_chat on nitya_messages (user_id, card_key, id);
   `,
+  // 22: web searches per AI call (Ask Nitya), billed per search on top of tokens. Ask calls made with gpt-5.4-mini
+  // before it was in the price list are given their token cost (their searches weren't counted). Written to run safely
+  // more than once: another branch used number 22 on a shared database, so this may have to run again under a later
+  // number when the branches are merged.
+  `
+  alter table ai_usage add column if not exists searches integer not null default 0;
+  update ai_usage set cost_usd = (input_tokens * 0.75 + output_tokens * 4.5) / 1e6
+    where cost_usd is null and (model = 'gpt-5.4-mini' or model like 'gpt-5.4-mini-%');
+  `,
 ];
 
 /** Applies the migrations that haven't run yet. Safe if two servers start at once (advisory lock). */

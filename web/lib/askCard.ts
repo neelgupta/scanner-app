@@ -486,6 +486,7 @@ async function askGemini(system: string, turns: AskIn["history"], question: stri
         model: r.modelVersion ?? model,
         inputTokens: usage?.promptTokenCount ?? 0,
         outputTokens: (usage?.candidatesTokenCount ?? 0) + (usage?.thoughtsTokenCount ?? 0),
+        searches: r.candidates?.[0]?.groundingMetadata?.webSearchQueries?.length ?? 0,
         durationMs: Date.now() - attemptStarted,
         ok: true,
       });
@@ -632,6 +633,8 @@ async function askOpenAI(system: string, turns: AskIn["history"], question: stri
     model: body.model ?? model,
     inputTokens: body.usage?.input_tokens ?? 0,
     outputTokens: body.usage?.output_tokens ?? 0,
+    // Billed per search; opening or reading a page found by a search isn't a new search.
+    searches: (body.output ?? []).filter((o) => o.type === "web_search_call" && (o.action?.type ?? "search") === "search").length,
     durationMs: Date.now() - started,
     ok: true,
   });

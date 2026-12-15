@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
 import '../app_state.dart';
+import '../photo_viewer.dart';
 import '../main.dart';
 import '../models.dart';
 import '../records.dart';
@@ -447,9 +448,8 @@ class _PhotosState extends State<_Photos> {
     super.dispose();
   }
 
-  void _open(int index) => Navigator.of(
-    context,
-  ).push(MaterialPageRoute<void>(builder: (_) => _PhotoViewer(photos: widget.photos, initial: index)));
+  void _open(int index) =>
+      openPhotoViewer(context, [for (final (path, label) in widget.photos) ViewerPhoto.file(path, label: label)], initial: index);
 
   @override
   Widget build(BuildContext context) {
@@ -497,49 +497,6 @@ class _PhotosState extends State<_Photos> {
           ),
         ],
       ],
-    );
-  }
-}
-
-/// Full screen: swipe between the photos, pinch to zoom.
-class _PhotoViewer extends StatefulWidget {
-  const _PhotoViewer({required this.photos, required this.initial});
-  final List<(String, String)> photos;
-  final int initial;
-
-  @override
-  State<_PhotoViewer> createState() => _PhotoViewerState();
-}
-
-class _PhotoViewerState extends State<_PhotoViewer> {
-  late final _pages = PageController(initialPage: widget.initial);
-  late int _index = widget.initial;
-
-  @override
-  void dispose() {
-    _pages.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final many = widget.photos.length > 1;
-    return Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(
-        backgroundColor: Colors.black,
-        foregroundColor: Colors.white,
-        title: Text('${widget.photos[_index].$2} of card${many ? '  (${_index + 1}/${widget.photos.length})' : ''}'),
-      ),
-      body: PageView.builder(
-        controller: _pages,
-        itemCount: widget.photos.length,
-        onPageChanged: (i) => setState(() => _index = i),
-        itemBuilder: (context, i) => InteractiveViewer(
-          maxScale: 5,
-          child: Center(child: Image.file(File(widget.photos[i].$1), fit: BoxFit.contain)),
-        ),
-      ),
     );
   }
 }

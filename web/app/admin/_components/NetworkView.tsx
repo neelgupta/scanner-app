@@ -9,6 +9,7 @@ import "leaflet/dist/leaflet.css";
 import type * as Leaflet from "leaflet";
 import { useEffect, useRef, useState } from "react";
 import { Expired, api, timeAgo, useAdmin } from "./client";
+import { Pages } from "./Pages";
 
 type Member = {
   id: string;
@@ -68,6 +69,9 @@ const initials = (name: string) =>
     .join("")
     .toUpperCase() || "?";
 
+/** People per page in the list beside the map. */
+const PAGE = 20;
+
 export default function NetworkView() {
   const { me, onExpired } = useAdmin();
   const box = useRef<HTMLDivElement>(null);
@@ -79,6 +83,7 @@ export default function NetworkView() {
   const [members, setMembers] = useState<Member[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showStale, setShowStale] = useState(false);
+  const [page, setPage] = useState(1);
   const [, tick] = useState(0);
 
   // The map (Leaflet needs the browser, so it's loaded here rather than imported at the top).
@@ -152,6 +157,10 @@ export default function NetworkView() {
   }, [me?.admin, onExpired]);
 
   const shown = (members ?? []).filter((m) => showStale || !m.stale);
+  // The list is paged; the map always shows everyone. The page stays put as the list refreshes, unless it's gone.
+  const pages = Math.max(Math.ceil(shown.length / PAGE), 1);
+  const listPage = Math.min(page, pages);
+  const listed = shown.slice((listPage - 1) * PAGE, listPage * PAGE);
 
   // Markers and trails follow the list.
   useEffect(() => {
@@ -222,7 +231,10 @@ export default function NetworkView() {
         <div className="net-actions">
           {stale > 0 && (
             <label className="check net-stale">
-              <input type="checkbox" checked={showStale} onChange={(e) => setShowStale(e.target.checked)} /> Show {stale} not seen in 24 h
+              <input type="checkbox" checked={showStale} onChange={(e) => {
+                  setShowStale(e.target.checked);
+                  setPage(1);
+                }} /> Show {stale} not seen in 24 h
             </label>
           )}
           <button onClick={fitAll} disabled={!shown.length}>
@@ -237,14 +249,16 @@ export default function NetworkView() {
         </div>
         <div className="card net-list">
           <p className="net-count">
-            {members == null ? "Loading…" : `${live} active now`}
+            {members == null
+              ? "Loading…"
+              : `${live} active now${pages > 1 ? ` · ${(listPage - 1) * PAGE + 1}–${Math.min(listPage * PAGE, shown.length)} of ${shown.length}` : ""}`}
           </p>
           {members != null && !shown.length && (
             <p className="muted net-empty">
               Nobody yet. Turn on My network in the app, or add test members: <code>npm run network-sim -- --near &lt;username&gt;</code>
             </p>
           )}
-          {shown.map((p) => {
+          {listed.map((p) => {
             const mo = motion(speedKmh(tracks.current.get(p.id)));
             return (
               <button
@@ -272,6 +286,11 @@ export default function NetworkView() {
               </button>
             );
           })}
+          {pages > 1 && (
+            <div className="net-pager">
+              <Pages page={listPage} count={pages} onPage={setPage} />
+            </div>
+          )}
         </div>
       </div>
     </>

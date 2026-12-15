@@ -11,6 +11,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Expired, api, rupees, useAdmin } from "./client";
 import { downloadCsv } from "./csv";
 import { DateFilter, type Preset, longDay, rangeFromParams, ymd } from "./DateRange";
+import { Pages } from "./Pages";
 import { SearchSelect } from "./SearchSelect";
 
 type Metric = "newUsers" | "activeUsers" | "scans" | "cardsSaved" | "revenue" | "purchases" | "gst" | "aiCost" | "emailsSent" | "emailsFailed";
@@ -86,6 +87,9 @@ function change(cur: number, prev: number, upIsGood: boolean | null): { text: st
   return { text: `${up ? "▲" : "▼"} ${shown}% vs previous`, tone };
 }
 
+/** Users per page in the Top users list. */
+const USER_PAGE = 10;
+
 export default function ReportsView() {
   const { onExpired } = useAdmin();
   const router = useRouter();
@@ -95,6 +99,9 @@ export default function ReportsView() {
   const groupParam = params.get("group") as Group | null;
   const metric = (CHARTABLE.includes(params.get("chart") as Metric) ? params.get("chart") : "scans") as Metric;
   const [data, setData] = useState<Report | null>(null);
+  // Page of the Users list; new numbers (another range or grouping) start it again at 1.
+  const [userPage, setUserPage] = useState(1);
+  useEffect(() => setUserPage(1), [data]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -304,7 +311,7 @@ export default function ReportsView() {
           <div className="card-head">
             <div>
               <h2>Top users</h2>
-              <p className="muted">The 10 who scanned the most in this range. Click a name to open their details.</p>
+              <p className="muted">Everyone who scanned in this range, most scans first. Click a name to open their details.</p>
             </div>
           </div>
           {data.topUsers.length === 0 ? (
@@ -321,7 +328,7 @@ export default function ReportsView() {
                 </tr>
               </thead>
               <tbody>
-                {data.topUsers.map((u) => (
+                {data.topUsers.slice((userPage - 1) * USER_PAGE, userPage * USER_PAGE).map((u) => (
                   <tr key={u.username}>
                     <td>
                       <Link href={`/admin/users/${encodeURIComponent(u.username)}`} className="user-link">
@@ -340,6 +347,14 @@ export default function ReportsView() {
                 ))}
               </tbody>
             </table>
+          )}
+          {data.topUsers.length > USER_PAGE && (
+            <div className="pager">
+              <span className="muted">
+                {n((userPage - 1) * USER_PAGE + 1)}–{n(Math.min(userPage * USER_PAGE, data.topUsers.length))} of {n(data.topUsers.length)} users
+              </span>
+              <Pages page={userPage} count={Math.ceil(data.topUsers.length / USER_PAGE)} onPage={setUserPage} />
+            </div>
           )}
         </div>
       </div>

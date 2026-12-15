@@ -7,6 +7,7 @@ import { type AdminPlan, type InvoiceSettings, type Payment, Expired, api, rupee
 import { csvTime, downloadCsv } from "./csv";
 import Link from "next/link";
 import { Dialog, type DialogSpec } from "./Dialog";
+import { Pages } from "./Pages";
 import { RowMenu } from "./RowMenu";
 
 type Billing = {
@@ -23,6 +24,9 @@ const TABS: Tab[] = ["plans", "payments"];
 
 const STATUS_LABEL: Record<Payment["status"], string> = { paid: "Paid", created: "Waiting", expired: "Not paid", failed: "Failed" };
 
+/** Payments per page. */
+const PAY_PAGE = 25;
+
 export default function PlansView() {
   const { onExpired } = useAdmin();
   const [data, setData] = useState<Billing | null>(null);
@@ -31,6 +35,7 @@ export default function PlansView() {
   const [dialog, setDialog] = useState<DialogSpec | null>(null);
   // The open tab, kept in the address (#payments) so a refresh stays on it.
   const [tab, setTab] = useState<Tab>("plans");
+  const [payPage, setPayPage] = useState(1);
   useEffect(() => {
     const read = () => {
       // Settings used to be a tab here: old links go to the Settings page.
@@ -86,6 +91,10 @@ export default function PlansView() {
         });
       },
     });
+
+  // The page stays put when the list reloads (after a refund or change); it only moves back if that page is gone.
+  const payPages = Math.max(Math.ceil((data?.payments.length ?? 0) / PAY_PAGE), 1);
+  const payShown = Math.min(payPage, payPages);
 
   const exportPayments = () => {
     if (!data) return;
@@ -251,7 +260,7 @@ export default function PlansView() {
                       </td>
                     </tr>
                   )}
-                  {data.payments.map((p) => (
+                  {data.payments.slice((payShown - 1) * PAY_PAGE, payShown * PAY_PAGE).map((p) => (
                     <tr key={p.id}>
                       <td title={new Date(p.paidAt ?? p.created).toLocaleString()}>{timeAgo(p.paidAt ?? p.created)}</td>
                       <td>{p.username}</td>
@@ -281,6 +290,14 @@ export default function PlansView() {
                   ))}
                 </tbody>
               </table>
+              {data.payments.length > PAY_PAGE && (
+                <div className="pager">
+                  <span className="muted">
+                    {(payShown - 1) * PAY_PAGE + 1}–{Math.min(payShown * PAY_PAGE, data.payments.length)} of {data.payments.length} payments
+                  </span>
+                  <Pages page={payShown} count={payPages} onPage={setPayPage} />
+                </div>
+              )}
             </div>
           )}
 

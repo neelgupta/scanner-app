@@ -196,7 +196,7 @@ export class ReportStore {
       this.db.query<{ username: string; name: string | null; removed: boolean; scans: number }>(
         `select u.username, u.name, u.removed_at is not null as removed, sum(d.scans)::int as scans
            from usage_days d join users u on u.username = d.username and not u.admin
-          where d.day between $1::date and $2::date group by 1, 2, 3 having sum(d.scans) > 0 order by 4 desc limit 10`,
+          where d.day between $1::date and $2::date group by 1, 2, 3 having sum(d.scans) > 0 order by 4 desc, 1`,
         [from, to],
       ),
       this.db.query<{ username: string; n: number }>(

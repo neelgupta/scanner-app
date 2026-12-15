@@ -14,7 +14,7 @@ export const GET = route(async (req) => {
   const p = new URL(req.url).searchParams;
   const all = p.get("all") === "1";
   const page = Math.max(Number(p.get("page")) || 1, 1);
-  const size = all ? 5000 : 100;
+  const size = all ? 5000 : 25;
   const kind = KINDS.find((k) => k === p.get("kind"));
   const drive = p.get("drive") === "synced" || p.get("drive") === "not_synced" ? (p.get("drive") as "synced" | "not_synced") : undefined;
   const [result, summary, users] = await Promise.all([
