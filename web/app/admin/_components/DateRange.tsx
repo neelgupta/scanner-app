@@ -13,6 +13,7 @@ export const PRESETS = [
   { key: "90d", label: "Last 90 days", days: 90 },
 ] as const;
 export const DEFAULT_RANGE = "14d";
+export type Preset = { key: string; label: string; days: number };
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Local calendar date "YYYY-MM-DD". */
@@ -28,17 +29,20 @@ function daysAgo(n: number): string {
 
 export type Range = { key: string; from: string; to: string; label: string };
 
-/** The range from the address: ?range=7d, or ?range=custom&from=…&to=… (default: last 14 days). */
-export function rangeFromParams(params: URLSearchParams): Range {
-  const key = params.get("range") ?? DEFAULT_RANGE;
-  const preset = PRESETS.find((p) => p.key === key);
+/**
+ * The range from the address: ?range=7d, or ?range=custom&from=…&to=… (default: last 14 days). A page with its own
+ * presets (Reports) passes them and its default.
+ */
+export function rangeFromParams(params: URLSearchParams, presets: readonly Preset[] = PRESETS, fallback: string = DEFAULT_RANGE): Range {
+  const key = params.get("range") ?? fallback;
+  const preset = presets.find((p) => p.key === key);
   if (preset) return { key, from: daysAgo(preset.days - 1), to: daysAgo(0), label: preset.label };
   const from = params.get("from") ?? "";
   const to = params.get("to") ?? "";
   if (key === "custom" && DATE.test(from) && DATE.test(to) && from <= to) {
     return { key, from, to, label: `${longDay(from)} – ${longDay(to)}` };
   }
-  const d = PRESETS.find((p) => p.key === DEFAULT_RANGE)!;
+  const d = presets.find((p) => p.key === fallback) ?? presets[0];
   return { key: d.key, from: daysAgo(d.days - 1), to: daysAgo(0), label: d.label };
 }
 
@@ -55,7 +59,17 @@ function Check({ on }: { on: boolean }) {
 }
 
 /** Date range menu: presets as rows (the chosen one ticked), custom range at the bottom. */
-export function DateFilter({ range, earliest, onChange }: { range: Range; earliest: string; onChange: (r: { key: string; from?: string; to?: string }) => void }) {
+export function DateFilter({
+  range,
+  earliest,
+  onChange,
+  presets = PRESETS,
+}: {
+  range: Range;
+  earliest: string;
+  onChange: (r: { key: string; from?: string; to?: string }) => void;
+  presets?: readonly Preset[];
+}) {
   const [open, setOpen] = useState(false);
   const [from, setFrom] = useState(range.from);
   const [to, setTo] = useState(range.to);
@@ -101,7 +115,7 @@ export function DateFilter({ range, earliest, onChange }: { range: Range; earlie
       </button>
       {open && (
         <div className="datefilter-menu" role="menu">
-          {PRESETS.map((p) => (
+          {presets.map((p) => (
             <button
               key={p.key}
               role="menuitemradio"

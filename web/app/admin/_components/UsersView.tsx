@@ -12,6 +12,7 @@ import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react
 import { type AdminPlan, type PlanStatus, type User, Expired, api, fmtDate, rupees, timeAgo, useAdmin } from "./client";
 import { Dialog, type DialogSpec } from "./Dialog";
 import { Drawer } from "./Drawer";
+import { Pages } from "./Pages";
 import { type MenuItem, RowMenu } from "./RowMenu";
 
 type Credentials = { title: string; username: string; password: string };
@@ -58,6 +59,9 @@ const inFilter = (u: User, f: FilterKey, now: number) =>
     ? !!u.removedAt
     : !u.removedAt && (f === "all" || (f === "staff" && !!u.staff) || activity(u, now) === f || planGroup(u) === f || (f === "overlimit" && !!u.plan?.limitReached));
 
+/** Users per page. */
+const PAGE = 25;
+
 export default function UsersView() {
   const { me, onExpired } = useAdmin();
   const [users, setUsers] = useState<User[] | null>(null);
@@ -98,14 +102,17 @@ export default function UsersView() {
   const q = params.get("q") ?? "";
   const filter = (FILTERS.some((f) => f.key === params.get("filter")) ? params.get("filter") : "all") as FilterKey;
   const sort = (SORTS.some((x) => x.key === params.get("sort")) ? params.get("sort") : "name") as SortKey;
+  const pageParam = Math.max(Math.floor(Number(params.get("page"))) || 1, 1);
   const [search, setSearch] = useState(q);
   useEffect(() => setSearch(q), [q]);
 
+  /** Search, filter and sort live in the address, so a view can be bookmarked. Changing one goes back to page 1. */
   const setParams = useCallback(
     (changes: Record<string, string>) => {
       const next = new URLSearchParams(params.toString());
+      if (!("page" in changes)) next.delete("page");
       for (const [k, v] of Object.entries(changes)) {
-        if (!v || (k === "filter" && v === "all") || (k === "sort" && v === "name")) next.delete(k);
+        if (!v || (k === "filter" && v === "all") || (k === "sort" && v === "name") || (k === "page" && v === "1")) next.delete(k);
         else next.set(k, v);
       }
       const qs = next.toString();
@@ -158,6 +165,9 @@ export default function UsersView() {
           : (a.name || a.username).localeCompare(b.name || b.username),
     );
   }, [users, search, filter, sort, now]);
+  const pages = Math.max(Math.ceil(visible.length / PAGE), 1);
+  const page = Math.min(pageParam, pages);
+  const shown = visible.slice((page - 1) * PAGE, page * PAGE);
 
   const filtered = search.trim() !== "" || filter !== "all";
   const clearFilters = () => {
@@ -400,7 +410,7 @@ export default function UsersView() {
                 </td>
               </tr>
             )}
-            {visible.map((u) => {
+            {shown.map((u) => {
               const isMe = u.username === me.username;
               // Staff can only change regular users (not admins, other staff or themselves).
               const canEdit = me.admin || (!u.admin && !u.staff);
@@ -461,6 +471,14 @@ export default function UsersView() {
             })}
           </tbody>
         </table>
+        {pages > 1 && (
+          <div className="pager">
+            <span className="muted">
+              {(page - 1) * PAGE + 1}–{Math.min(page * PAGE, visible.length)} of {visible.length} users
+            </span>
+            <Pages page={page} count={pages} onPage={(pg) => setParams({ page: String(pg) })} />
+          </div>
+        )}
       </div>
       <p className="muted small">Removing a user or resetting their password signs them out of the app immediately.</p>
       {dialog && <Dialog spec={dialog} onClose={() => setDialog(null)} />}

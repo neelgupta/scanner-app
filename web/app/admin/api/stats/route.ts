@@ -41,6 +41,7 @@ export const GET = route(async (req) => {
   if (from < earliest) from = earliest;
   if (from > to) from = to;
   const dates = datesBetween(from, to);
+  const ai = await deps.aiUsage.total(from, to);
   const inRange = new Set(dates);
 
   const days = dates.map((date) => {
@@ -90,6 +91,8 @@ export const GET = route(async (req) => {
       scanErrors: sum("scanErrors"),
       drafts: sum("drafts"),
       busiestDay: days.reduce((best, d) => (d.scans > best.scans ? d : best), days[0]),
+      // Estimated AI spend (see lib/aiUsage.ts), in rupees at USD_TO_INR.
+      aiCost: { usd: ai.cost, calls: ai.calls, usdToInr: Number(process.env.USD_TO_INR) || 88 },
     },
     days,
     users,

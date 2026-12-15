@@ -1,5 +1,6 @@
 /** Startup message (printed once by instrumentation.ts): which AI reads cards, missing settings, users, addresses. */
 import os from "node:os";
+import { logOpenAIModels } from "./askCard";
 import { cardReader, config } from "./config";
 import { deps, syncApiKeys } from "./http";
 
@@ -30,6 +31,8 @@ export async function printBanner() {
   } else {
     console.log("⚠  No AI set up: add an OpenAI or Gemini API key in the admin panel (Settings). Scanning fails until then.");
   }
+  // Card reading (after Azure's OCR) and Ask Nitya use OpenAI unless Gemini reads the cards.
+  if (reader === "azure" || reader === "openai") await logOpenAIModels();
   try {
     const [allUsers, plans, settings] = await Promise.all([deps.users.list(), deps.billing.plans(), deps.billing.settings()]);
     const users = allUsers.filter((u) => !u.removedAt);

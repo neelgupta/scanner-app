@@ -13,12 +13,15 @@ import { EmailStore, ensureEmailWorker } from "./email";
 import { EventStore } from "./events";
 import { MailAccountStore } from "./mailAccounts";
 import { MailError, MailService, ensureMailWorker } from "./mailSend";
+import { askAboutCard } from "./askCard";
+import { NityaChatStore } from "./nityaChats";
 import { MailTemplateStore } from "./mailTemplates";
 import { MailTriggers, rememberOrigin } from "./mailTriggers";
 import { NetworkStore } from "./network";
 import { ExtractionError, extractCard } from "./extract";
 import { type PaymentProvider, razorpay } from "./razorpay";
 import { SecretStore, applySecrets } from "./secrets";
+import { ReportStore } from "./reports";
 import { readSessionInfo } from "./session";
 import { StatsStore } from "./stats";
 import { type UserRecord, UserStore } from "./users";
@@ -48,7 +51,9 @@ export const deps = {
   secrets: new SecretStore(db),
   email: new EmailStore(db),
   events: new EventStore(db),
+  nityaChats: new NityaChatStore(db),
   network: new NetworkStore(db),
+  reports: new ReportStore(db, Number(process.env.USD_TO_INR) || 88),
   mailAccounts,
   mail,
   mailTemplates,
@@ -59,6 +64,7 @@ export const deps = {
   extract: extractCard as (front: Buffer, back?: Buffer) => ReturnType<typeof extractCard>,
   draft: draftFollowUp as typeof draftFollowUp,
   search: planSearch as typeof planSearch,
+  ask: askAboutCard as typeof askAboutCard,
   scansPerHour: config.scansPerHour,
   apkPath: config.apkPath,
 };
@@ -93,6 +99,13 @@ export class HttpError extends Error {
   }
 }
 
+/** The minute worker's other jobs: date-based emails, and settling payments left waiting after their link closed. */
+export async function workerExtras() {
+  await deps.mailTriggers.checkDates().catch((e) => console.warn(`Date-based emails: ${(e as Error).message}`));
+  const { settleStalePayments } = await import("./checkout"); // imported here: checkout.ts imports this file
+  await settleStalePayments().catch((e) => console.warn(`Payment check: ${(e as Error).message}`));
+}
+
 export const json = (data: unknown, status = 200, headers?: HeadersInit) => Response.json(data, { status, headers });
 
 /** Wraps a route handler so thrown errors become { detail } JSON responses. */
@@ -104,7 +117,7 @@ export function route<A extends unknown[]>(fn: (req: Request, ...rest: A) => Pro
       // that was already running when it was added, or where that didn't run.
       ensureEmailWorker(deps.email, () => syncApiKeys());
       // System email: scheduled sends and the date-based automatic emails (see lib/mailSend.ts).
-      ensureMailWorker(deps.mail, () => syncApiKeys(), () => deps.mailTriggers.checkDates());
+      ensureMailWorker(deps.mail, () => syncApiKeys(), workerExtras);
       rememberOrigin(publicOrigin(req));
       return await fn(req, ...rest);
     } catch (e) {
@@ -149,6 +162,7 @@ export const limits = {
   login: rateLimiter(() => 10, 15 * 60 * 1000), // per username: slows password guessing
   draft: rateLimiter(() => 120, 60 * 60 * 1000),
   search: rateLimiter(() => 200, 60 * 60 * 1000),
+  ask: rateLimiter(() => 100, 60 * 60 * 1000), // Ask Nitya questions (each one searches the web)
   register: rateLimiter(() => 5, 60 * 60 * 1000), // per address: slows fake sign-ups for free scans
   network: rateLimiter(() => 1500, 60 * 60 * 1000), // per user: My network map (reloads every 5 s, plus location updates)
 };

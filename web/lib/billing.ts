@@ -369,6 +369,15 @@ export class BillingStore {
     return rows.map(toPayment);
   }
 
+  /** Payments still waiting that were started before `before` (oldest first, at most `limit`). */
+  async stalePayments(before: Date, limit = 20): Promise<Payment[]> {
+    const rows = await this.db.query("select * from payments where status = 'created' and created < $1 order by created limit $2", [
+      before.toISOString(),
+      limit,
+    ]);
+    return rows.map(toPayment);
+  }
+
   async payment(id: string): Promise<Payment | undefined> {
     const [r] = await this.db.query("select * from payments where id = $1", [id]);
     return r ? toPayment(r) : undefined;

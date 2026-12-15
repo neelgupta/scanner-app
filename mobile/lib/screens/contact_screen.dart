@@ -8,6 +8,7 @@ import '../app_state.dart';
 import '../email_api.dart';
 import '../main.dart';
 import '../phone_contact.dart';
+import '../photo_viewer.dart';
 import '../records.dart';
 import '../theme.dart';
 import '../ui.dart';
@@ -15,6 +16,7 @@ import '../voice_note.dart';
 import 'email_details.dart';
 import 'email_templates_screen.dart';
 import 'follow_up_screen.dart';
+import 'nitya_screen.dart';
 
 /// One saved contact: quick actions, status, tags, note, the card photos and everything read from the card.
 /// Status, tag and note changes are kept on screen until Save, then written to the sheet in one update.
@@ -344,7 +346,9 @@ class _ContactScreenState extends State<ContactScreen> {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 14),
+                    _AskNityaButton(onTap: () => openPage(context, NityaScreen(contact: _c))),
+                    const SizedBox(height: 8),
                     OutlinedButton.icon(
                       onPressed: _saveToPhone,
                       icon: const Icon(Icons.person_add_alt_1_outlined),
@@ -444,7 +448,8 @@ class _CardPhotosState extends State<_CardPhotos> {
   }
 
   // openPage keeps the app state reachable in the new page (the gallery loads the photos through it).
-  void _open(int index) => openPage<void>(context, _PhotoGallery(photos: widget.photos, initial: index));
+  void _open(int index) =>
+      openPhotoViewer(context, [for (final (link, label) in widget.photos) ViewerPhoto.drive(link, label: label)], initial: index);
 
   @override
   Widget build(BuildContext context) {
@@ -489,56 +494,6 @@ class _CardPhotosState extends State<_CardPhotos> {
           ],
         ),
       ],
-    );
-  }
-}
-
-/// Full screen: swipe between the photos, pinch to zoom.
-class _PhotoGallery extends StatefulWidget {
-  const _PhotoGallery({required this.photos, required this.initial});
-  final List<(String, String)> photos;
-  final int initial;
-
-  @override
-  State<_PhotoGallery> createState() => _PhotoGalleryState();
-}
-
-class _PhotoGalleryState extends State<_PhotoGallery> {
-  late final _pages = PageController(initialPage: widget.initial);
-  late int _index = widget.initial;
-
-  @override
-  void dispose() {
-    _pages.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final s = AppScope.read(context);
-    final many = widget.photos.length > 1;
-    return Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(
-        backgroundColor: Colors.black,
-        foregroundColor: Colors.white,
-        title: Text('${widget.photos[_index].$2} of card${many ? '  (${_index + 1}/${widget.photos.length})' : ''}'),
-      ),
-      body: PageView.builder(
-        controller: _pages,
-        itemCount: widget.photos.length,
-        onPageChanged: (i) => setState(() => _index = i),
-        itemBuilder: (context, i) => FutureBuilder<Uint8List>(
-          future: s.photo(widget.photos[i].$1), // already downloaded: comes from memory
-          builder: (context, snap) => snap.hasData
-              ? InteractiveViewer(maxScale: 5, child: Center(child: Image.memory(snap.data!, fit: BoxFit.contain)))
-              : Center(
-                  child: snap.hasError
-                      ? const Text("Couldn't load this photo.", style: TextStyle(color: Colors.white70))
-                      : const CircularProgressIndicator(color: Colors.white),
-                ),
-        ),
-      ),
     );
   }
 }
@@ -777,6 +732,43 @@ class _DetailRow extends StatelessWidget {
               icon: const FaIcon(FontAwesomeIcons.whatsapp, size: 20, color: Color(0xFF25D366)),
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// "Ask Nitya": opens the AI chat about this card (answers from the card and the web).
+class _AskNityaButton extends StatelessWidget {
+  const _AskNityaButton({required this.onTap});
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(14),
+        gradient: const LinearGradient(colors: [AppColors.primary, Color(0xFF7C3AED)]),
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: onTap,
+          child: const SizedBox(
+            height: 48,
+            width: double.infinity,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(Icons.auto_awesome, color: Colors.white, size: 20),
+                SizedBox(width: 8),
+                Text('Ask Nitya', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 15)),
+                SizedBox(width: 6),
+                Text('· AI about this card', style: TextStyle(color: Color(0xDDFFFFFF), fontWeight: FontWeight.w500, fontSize: 13)),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

@@ -487,6 +487,31 @@ export const MIGRATIONS: string[] = [
     at timestamptz not null default now()
   );
   `,
+  // 21: Ask Nitya chats, one row per message, by user and card (card_key: the card's id, or for a card not on the
+  // server a key the phone makes), so a chat is still there after closing the app or on another phone.
+  `
+  create table nitya_messages (
+    id bigserial primary key,
+    user_id uuid not null,
+    card_key text not null,
+    role text not null check (role in ('user', 'nitya')),
+    text text not null,
+    sources jsonb not null default '[]',
+    searched jsonb not null default '[]',
+    off_topic boolean not null default false,
+    created timestamptz not null default now()
+  );
+  create index nitya_messages_chat on nitya_messages (user_id, card_key, id);
+  `,
+  // 22: web searches per AI call (Ask Nitya), billed per search on top of tokens. Ask calls made with gpt-5.4-mini
+  // before it was in the price list are given their token cost (their searches weren't counted). Written to run safely
+  // more than once: another branch used number 22 on a shared database, so this may have to run again under a later
+  // number when the branches are merged.
+  `
+  alter table ai_usage add column if not exists searches integer not null default 0;
+  update ai_usage set cost_usd = (input_tokens * 0.75 + output_tokens * 4.5) / 1e6
+    where cost_usd is null and (model = 'gpt-5.4-mini' or model like 'gpt-5.4-mini-%');
+  `,
 ];
 
 /** Applies the migrations that haven't run yet. Safe if two servers start at once (advisory lock). */

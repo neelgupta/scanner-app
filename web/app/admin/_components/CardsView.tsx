@@ -9,6 +9,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { Expired, adminImage, api, fmtDate, useAdmin } from "./client";
 import { csvTime, downloadCsv } from "./csv";
+import { Pages } from "./Pages";
 
 type Rec = Record<string, string | null>;
 export type AdminCard = {
@@ -398,27 +399,15 @@ export default function CardsView() {
             </tbody>
           </table>
         )}
+        {pages > 1 && (
+          <div className="pager">
+            <span className="muted">
+              {n((page - 1) * data.pageSize + 1)}–{n(Math.min(page * data.pageSize, data.total))} of {n(data.total)} cards
+            </span>
+            <Pages page={page} count={pages} onPage={(pg) => setParams({ page: String(pg) })} />
+          </div>
+        )}
       </div>
-
-      {pages > 1 && (
-        <div className="toolbar" style={{ justifyContent: "center" }}>
-          <button
-            disabled={page <= 1}
-            onClick={() => setParams({ page: String(page - 1) })}
-          >
-            ← Previous
-          </button>
-          <span className="muted">
-            Page {page} of {pages} · {n(data.total)} cards
-          </span>
-          <button
-            disabled={page >= pages}
-            onClick={() => setParams({ page: String(page + 1) })}
-          >
-            Next →
-          </button>
-        </div>
-      )}
 
       <p className="muted small">
         Cards saved before the server started keeping them are only in each

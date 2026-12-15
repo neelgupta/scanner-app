@@ -10,6 +10,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { Expired, api, timeAgo, useAdmin } from "./client";
 import { csvTime, downloadCsv } from "./csv";
+import { Pages } from "./Pages";
 import { DEFAULT_RANGE, DateFilter, longDay, rangeFromParams } from "./DateRange";
 
 type Sums = {
@@ -20,6 +21,7 @@ type Sums = {
   images: number;
   input_tokens: number;
   output_tokens: number;
+  searches: number;
   avg_ms: number;
 };
 type Call = {
@@ -33,6 +35,7 @@ type Call = {
   images: number;
   input_tokens: number;
   output_tokens: number;
+  searches: number;
   duration_ms: number;
   ok: boolean;
   error: string | null;
@@ -49,11 +52,16 @@ type Usage = {
   byPurpose: (Sums & { purpose: string })[];
   byUser: (Sums & { user_id: string | null; username: string | null; removed: boolean; scans: number; drafts: number; last_at: string })[];
   byDay: (Sums & { day: string })[];
-  recent: Call[];
 };
+type CallsPage = { calls: Call[]; total: number };
+
+/** Calls per page in the Calls list. */
+const PAGE = 50;
+/** Users per page in the By user list (all come with the report; the tiles add them all up). */
+const USER_PAGE = 25;
 
 const PROVIDER: Record<string, string> = { "azure-ocr": "Azure OCR", openai: "OpenAI", gemini: "Google Gemini" };
-const PURPOSE: Record<string, string> = { scan: "Card scan", draft: "Follow-up draft" };
+const PURPOSE: Record<string, string> = { scan: "Card scan", draft: "Follow-up draft", search: "AI search", ask: "Ask Nitya" };
 const n = (v: number) => v.toLocaleString("en-IN");
 const secs = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 
@@ -68,24 +76,59 @@ export default function AiUsageView() {
   const purpose = params.get("purpose") ?? "";
   const [data, setData] = useState<Usage | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [calls, setCalls] = useState<CallsPage | null>(null);
+  const [offset, setOffset] = useState(0);
+  const [userPage, setUserPage] = useState(1);
+  const [exporting, setExporting] = useState(false);
+
+  /** The range and filters as a query string (the same for the report and its calls). */
+  const filterQuery = useCallback(() => {
+    const q = new URLSearchParams({ from: range.from, to: range.to });
+    if (user) q.set("user", user);
+    if (provider) q.set("provider", provider);
+    if (purpose) q.set("purpose", purpose);
+    return q;
+  }, [range.from, range.to, user, provider, purpose]);
 
   const load = useCallback(async () => {
     setError(null);
     try {
-      const q = new URLSearchParams({ from: range.from, to: range.to });
-      if (user) q.set("user", user);
-      if (provider) q.set("provider", provider);
-      if (purpose) q.set("purpose", purpose);
-      setData(await api<Usage>("GET", `/admin/api/ai-usage?${q}`));
+      setData(await api<Usage>("GET", `/admin/api/ai-usage?${filterQuery()}`));
     } catch (e) {
       if (e instanceof Expired) onExpired(e.message);
       else setError((e as Error).message);
     }
-  }, [onExpired, range.from, range.to, user, provider, purpose]);
+  }, [onExpired, filterQuery]);
 
   useEffect(() => {
     load();
   }, [load]);
+
+  // A new range or filter starts the Calls list again from the newest.
+  useEffect(() => {
+    setOffset(0);
+    setUserPage(1);
+  }, [filterQuery]);
+
+  useEffect(() => {
+    let stale = false;
+    (async () => {
+      try {
+        const q = filterQuery();
+        q.set("offset", String(offset));
+        q.set("limit", String(PAGE));
+        const page = await api<CallsPage>("GET", `/admin/api/ai-usage/calls?${q}`);
+        if (!stale) setCalls(page);
+      } catch (e) {
+        if (stale) return;
+        if (e instanceof Expired) onExpired(e.message);
+        else setError((e as Error).message);
+      }
+    })();
+    return () => {
+      stale = true;
+    };
+  }, [onExpired, filterQuery, offset]);
 
   /** Changes the address (range and filters live there, so a view can be bookmarked). */
   const setParams = (changes: Record<string, string | null>) => {
@@ -111,6 +154,16 @@ export default function AiUsageView() {
   const scans = data.byUser.reduce((s, u) => s + u.scans, 0);
   const drafts = data.byUser.reduce((s, u) => s + u.drafts, 0);
   const maxDayCost = Math.max(0, ...data.byDay.map((d) => d.cost));
+  // Cost per service (all its models together), always showing the three services the app can use.
+  const byService = ["openai", "gemini", "azure-ocr"].map((provider) => {
+    const models = data.byModel.filter((m) => m.provider === provider);
+    return {
+      provider,
+      cost: models.reduce((s, m) => s + m.cost, 0),
+      calls: models.reduce((s, m) => s + m.calls, 0),
+      models: models.map((m) => m.model),
+    };
+  });
   const filtered = !!(user || provider || purpose);
   const rangeText = data.range.from === data.range.to ? longDay(data.range.from) : `${longDay(data.range.from)} – ${longDay(data.range.to)}`;
   const setupText =
@@ -122,10 +175,24 @@ export default function AiUsageView() {
           ? `Google Gemini (${data.setup.model})`
           : "No AI set up";
 
-  const exportCalls = () =>
+  /** Every call in the range and filters (not just the page shown), as a CSV file. */
+  const exportCalls = async () => {
+    setExporting(true);
+    let all: Call[];
+    try {
+      const q = filterQuery();
+      q.set("limit", "10000");
+      all = (await api<CallsPage>("GET", `/admin/api/ai-usage/calls?${q}`)).calls;
+    } catch (e) {
+      if (e instanceof Expired) onExpired(e.message);
+      else setError((e as Error).message);
+      return;
+    } finally {
+      setExporting(false);
+    }
     downloadCsv(`nokard-ai-calls-${data.range.from}-to-${data.range.to}.csv`, [
-      ["Time", "User", "Purpose", "Service", "Model", "OCR pages", "Photos", "Input tokens", "Output tokens", "Seconds", "Worked", "Error", "Cost (USD)", "Cost (INR)"],
-      ...data.recent.map((c) => [
+      ["Time", "User", "Purpose", "Service", "Model", "OCR pages", "Photos", "Input tokens", "Output tokens", "Web searches", "Seconds", "Worked", "Error", "Cost (USD)", "Cost (INR)"],
+      ...all.map((c) => [
         csvTime(c.at),
         c.username ?? "",
         PURPOSE[c.purpose] ?? c.purpose,
@@ -135,6 +202,7 @@ export default function AiUsageView() {
         c.images,
         c.input_tokens,
         c.output_tokens,
+        c.searches,
         (c.duration_ms / 1000).toFixed(1),
         c.ok ? "yes" : "no",
         c.error ?? "",
@@ -142,6 +210,7 @@ export default function AiUsageView() {
         c.cost_usd === null ? "" : (c.cost_usd * data.usdToInr).toFixed(4),
       ]),
     ]);
+  };
 
   return (
     <section>
@@ -182,6 +251,7 @@ export default function AiUsageView() {
             { value: "scan", label: "Card scans" },
             { value: "draft", label: "Follow-up drafts" },
             { value: "search", label: "AI search" },
+            { value: "ask", label: "Ask Nitya" },
           ]}
           onChange={(v) => setParams({ purpose: v || null })}
         />
@@ -205,6 +275,22 @@ export default function AiUsageView() {
         <Tile label="Users" value={n(t.users)} />
       </div>
 
+      <div className="tiles tiles-3">
+        {byService.map((sv) => (
+          <div key={sv.provider} className="tile" title={sv.models.join(", ")}>
+            <div className="tile-label">
+              <span className={`svc svc-${sv.provider}`}>{PROVIDER[sv.provider]}</span> cost
+            </div>
+            <div className="tile-value">{inr(sv.cost)}</div>
+            <div className="tile-sub">
+              {sv.calls
+                ? `${n(sv.calls)} call${sv.calls === 1 ? "" : "s"} · ${usd(sv.cost)}${t.cost ? ` · ${Math.round((sv.cost / t.cost) * 100)}% of total` : ""}`
+                : "Not used in this range"}
+            </div>
+          </div>
+        ))}
+      </div>
+
       {t.calls === 0 ? (
         <div className="card">
           <p className="muted">No AI calls in this range{filtered ? " for these filters" : ""}. Calls are logged from now on, each time a card is scanned or a draft is written.</p>
@@ -215,7 +301,9 @@ export default function AiUsageView() {
             <div className="card-head">
               <div>
                 <h2>By service and model</h2>
-                <p className="muted">A card scan with Azure is two calls: OCR reads the text, then the model sorts it.</p>
+                <p className="muted">
+                  A card scan with Azure is two calls: OCR reads the text, then the model sorts it. Ask Nitya also pays per web search.
+                </p>
               </div>
             </div>
             <table className="compact">
@@ -225,7 +313,7 @@ export default function AiUsageView() {
                   <th>Model</th>
                   <th className="num">Calls</th>
                   <th className="num">Failed</th>
-                  <th className="num">Pages / photos</th>
+                  <th className="num">Pages / photos / searches</th>
                   <th className="num">Tokens in / out</th>
                   <th className="num">Avg time</th>
                   <th className="num">Cost</th>
@@ -240,7 +328,10 @@ export default function AiUsageView() {
                     <td className="mono">{m.model}</td>
                     <td className="num">{n(m.calls)}</td>
                     <td className="num">{m.errors ? <span className="bad">{n(m.errors)}</span> : "—"}</td>
-                    <td className="num">{m.provider === "azure-ocr" ? `${n(m.pages)} pages` : `${n(m.images)} photos`}</td>
+                    <td className="num">
+                      {m.provider === "azure-ocr" ? `${n(m.pages)} pages` : `${n(m.images)} photos`}
+                      {m.searches ? ` · ${n(m.searches)} searches` : ""}
+                    </td>
                     <td className="num">{m.input_tokens || m.output_tokens ? `${n(m.input_tokens)} / ${n(m.output_tokens)}` : "—"}</td>
                     <td className="num">{secs(m.avg_ms)}</td>
                     <td className="num">
@@ -325,7 +416,7 @@ export default function AiUsageView() {
                 </tr>
               </thead>
               <tbody>
-                {data.byUser.map((u) => (
+                {data.byUser.slice((userPage - 1) * USER_PAGE, userPage * USER_PAGE).map((u) => (
                   <tr key={u.user_id ?? `name:${u.username ?? "-"}`}>
                     <td>
                       {u.username ? (
@@ -350,15 +441,25 @@ export default function AiUsageView() {
                 ))}
               </tbody>
             </table>
+            {data.byUser.length > USER_PAGE && (
+              <div className="pager">
+                <span className="muted">
+                  {n((userPage - 1) * USER_PAGE + 1)}–{n(Math.min(userPage * USER_PAGE, data.byUser.length))} of {n(data.byUser.length)} users
+                </span>
+                <Pages page={userPage} count={Math.ceil(data.byUser.length / USER_PAGE)} onPage={setUserPage} />
+              </div>
+            )}
           </div>
 
           <div className="card list">
             <div className="card-head">
               <div>
                 <h2>Calls</h2>
-                <p className="muted">The latest {data.recent.length === 300 ? "300 " : ""}calls in this range, newest first.</p>
+                <p className="muted">Every call in this range, newest first.</p>
               </div>
-              <button onClick={exportCalls}>Export CSV</button>
+              <button onClick={exportCalls} disabled={exporting}>
+                {exporting ? "Exporting…" : "Export CSV"}
+              </button>
             </div>
             <table className="compact ai-calls">
               <thead>
@@ -374,7 +475,7 @@ export default function AiUsageView() {
                 </tr>
               </thead>
               <tbody>
-                {data.recent.map((c) => (
+                {calls?.calls.map((c) => (
                   <tr key={c.id}>
                     <td title={new Date(c.at).toLocaleString()}>{timeAgo(c.at)}</td>
                     <td>{c.username ?? <span className="muted">—</span>}</td>
@@ -385,7 +486,9 @@ export default function AiUsageView() {
                     <td className="num">
                       {c.provider === "azure-ocr"
                         ? `${n(c.pages)} page${c.pages === 1 ? "" : "s"}`
-                        : `${n(c.input_tokens)} + ${n(c.output_tokens)} tok${c.images ? ` · ${c.images} photo${c.images === 1 ? "" : "s"}` : ""}`}
+                        : `${n(c.input_tokens)} + ${n(c.output_tokens)} tok${c.images ? ` · ${c.images} photo${c.images === 1 ? "" : "s"}` : ""}${
+                            c.searches ? ` · ${c.searches} search${c.searches === 1 ? "" : "es"}` : ""
+                          }`}
                     </td>
                     <td className="num">{secs(c.duration_ms)}</td>
                     <td className="num">{c.cost_usd === null ? "—" : inr(c.cost_usd)}</td>
@@ -402,10 +505,19 @@ export default function AiUsageView() {
                 ))}
               </tbody>
             </table>
+            {calls && calls.total > PAGE && (
+              <div className="pager">
+                <span className="muted">
+                  {n(offset + 1)}–{n(Math.min(offset + PAGE, calls.total))} of {n(calls.total)}
+                </span>
+                <Pages page={offset / PAGE + 1} count={Math.ceil(calls.total / PAGE)} onPage={(pg) => setOffset((pg - 1) * PAGE)} />
+              </div>
+            )}
           </div>
           <p className="muted small">
-            Costs are estimates from list prices (₹ at {data.usdToInr} per US dollar, set with USD_TO_INR). The exact bill is in the Azure, OpenAI or Google
-            console.
+            Costs are estimates from list prices (₹ at {data.usdToInr} per US dollar, set with USD_TO_INR), including web search fees (OpenAI $10 per
+            1,000 searches; Gemini 2.5 searches counted as free, within Google's 1,500 a day). A model missing from the price list shows "—". The exact
+            bill is in the Azure, OpenAI or Google console.
           </p>
         </>
       )}

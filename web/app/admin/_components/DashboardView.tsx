@@ -29,6 +29,7 @@ type Stats = {
     scanErrors: number;
     drafts: number;
     busiestDay: Day;
+    aiCost: { usd: number; calls: number; usdToInr: number };
   };
   days: Day[];
   users: UserRow[];
@@ -118,6 +119,15 @@ export default function DashboardView() {
             value={t.busiestDay?.scans ?? 0}
             sub={t.busiestDay && t.busiestDay.scans > 0 ? `scans on ${longDay(t.busiestDay.date)}` : "No scans yet"}
           />
+          <Link href={params.toString() ? `/admin/ai?${params.toString()}` : "/admin/ai"} className="tile tile-link">
+            <div className="tile-label">AI cost</div>
+            <div className="tile-value">
+              ₹{(t.aiCost.usd * t.aiCost.usdToInr).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </div>
+            <div className="tile-sub">
+              {fmt(t.aiCost.calls)} AI calls · ${t.aiCost.usd.toFixed(2)} · details →
+            </div>
+          </Link>
         </div>
 
         <ScansChart days={stats.days} subtitle={`${range.label}, all users`} today={ymd(new Date())} />

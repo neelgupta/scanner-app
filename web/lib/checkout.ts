@@ -46,6 +46,28 @@ export async function syncPayment(p: Payment, now = new Date()): Promise<void> {
   }
 }
 
+const sweep = globalThis as { __nokardPaymentSweep?: number };
+
+/**
+ * Settles payments left waiting after their link closed (the buyer cancelled or closed the page and never opened
+ * the app again): asks Razorpay, which marks them paid or not paid. One still waiting a day later (no link,
+ * a link from an older Razorpay key, or Razorpay unreachable) is marked not paid: a closed link can't take money.
+ * Runs from the minute worker, at most every 10 minutes.
+ */
+export async function settleStalePayments(now = new Date()): Promise<void> {
+  if (now.getTime() - (sweep.__nokardPaymentSweep ?? 0) < 10 * 60_000) return;
+  sweep.__nokardPaymentSweep = now.getTime();
+  const closed = new Date(now.getTime() - (LINK_MINUTES + 5) * 60_000);
+  const giveUp = new Date(now.getTime() - 24 * 60 * 60_000);
+  for (const p of await deps.billing.stalePayments(closed)) {
+    await syncPayment(p, now);
+    if (Date.parse(p.created) < giveUp.getTime() && (await deps.billing.payment(p.id))?.status === "created") {
+      await deps.billing.updatePayment(p.id, { status: "expired" });
+      console.log(`payment ${p.id}: never completed, marked not paid`);
+    }
+  }
+}
+
 /** Checks the user's latest payments still waiting with Razorpay (a plan just bought in the browser starts). */
 export async function syncPending(userId: string) {
   for (const p of (await pendingPayments(userId)).slice(0, 3)) await syncPayment(p);

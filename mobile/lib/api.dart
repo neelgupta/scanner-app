@@ -551,6 +551,42 @@ class Api {
     return Draft(json['subject'] as String?, json['message'] as String? ?? '');
   }
 
+  /// Ask Nitya: a question about one card. `card` is its details, `history` the chat so far (role "user" or
+  /// "nitya"); the question and answer are kept in the chat named `cardKey`. The server looks them up on the web,
+  /// so this can take a while.
+  static Future<NityaReply> askNitya(Session session,
+      {required String cardKey,
+      required Map<String, Object?> card,
+      required List<Map<String, String>> history,
+      required String question}) async {
+    final req = http.Request('POST', await _uri('/ask'))
+      ..headers['Authorization'] = 'Bearer ${session.token}'
+      ..headers['Content-Type'] = 'application/json'
+      ..body = jsonEncode({'cardKey': cardKey, 'card': card, 'history': history, 'question': question});
+    final json = await _send(req, const Duration(seconds: 95)) as Map;
+    return NityaReply(
+      json['answer'] as String? ?? '',
+      NityaReply.sourcesFrom(json['sources']),
+      searched: NityaReply.searchedFrom(json['searched']),
+      offTopic: json['offTopic'] == true,
+    );
+  }
+
+  /// The saved Ask Nitya chat about a card, oldest first.
+  static Future<List<NityaMessage>> nityaChat(Session session, String cardKey) async {
+    final req = http.Request('GET', (await _uri('/ask')).replace(queryParameters: {'card': cardKey}))
+      ..headers['Authorization'] = 'Bearer ${session.token}';
+    final json = await _send(req, const Duration(seconds: 20)) as Map;
+    return [for (final m in (json['messages'] as List? ?? const [])) if (m is Map) NityaMessage.fromJson(m)];
+  }
+
+  /// Clears the saved Ask Nitya chat about a card.
+  static Future<void> clearNityaChat(Session session, String cardKey) async {
+    final req = http.Request('DELETE', (await _uri('/ask')).replace(queryParameters: {'card': cardKey}))
+      ..headers['Authorization'] = 'Bearer ${session.token}';
+    await _send(req, const Duration(seconds: 20));
+  }
+
   /// Asks the server whether this login is still valid, and returns the user's scan allowance.
   /// Throws [SessionExpired] when the account was removed or its password reset; other errors (offline,
   /// server down) are left to the caller.
