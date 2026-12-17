@@ -14,8 +14,10 @@ export const GET = route(async (req) => {
     email: user.email ?? null,
     phone: user.phone ?? null,
     admin: !!user.admin,
-    staff: !!user.staff,
-    ...appLinkFor(req, user),
+    ...(await appLinkFor(req, user)),
+    // The web panel: the role and what it allows (lib/roles.ts). Admins can do everything.
+    role: user.admin ? null : await deps.roles.forUser(user).then((r) => (r ? { id: r.id, name: r.name } : null)),
+    permissions: await deps.roles.permissionsFor(user),
     photoUrl: photo ? avatarUrl(publicOrigin(req), user.username, photo.v, deps.sessionSecret) : null,
     ...(user.admin ? {} : { plan: await deps.billing.status(user.username) }),
   });

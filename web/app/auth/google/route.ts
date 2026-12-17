@@ -100,7 +100,6 @@ export const POST = route(async (req) => {
         email: user.email ?? g.email,
         phone: user.phone ?? null,
         admin: !!user.admin,
-        staff: !!user.staff,
         photoUrl: photo ? avatarUrl(publicOrigin(req), user.username, photo.v, deps.sessionSecret) : null,
       },
       created,

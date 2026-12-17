@@ -5,7 +5,7 @@
  * within seconds of saving; secrets are only ever shown here as ••••1234. Each service has a Test button.
  */
 import { type FormEvent, useCallback, useEffect, useState } from "react";
-import { Expired, api, timeAgo } from "./client";
+import { Expired, api, can, timeAgo, useAdmin } from "./client";
 import { Dialog, type DialogSpec } from "./Dialog";
 
 type Name =
@@ -92,6 +92,8 @@ const READER: Record<View["reader"], string> = {
 };
 
 export function ApiKeysCard({ onExpired }: { onExpired: (m: string) => void }) {
+  const { me } = useAdmin();
+  const canEdit = can(me, "settings", "edit");
   const [view, setView] = useState<View | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<Service | null>(null);
@@ -194,7 +196,7 @@ export function ApiKeysCard({ onExpired }: { onExpired: (m: string) => void }) {
                       <h3>{g.title}</h3>
                       <p className="muted">{g.help}</p>
                     </div>
-                    {editing !== g.service && (
+                    {editing !== g.service && canEdit && (
                       <div className="row">
                         {anySet && (
                           <button onClick={() => test(g.service)} disabled={t?.busy}>

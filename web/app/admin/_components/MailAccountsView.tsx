@@ -10,7 +10,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { api, timeAgo } from "./client";
 import { Dialog, type DialogSpec } from "./Dialog";
-import { EmailHeader, ICON, type MailAccount, Modal, Svg, Toggle, useFail } from "./emailClient";
+import { EmailHeader, ICON, type MailAccount, Modal, Svg, Toggle, useEmailPerms, useFail } from "./emailClient";
 
 type Data = {
   accounts: MailAccount[];
@@ -22,6 +22,7 @@ type TestResult = { ok: boolean; error?: string; reconnect?: boolean; busy?: boo
 
 export default function MailAccountsView() {
   const fail = useFail();
+  const perm = useEmailPerms();
   const router = useRouter();
   const params = useSearchParams();
   const [data, setData] = useState<Data | null>(null);
@@ -114,9 +115,11 @@ export default function MailAccountsView() {
         title="Mail accounts"
         sub={`${count}: emails take turns across every active one, so no single mailbox hits its sending limit.`}
         action={
-          <button className="primary btn-icon" onClick={() => setChoosing(true)}>
-            <Svg d={ICON.plus} /> Add mail account
-          </button>
+          perm.create && (
+            <button className="primary btn-icon" onClick={() => setChoosing(true)}>
+              <Svg d={ICON.plus} /> Add mail account
+            </button>
+          )
         }
       />
       {note && (
@@ -151,9 +154,11 @@ export default function MailAccountsView() {
           </span>
           <strong>No mail accounts yet</strong>
           <span className="muted">Connect a Gmail account or add any SMTP mailbox to start sending.</span>
-          <button className="primary btn-icon" onClick={() => setChoosing(true)}>
-            <Svg d={ICON.plus} /> Add mail account
-          </button>
+          {perm.create && (
+            <button className="primary btn-icon" onClick={() => setChoosing(true)}>
+              <Svg d={ICON.plus} /> Add mail account
+            </button>
+          )}
         </div>
       )}
       <div className="acct-list">
@@ -199,16 +204,22 @@ export default function MailAccountsView() {
                 )}
               </div>
               <div className="acct-actions">
-                <Toggle on={a.active} label={`${a.label} active`} onChange={(on) => setActive(a, on)} />
-                <button className="btn-outline btn-sm" onClick={() => test(a)} disabled={t?.busy} title="Log in without sending anything">
-                  <Svg d={ICON.plug} size={15} /> {t?.busy ? "Testing…" : "Test"}
-                </button>
-                <button className="icon-btn ghost" title="Edit" aria-label={`Edit ${a.label}`} onClick={() => setEditing(a)}>
-                  <Svg d={ICON.pencil} />
-                </button>
-                <button className="icon-btn ghost danger" title="Delete" aria-label={`Delete ${a.label}`} onClick={() => remove(a)}>
-                  <Svg d={ICON.trash} />
-                </button>
+                <Toggle on={a.active} label={`${a.label} active`} disabled={!perm.edit} onChange={(on) => setActive(a, on)} />
+                {perm.edit && (
+                  <>
+                    <button className="btn-outline btn-sm" onClick={() => test(a)} disabled={t?.busy} title="Log in without sending anything">
+                      <Svg d={ICON.plug} size={15} /> {t?.busy ? "Testing…" : "Test"}
+                    </button>
+                    <button className="icon-btn ghost" title="Edit" aria-label={`Edit ${a.label}`} onClick={() => setEditing(a)}>
+                      <Svg d={ICON.pencil} />
+                    </button>
+                  </>
+                )}
+                {perm.del && (
+                  <button className="icon-btn ghost danger" title="Delete" aria-label={`Delete ${a.label}`} onClick={() => remove(a)}>
+                    <Svg d={ICON.trash} />
+                  </button>
+                )}
               </div>
             </article>
           );

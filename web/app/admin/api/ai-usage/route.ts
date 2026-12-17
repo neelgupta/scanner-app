@@ -1,5 +1,5 @@
 import { cardReader, config } from "@/lib/config";
-import { deps, json, mineOnly, requirePanel, route } from "@/lib/http";
+import { deps, json, requirePerm, route } from "@/lib/http";
 import { usageFilter } from "./filter";
 
 export const dynamic = "force-dynamic";
@@ -13,7 +13,7 @@ const USD_TO_INR = Number(process.env.USD_TO_INR) || 88;
  * themselves come a page at a time from ./calls. A non-admin sees only their own calls.
  */
 export const GET = route(async (req) => {
-  const only = mineOnly(await requirePanel(req));
+  const { only } = await requirePerm(req, "ai");
   const { earliest, ...filter } = usageFilter(new URL(req.url).searchParams, only?.id);
   const { from, to } = filter;
   const [{ recent: _recent, ...report }, options] = await Promise.all([deps.aiUsage.report(filter), deps.aiUsage.options(only?.id)]);

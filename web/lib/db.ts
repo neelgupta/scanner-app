@@ -512,6 +512,48 @@ export const MIGRATIONS: string[] = [
   update ai_usage set cost_usd = (input_tokens * 0.75 + output_tokens * 4.5) / 1e6
     where cost_usd is null and (model = 'gpt-5.4-mini' or model like 'gpt-5.4-mini-%');
   `,
+  // 23: roles for the web panel (see lib/roles.ts): per page View / Create / Edit / Delete, and own or all users' data.
+  // "User" is the default role (accounts with no role picked); today's staff move to a "Staff" role with what staff
+  // could do. Permissions are stored as a list like ["cards.view", "cards.all"] (lib/permissions.ts toList).
+  // The roles-and-user-portal branch shares this database and may already have made the roles table and users.role_id
+  // (with a "Staff" role): this works with that table, adds what's missing, and is safe to run more than once. The old
+  // staff column is left in place (unused) for the same reason.
+  `
+  create table if not exists roles (
+    id uuid primary key default gen_random_uuid(),
+    name text not null,
+    description text,
+    permissions jsonb not null default '[]',
+    created timestamptz not null default now()
+  );
+  alter table roles add column if not exists is_default boolean not null default false;
+  create unique index if not exists roles_name on roles (lower(name));
+  create unique index if not exists roles_one_default on roles (is_default) where is_default;
+
+  -- The default role: an existing "User" role becomes it, or one is made.
+  update roles set is_default = true
+    where lower(name) = 'user' and not exists (select 1 from roles where is_default);
+  insert into roles (name, description, permissions, is_default)
+    select 'User', 'Every account gets this role unless it is given another one.',
+      '["dashboard.view", "cards.view", "ai.view"]', true
+    where not exists (select 1 from roles where is_default);
+
+  -- Staff: what staff could do (everyone's data, add and edit users) plus sharing the app. Made if missing, and the
+  -- other branch's Staff role (its exact original permissions) is brought to the new meaning.
+  insert into roles (name, description, permissions)
+    select 'Staff', 'Sees everyone''s data, adds users and edits their details. Shares the app from the mobile app.',
+      '["dashboard.view", "dashboard.all", "cards.view", "cards.all", "ai.view", "ai.all", "users.view", "users.create", "users.edit", "shareApp.view"]'
+    where not exists (select 1 from roles where lower(name) = 'staff');
+  update roles set
+      description = 'Sees everyone''s data, adds users and edits their details. Shares the app from the mobile app.',
+      permissions = '["dashboard.view", "dashboard.all", "cards.view", "cards.all", "ai.view", "ai.all", "users.view", "users.create", "users.edit", "shareApp.view"]'
+    where lower(name) = 'staff'
+      and permissions = '["dashboard.view", "users.view", "users.create", "users.edit", "cards.view", "ai.view"]'::jsonb;
+
+  alter table users add column if not exists role_id uuid references roles (id) on delete set null;
+  update users set role_id = (select id from roles where lower(name) = 'staff')
+    where staff and role_id is null and not admin;
+  `,
 ];
 
 /** Applies the migrations that haven't run yet. Safe if two servers start at once (advisory lock). */

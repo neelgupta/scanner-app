@@ -2,6 +2,7 @@
 
 /** Shared by the admin pages: the API helper, the login token (this browser tab only) and the signed-in admin. */
 import { createContext, useContext } from "react";
+import { type Action, type ModuleKey, type Permissions, can as allows } from "@/lib/permissions";
 
 export type PlanStatus = {
   state: "free" | "active" | "none";
@@ -27,8 +28,8 @@ export type User = {
   removedAt?: string | null;
   created: string;
   admin: boolean;
-  /** An app user who can also use the admin panel (with less access than an admin). */
-  staff?: boolean;
+  /** The web panel role an admin picked; null: the default role. */
+  roleId?: string | null;
   lastSeen?: string | null;
   plan?: PlanStatus | null;
 };
@@ -83,8 +84,19 @@ export function rupees(paise: number): string {
   const r = paise / 100;
   return `₹${r.toLocaleString("en-IN", { minimumFractionDigits: Number.isInteger(r) ? 0 : 2, maximumFractionDigits: 2 })}`;
 }
-/** admin: everything. staff: an app user an admin let in: sees the panel, but no plans, settings or removing users. */
-export type Me = { username: string; name: string | null; admin: boolean; staff?: boolean };
+/** admin: everything. Everyone else: what their role allows (permissions, from /me). */
+export type Me = {
+  username: string;
+  name: string | null;
+  admin: boolean;
+  role: { id: string; name: string } | null;
+  permissions: Permissions;
+};
+
+/** Whether the signed-in person's role allows this action on this page. */
+export const can = (me: Me, module: ModuleKey, action: Action = "view") => me.admin || allows(me.permissions, module, action);
+/** Whether they see everyone's data on this page (else only their own). */
+export const seesAll = (me: Me, module: "dashboard" | "cards" | "ai" | "reports" | "email") => me.admin || me.permissions[module]?.scope === "all";
 
 const TOKEN_KEY = "nocard.admin.token";
 

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { statusOf } from "@/lib/billing";
-import { HttpError, canManage, deps, json, publicOrigin, readJson, requireAdmin, route } from "@/lib/http";
+import { HttpError, canManage, deps, json, publicOrigin, readJson, requirePerm, route } from "@/lib/http";
 import { invoiceLink, sellerReady } from "@/lib/invoice";
 import { ProfileFields, avatarUrl, firstIssue, toAvatar } from "@/lib/profile";
 import { dayKey } from "@/lib/stats";
@@ -16,7 +16,7 @@ const STATUSES = ["paid", "created", "expired", "failed"];
  * AI usage and payments, and the cards they saved (with whether each is in their Google Sheet yet).
  */
 export const GET = route(async (req, ctx: Ctx) => {
-  await requireAdmin(req);
+  await requirePerm(req, "users", "view");
   const user = await target(ctx);
   const origin = publicOrigin(req);
   // Filters: ?from=&to= (local dates; default the last 14 days), ?provider= and ?purpose= for AI usage,
@@ -71,7 +71,7 @@ export const GET = route(async (req, ctx: Ctx) => {
       email: user.email ?? null,
       phone: user.phone ?? null,
       admin: !!user.admin,
-      staff: !!user.staff,
+      roleId: user.roleId ?? null,
       created: user.created,
       passwordChanged: user.passwordChanged ?? null,
       google: !!user.googleSub,
@@ -127,9 +127,9 @@ const adminCount = async () => (await deps.users.list()).filter((u) => u.admin &
 
 /** Edits a user's details: full name, email, mobile and profile photo. */
 export const PATCH = route(async (req, ctx: Ctx) => {
-  const me = await requireAdmin(req);
+  const { me } = await requirePerm(req, "users", "edit");
   const user = await target(ctx);
-  if (!canManage(me, user)) throw new HttpError(403, "Only admins can change admins and staff.");
+  if (!canManage(me, user)) throw new HttpError(403, "Only admins can change admins.");
   const parsed = UpdateUserIn.safeParse(await readJson(req, 5 * 1024 * 1024));
   if (!parsed.success) throw new HttpError(400, firstIssue(parsed.error));
   const { name, email, phone, photo } = parsed.data;
@@ -149,9 +149,10 @@ export const PATCH = route(async (req, ctx: Ctx) => {
 
 /** Removes the user; they're signed out immediately. */
 export const DELETE = route(async (req, ctx: Ctx) => {
-  const me = await requireAdmin(req);
+  const { me } = await requirePerm(req, "users", "delete");
   const user = await target(ctx);
   if (user.username === me.username) throw new HttpError(400, "You can't remove your own account.");
+  if (!canManage(me, user)) throw new HttpError(403, "Only admins can remove admins.");
   if (user.admin && (await adminCount()) <= 1) throw new HttpError(400, "There must be at least one admin.");
   await deps.users.remove(user.username);
   // Soft delete: their usage, AI calls, plan and payments stay, so totals stay right and they can be restored.
@@ -161,7 +162,8 @@ export const DELETE = route(async (req, ctx: Ctx) => {
 
 /** Brings a removed user back: they can log in again with their old password, and keep all their history. */
 export const POST = route(async (req, ctx: Ctx) => {
-  const me = await requireAdmin(req);
+  // Restoring undoes a removal, so it takes the same permission.
+  const { me } = await requirePerm(req, "users", "delete");
   const user = await target(ctx);
   if (!user.removedAt) throw new HttpError(400, "This user isn't removed.");
   await deps.users.restore(user.username);

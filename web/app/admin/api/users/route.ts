@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { statusOf } from "@/lib/billing";
-import { HttpError, deps, json, publicOrigin, readJson, requireAdmin, route } from "@/lib/http";
+import { HttpError, deps, json, publicOrigin, readJson, requirePerm, route } from "@/lib/http";
 import { ProfileFields, avatarUrl, firstIssue, toAvatar } from "@/lib/profile";
 
 export const dynamic = "force-dynamic";
@@ -17,12 +17,13 @@ const NewUserIn = z.object({
 
 /** All users (no password hashes), sorted by username, with their photo, when each was last active and their plan. */
 export const GET = route(async (req) => {
-  await requireAdmin(req);
-  const [snapshot, accounts, settings, list] = await Promise.all([
+  await requirePerm(req, "users", "view");
+  const [snapshot, accounts, settings, list, roles] = await Promise.all([
     deps.stats.snapshot(),
     deps.billing.accounts(),
     deps.billing.settings(),
     deps.users.list(),
+    deps.roles.list(),
   ]);
   const stats = snapshot.users;
   const origin = publicOrigin(req);
@@ -34,12 +35,13 @@ export const GET = route(async (req) => {
       lastSeen: stats[u.username]?.lastSeen ?? null,
       plan: u.admin ? null : statusOf(accounts[u.username] ?? { freeUsed: 0 }, settings),
     }));
-  return json({ users });
+  // For showing each user's role (roleId null: the default role).
+  return json({ users, roles: roles.map((r) => ({ id: r.id, name: r.name, isDefault: r.isDefault })) });
 });
 
-/** Creates an app user; returns the password once (generated unless given). Admins are only made by `npm run seed`. Staff can add users too. */
+/** Creates an app user; returns the password once (generated unless given). Admins are only made by `npm run seed`. */
 export const POST = route(async (req) => {
-  const me = await requireAdmin(req);
+  const { me } = await requirePerm(req, "users", "create");
   const parsed = NewUserIn.safeParse(await readJson(req, 5 * 1024 * 1024));
   if (!parsed.success) throw new HttpError(400, firstIssue(parsed.error));
   const { username, name, email, phone, password, photo } = parsed.data;

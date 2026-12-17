@@ -56,6 +56,8 @@ export function RowMenu({ items, label }: { items: MenuItem[]; label: string }) 
     setPos(r.bottom + 4 + height > window.innerHeight ? { right, bottom: window.innerHeight - r.top + 4 } : { right, top: r.bottom + 4 });
   }
 
+  // Nothing the signed-in person may do here: no button at all.
+  if (!items.length) return null;
   return (
     <>
       <button ref={button} type="button" className="kebab" aria-label={label} aria-haspopup="menu" aria-expanded={!!pos} onClick={toggle}>

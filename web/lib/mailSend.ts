@@ -151,6 +151,8 @@ function toLog(r: Record<string, any>): MailLog {
 }
 
 export type LogFilter = {
+  /** Only the emails sent to this user (a role that sees only its own data). */
+  username?: string;
   status?: "sent" | "failed";
   eventType?: string;
   /** Matches the address, subject or username. */
@@ -446,18 +448,24 @@ export class MailService {
     return { sent, failed };
   }
 
-  async scheduled(limit = 200): Promise<Scheduled[]> {
+  /** Emails waiting to go; with username, only those to that user. */
+  async scheduled(limit = 200, username?: string): Promise<Scheduled[]> {
     const rows = await this.db.query(
-      "select * from mail_scheduled where status in ('pending', 'sending') order by send_at limit $1",
-      [limit],
+      "select * from mail_scheduled where status in ('pending', 'sending') and ($2::text is null or username = $2) order by send_at limit $1",
+      [limit, username ?? null],
     );
     return rows.map(toScheduled);
   }
 
   /** Stops a scheduled email that hasn't gone yet. */
-  async cancelScheduled(id: string): Promise<boolean> {
+  async cancelScheduled(id: string, username?: string): Promise<boolean> {
     if (!isUuid(id)) return false;
-    return (await this.db.query("delete from mail_scheduled where id = $1 and status = 'pending' returning id", [id])).length > 0;
+    return (
+      await this.db.query("delete from mail_scheduled where id = $1 and status = 'pending' and ($2::text is null or username = $2) returning id", [
+        id,
+        username ?? null,
+      ])
+    ).length > 0;
   }
 
   // ---------- Logs ----------
@@ -471,6 +479,7 @@ export class MailService {
       const n = `$${params.length}`;
       where.push(sql.replace(/\?/g, () => n));
     };
+    if (f.username) add("username = ?", f.username);
     if (f.status) add("status = ?", f.status);
     if (f.eventType) add("event_type = ?", f.eventType);
     // % and _ typed in the search are matched as themselves.
@@ -496,6 +505,13 @@ export class MailService {
   async allLogs(f: LogFilter): Promise<MailLog[]> {
     const { sql, params } = this.logWhere(f);
     return (await this.db.query(`select ${LOG_COLS} from mail_logs ${sql} order by sent_at desc limit 50000`, params)).map(toLog);
+  }
+
+  /** Who a logged email went to (its username), or undefined if there's no such email. */
+  async logOwner(id: string): Promise<{ username: string | null } | undefined> {
+    if (!isUuid(id)) return undefined;
+    const [r] = await this.db.query("select username from mail_logs where id = $1", [id]);
+    return r ? { username: r.username ?? null } : undefined;
   }
 
   /** A failed email as it would be sent again: the row and its full HTML (in the layout). */

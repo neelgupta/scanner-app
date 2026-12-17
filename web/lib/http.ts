@@ -24,6 +24,7 @@ import { SecretStore, applySecrets } from "./secrets";
 import { ReportStore } from "./reports";
 import { readSessionInfo } from "./session";
 import { StatsStore } from "./stats";
+import { type Action, type ModuleKey, type Permissions, MODULES, RoleStore, can } from "./roles";
 import { type UserRecord, UserStore } from "./users";
 
 /**
@@ -39,11 +40,13 @@ const mailAccounts = new MailAccountStore(db);
 const mail = new MailService(db, mailAccounts);
 const mailTemplates = new MailTemplateStore(db);
 const users = new UserStore(db);
+const roles = new RoleStore(db);
 const billing = new BillingStore(db);
 
 /** What the routes use. Tests swap these for fakes. */
 export const deps = {
   users,
+  roles,
   stats: new StatsStore(db),
   billing,
   cards: new CardStore(db),
@@ -195,21 +198,29 @@ export async function requireAdmin(req: Request): Promise<UserRecord> {
 }
 
 /**
- * Anyone signed in, for the web panel's Dashboard, Cards and AI usage. Admins see everyone's data; everyone else
- * (staff and app users) only their own: see mineOnly.
+ * The signed-in user, if their role allows this action on this web panel page (admins may do everything). `only` is
+ * set on the pages that show users' data when the role sees only the person's own: limit the data to that user.
  */
-export async function requirePanel(req: Request): Promise<UserRecord> {
-  return requireUser(req);
+export async function requirePerm(
+  req: Request,
+  module: ModuleKey,
+  action: Action = "view",
+  /** Shared settings (e.g. email templates): a role that sees only its own data may not use them. */
+  opts: { allUsers?: boolean } = {},
+): Promise<{ me: UserRecord; perms: Permissions; only?: UserRecord }> {
+  const me = await requireUser(req);
+  const perms = await deps.roles.permissionsFor(me);
+  const label = MODULES.find((m) => m.key === module)?.label ?? module;
+  if (!can(perms, module, action)) throw new HttpError(403, `Your role doesn't allow this (${label}: ${action}). Ask an admin.`);
+  const scoped = MODULES.find((m) => m.key === module)?.scoped;
+  const only = scoped && perms[module]?.scope !== "all" ? me : undefined;
+  if (only && opts.allUsers) throw new HttpError(403, `Your role sees only your own data on ${label}, so this isn't available. Ask an admin.`);
+  return { me, perms, only };
 }
 
-/** For a non-admin, the user the panel's data is limited to; undefined for an admin (everyone's). */
-export function mineOnly(me: UserRecord): UserRecord | undefined {
-  return me.admin ? undefined : me;
-}
-
-/** Staff may only change regular app users; admins may change anyone. */
-export function canManage(me: UserRecord, target: { admin?: boolean; staff?: boolean }): boolean {
-  return !!me.admin || (!target.admin && !target.staff);
+/** Only admins may change admins. */
+export function canManage(me: UserRecord, target: { admin?: boolean }): boolean {
+  return !!me.admin || !target.admin;
 }
 
 /** The caller's address (behind Tailscale/Cloudflare it's in X-Forwarded-For). */
@@ -218,9 +229,9 @@ export function clientIp(req: Request): string {
 }
 
 /** This server's public address, for links that come back to it (payment return). */
-/** Staff (and admins) get the link to share the app; others get nothing. */
-export function appLinkFor(req: Request, user: UserRecord): { appLink?: string } {
-  if (!user.staff && !user.admin) return {};
+/** Admins, and roles with "Share the app", get the link to share the app; others get nothing. */
+export async function appLinkFor(req: Request, user: UserRecord): Promise<{ appLink?: string }> {
+  if (!can(await deps.roles.permissionsFor(user), "shareApp")) return {};
   return { appLink: config.appDownloadUrl || `${publicOrigin(req)}/app.apk` };
 }
 

@@ -9,12 +9,13 @@ import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { CATEGORIES, categoryLabel, isAuto, timingSummary } from "@/lib/mailShared";
 import { api } from "./client";
 import { Dialog, type DialogSpec } from "./Dialog";
-import { EmailHeader, ICON, Modal, type RoutingRule, Svg, Toggle, useFail } from "./emailClient";
+import { EmailHeader, ICON, Modal, type RoutingRule, Svg, Toggle, useEmailPerms, useFail } from "./emailClient";
 
 type Option = { id: string; label: string; fromEmail: string; authType: string };
 
 export default function RoutingView() {
   const fail = useFail();
+  const perm = useEmailPerms();
   const [rules, setRules] = useState<RoutingRule[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<RoutingRule | "new" | null>(null);
@@ -68,9 +69,11 @@ export default function RoutingView() {
         title="Email routing"
         sub={`${count}: decide which account sends each category, and when. Without a rule, emails go right away from the active mailboxes in turn.`}
         action={
-          <button className="primary btn-icon" onClick={() => setEditing("new")}>
-            <Svg d={ICON.plus} /> Add rule
-          </button>
+          perm.create && (
+            <button className="primary btn-icon" onClick={() => setEditing("new")}>
+              <Svg d={ICON.plus} /> Add rule
+            </button>
+          )
         }
       />
       {error && <p className="error">{error}</p>}
@@ -82,9 +85,11 @@ export default function RoutingView() {
           </span>
           <strong>No routing rules yet</strong>
           <span className="muted">Every email goes right away, from the active mailboxes in turn.</span>
-          <button className="primary btn-icon" onClick={() => setEditing("new")}>
-            <Svg d={ICON.plus} /> Add rule
-          </button>
+          {perm.create && (
+            <button className="primary btn-icon" onClick={() => setEditing("new")}>
+              <Svg d={ICON.plus} /> Add rule
+            </button>
+          )}
         </div>
       )}
       <div className="acct-list">
@@ -120,13 +125,17 @@ export default function RoutingView() {
                 {warn && <div className="acct-test bad">{warn}</div>}
               </div>
               <div className="acct-actions">
-                <Toggle on={r.active} label={`Rule for ${categoryLabel(r.eventType)} active`} onChange={(on) => setActive(r, on)} />
-                <button className="icon-btn ghost" title="Edit" aria-label={`Edit the rule for ${categoryLabel(r.eventType)}`} onClick={() => setEditing(r)}>
-                  <Svg d={ICON.pencil} />
-                </button>
-                <button className="icon-btn ghost danger" title="Delete" aria-label={`Delete the rule for ${categoryLabel(r.eventType)}`} onClick={() => remove(r)}>
-                  <Svg d={ICON.trash} />
-                </button>
+                <Toggle on={r.active} label={`Rule for ${categoryLabel(r.eventType)} active`} disabled={!perm.edit} onChange={(on) => setActive(r, on)} />
+                {perm.edit && (
+                  <button className="icon-btn ghost" title="Edit" aria-label={`Edit the rule for ${categoryLabel(r.eventType)}`} onClick={() => setEditing(r)}>
+                    <Svg d={ICON.pencil} />
+                  </button>
+                )}
+                {perm.del && (
+                  <button className="icon-btn ghost danger" title="Delete" aria-label={`Delete the rule for ${categoryLabel(r.eventType)}`} onClick={() => remove(r)}>
+                    <Svg d={ICON.trash} />
+                  </button>
+                )}
               </div>
             </article>
           );

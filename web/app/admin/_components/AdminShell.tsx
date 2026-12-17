@@ -2,8 +2,8 @@
 
 /**
  * The panel frame: login screen until someone is signed in, then a sidebar (Dashboard, Users,
- * Cards, AI usage, Live map, Email, Plans, Settings) beside the current page. Staff don't get Live map, Email, Plans or
- * Settings (payments, API keys).
+ * Cards, AI usage, Live map, Email, Plans, Settings) beside the current page. Each person sees the pages their role
+ * allows (lib/permissions.ts); admins see all.
  */
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -18,12 +18,14 @@ import {
   useRef,
   useState,
 } from "react";
-import { AdminCtx, Expired, type Me, api, readToken, saveToken, useAdmin } from "./client";
+import type { ModuleKey } from "@/lib/permissions";
+import { AdminCtx, Expired, type Me, api, can, readToken, saveToken, useAdmin, seesAll } from "./client";
 import mark from "./nokard-mark.svg";
 
 /** Outline icons (24×24, drawn with a 1.8 px line). */
 const ICONS = {
   dashboard: "M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z",
+  roles: "M12 2l8 3v6c0 5-3.4 9.3-8 11-4.6-1.7-8-6-8-11V5zM9 12l2 2 4-4",
   users: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75",
   cards: "M3 5h18v14H3zM7 10h4M7 14h6M15 10h2",
   reports: "M3 3v18h18M7 15l4-4 3 3 6-6M15 8h5v5",
@@ -39,30 +41,51 @@ const ICONS = {
     "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z",
 };
 
-type NavLink = { href: string; label: string; icon: string; adminOnly?: boolean; exact?: boolean; also?: string };
-type NavGroup = { label: string; icon: string; adminOnly?: boolean; base: string; children: NavLink[] };
+/**
+ * allUsers: only for roles that see everyone's data on that page (shared settings, e.g. email templates); ownOnly:
+ * only for roles that see just their own (their own versions of those pages).
+ */
+type NavLink = {
+  href: string;
+  label: string;
+  icon: string;
+  perm?: ModuleKey;
+  allUsers?: boolean;
+  ownOnly?: boolean;
+  exact?: boolean;
+  also?: string;
+};
+/** bases: the addresses of the group's pages (it's open while one is shown). */
+type NavGroup = { label: string; icon: string; perm: ModuleKey; bases: string[]; children: NavLink[] };
 
 const NAV: (NavLink | NavGroup)[] = [
-  { href: "/admin", label: "Dashboard", icon: ICONS.dashboard, exact: true },
-  { href: "/admin/users", label: "Users", icon: ICONS.users, adminOnly: true },
-  { href: "/admin/cards", label: "Cards", icon: ICONS.cards },
-  { href: "/admin/reports", label: "Reports", icon: ICONS.reports, adminOnly: true },
-  { href: "/admin/ai", label: "AI usage", icon: ICONS.ai },
-  { href: "/admin/network", label: "Live map", icon: ICONS.map, adminOnly: true },
+  { href: "/admin", label: "Dashboard", icon: ICONS.dashboard, exact: true, perm: "dashboard" },
+  { href: "/admin/users", label: "Users", icon: ICONS.users, perm: "users" },
+  { href: "/admin/roles", label: "Roles", icon: ICONS.roles, perm: "roles" },
+  { href: "/admin/cards", label: "Cards", icon: ICONS.cards, perm: "cards" },
+  { href: "/admin/reports", label: "Reports", icon: ICONS.reports, perm: "reports" },
+  { href: "/admin/ai", label: "AI usage", icon: ICONS.ai, perm: "ai" },
+  { href: "/admin/network", label: "Live map", icon: ICONS.map, perm: "network" },
   {
     label: "Email",
     icon: ICONS.mail,
-    adminOnly: true,
-    base: "/admin/email",
+    perm: "email",
+    bases: ["/admin/email", "/admin/my-email"],
+    // All users: the system email pages, and My email for their own. Own data: their own email (templates, Gmail,
+    // what was sent; as in the mobile app) and the system emails sent to them (Logs).
     children: [
-      { href: "/admin/email", label: "Templates", icon: ICONS.template, exact: true, also: "/admin/email/templates" },
-      { href: "/admin/email/accounts", label: "Mail accounts", icon: ICONS.send },
-      { href: "/admin/email/routing", label: "Routing", icon: ICONS.route },
-      { href: "/admin/email/logs", label: "Logs", icon: ICONS.logs },
+      { href: "/admin/email", label: "Templates", icon: ICONS.template, exact: true, also: "/admin/email/templates", allUsers: true },
+      { href: "/admin/email/accounts", label: "Mail accounts", icon: ICONS.send, allUsers: true },
+      { href: "/admin/email/routing", label: "Routing", icon: ICONS.route, allUsers: true },
+      { href: "/admin/my-email", label: "Templates", icon: ICONS.template, exact: true, ownOnly: true },
+      { href: "/admin/my-email/account", label: "Gmail account", icon: ICONS.send, ownOnly: true },
+      { href: "/admin/my-email/sent", label: "Logs", icon: ICONS.logs, ownOnly: true },
+      { href: "/admin/email/logs", label: "Logs", icon: ICONS.logs, allUsers: true },
+      { href: "/admin/my-email", label: "My email", icon: ICONS.send, allUsers: true },
     ],
   },
-  { href: "/admin/plans", label: "Plans", icon: ICONS.plans, adminOnly: true },
-  { href: "/admin/settings", label: "Settings", icon: ICONS.settings, adminOnly: true },
+  { href: "/admin/plans", label: "Plans", icon: ICONS.plans, perm: "plans" },
+  { href: "/admin/settings", label: "Settings", icon: ICONS.settings, perm: "settings" },
 ];
 
 const isOn = (l: NavLink, path: string) =>
@@ -77,12 +100,12 @@ function Icon({ d, size = 20 }: { d: string; size?: number }) {
 }
 
 /** The sidebar's links; a group (Email) opens to show its pages, and is open while one of them is shown. */
-function SideNav({ admin }: { admin: boolean }) {
+function SideNav({ me }: { me: Me }) {
   const pathname = usePathname();
   const [open, setOpen] = useState<Record<string, boolean>>({});
   return (
     <nav aria-label="Admin">
-      {NAV.filter((item) => admin || !item.adminOnly).map((item) => {
+      {NAV.filter((item) => !item.perm || can(me, item.perm)).map((item) => {
         if ("href" in item) {
           const on = isOn(item, pathname);
           return (
@@ -92,7 +115,7 @@ function SideNav({ admin }: { admin: boolean }) {
             </Link>
           );
         }
-        const inside = pathname === item.base || pathname.startsWith(`${item.base}/`);
+        const inside = item.bases.some((b) => pathname === b || pathname.startsWith(`${b}/`));
         const expanded = open[item.label] ?? inside;
         const id = `nav-${item.label.toLowerCase()}`;
         return (
@@ -112,15 +135,17 @@ function SideNav({ admin }: { admin: boolean }) {
             </button>
             {expanded && (
               <div id={id} className="nav-children">
-                {item.children.map((c) => {
-                  const on = isOn(c, pathname);
-                  return (
-                    <Link key={c.href} href={c.href} className={on ? "nav-item nav-child active" : "nav-item nav-child"} aria-current={on ? "page" : undefined}>
-                      <Icon d={c.icon} size={17} />
-                      {c.label}
-                    </Link>
-                  );
-                })}
+                {item.children
+                  .filter((c) => (c.allUsers ? seesAll(me, item.perm as "email") : c.ownOnly ? !seesAll(me, item.perm as "email") : true))
+                  .map((c) => {
+                    const on = isOn(c, pathname);
+                    return (
+                      <Link key={`${c.href}:${c.label}`} href={c.href} className={on ? "nav-item nav-child active" : "nav-item nav-child"} aria-current={on ? "page" : undefined}>
+                        <Icon d={c.icon} size={17} />
+                        {c.label}
+                      </Link>
+                    );
+                  })}
               </div>
             )}
           </div>
@@ -257,11 +282,11 @@ export default function AdminShell({ children }: { children: ReactNode }) {
           <div className="brand">
             <span className="logo"><img src={mark.src} alt="" width={22} height={22} /></span> NoKard
           </div>
-          <SideNav admin={!!me.admin} />
+          <SideNav me={me} />
           <div className="sidebar-foot">
             <span>
               {me.name || me.username}
-              {!me.admin && <span className="badge staff">{me.staff ? "STAFF" : "USER"}</span>}
+              <span className={me.admin ? "badge admin" : "badge staff"}>{me.admin ? "ADMIN" : (me.role?.name ?? "User").toUpperCase()}</span>
             </span>
             <button className="link" onClick={() => logout()}>
               Log out
@@ -280,13 +305,33 @@ type GoogleId = {
   initialize(o: { client_id: string; callback: (r: { credential?: string }) => void; ux_mode?: "popup"; auto_select?: boolean }): void;
   renderButton(el: HTMLElement, o: Record<string, unknown>): void;
 };
+/** Google's pop-up for a one-time code with more access (My email → connect Gmail). */
+export type GoogleCodeClient = { requestCode(): void };
+type GoogleOAuth = {
+  initCodeClient(o: {
+    client_id: string;
+    scope: string;
+    ux_mode: "popup";
+    select_account?: boolean;
+    callback: (r: { code?: string; error?: string; scope?: string }) => void;
+    error_callback?: (e: { type?: string; message?: string }) => void;
+  }): GoogleCodeClient;
+};
 declare global {
   interface Window {
-    google?: { accounts?: { id?: GoogleId } };
+    google?: { accounts?: { id?: GoogleId; oauth2?: GoogleOAuth } };
   }
 }
 
 const GSI_SRC = "https://accounts.google.com/gsi/client";
+
+/** Loads Google's sign-in script once; then its OAuth part (code pop-up). */
+export async function loadGoogleOAuth(): Promise<GoogleOAuth> {
+  await loadGsi();
+  const o = window.google?.accounts?.oauth2;
+  if (!o) throw new Error("Google sign-in didn't load.");
+  return o;
+}
 
 /** Loads Google's sign-in script once. */
 function loadGsi(): Promise<GoogleId> {
@@ -323,11 +368,12 @@ function Login({ error, onLogin, onError }: { error: string | null; onLogin: (m:
   const [google, setGoogle] = useState<"loading" | "ready" | "busy" | "off">("loading");
   const googleBox = useRef<HTMLDivElement>(null);
 
+  // The login answer has no permissions: ask /me for the role and what it allows.
   const finish = useCallback(
-    (r: { token: string; user: Me }) => {
+    async (r: { token: string }) => {
       saveToken(r.token);
       onError(null);
-      onLogin(r.user);
+      onLogin(await api<Me>("GET", "/me"));
     },
     [onError, onLogin],
   );
@@ -350,7 +396,7 @@ function Login({ error, onLogin, onError }: { error: string | null; onLogin: (m:
             setGoogle("busy");
             onError(null);
             try {
-              finish(await api<{ token: string; user: Me }>("POST", "/auth/google", { idToken: credential, panel: true }));
+              await finish(await api<{ token: string }>("POST", "/auth/google", { idToken: credential, panel: true }));
             } catch (err) {
               onError((err as Error).message);
             } finally {
@@ -376,9 +422,9 @@ function Login({ error, onLogin, onError }: { error: string | null; onLogin: (m:
     setBusy(true);
     onError(null);
     try {
-      const r = await api<{ token: string; user: Me }>("POST", "/login", { username, password });
+      const r = await api<{ token: string }>("POST", "/login", { username, password });
       setPassword("");
-      finish(r);
+      await finish(r);
     } catch (err) {
       onError((err as Error).message);
     } finally {
@@ -445,14 +491,14 @@ function Login({ error, onLogin, onError }: { error: string | null; onLogin: (m:
   );
 }
 
-/** A page only admins can open (staff see a short note instead). */
-export function AdminOnly({ children }: { children: ReactNode }) {
+/** A page shown only to those whose role allows it (admins always); others see a short note. */
+export function Allowed({ module, allUsers, children }: { module: ModuleKey; allUsers?: boolean; children: ReactNode }) {
   const { me } = useAdmin();
-  if (me.admin) return <>{children}</>;
+  if (can(me, module) && (!allUsers || seesAll(me, module as "email"))) return <>{children}</>;
   return (
     <section className="card narrow">
-      <h1>Admins only</h1>
-      <p className="muted">Users, reports, plans, payments, email and settings can only be opened by an admin.</p>
+      <h1>No access</h1>
+      <p className="muted">Your role doesn&apos;t include this page. Ask an admin if you need it.</p>
     </section>
   );
 }

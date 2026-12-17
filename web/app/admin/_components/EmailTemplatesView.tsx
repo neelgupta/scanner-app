@@ -11,12 +11,13 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { CATEGORIES, categoryLabel, isAuto } from "@/lib/mailShared";
 import { type User, api, fmtDate } from "./client";
 import { Dialog, type DialogSpec } from "./Dialog";
-import { EmailFrame, EmailHeader, ICON, type MailTemplate, Svg, Toggle, previewOf, useFail } from "./emailClient";
+import { EmailFrame, EmailHeader, ICON, type MailTemplate, Svg, Toggle, previewOf, useEmailPerms, useFail } from "./emailClient";
 
 type Lists = { published: MailTemplate[]; custom: MailTemplate[] };
 
 export default function EmailTemplatesView() {
   const fail = useFail();
+  const perm = useEmailPerms();
   const router = useRouter();
   const [lists, setLists] = useState<Lists | null>(null);
   const [category, setCategory] = useState("");
@@ -129,17 +130,19 @@ export default function EmailTemplatesView() {
                 )}
               </td>
               <td>
-                <Toggle on={t.published} label={`${t.name} published`} onChange={(on) => publish(t, on)} />
+                <Toggle on={t.published} label={`${t.name} published`} disabled={!perm.edit} onChange={(on) => publish(t, on)} />
               </td>
               <td className="muted">{fmtDate(t.updated)}</td>
               <td>
                 <div className="actions">
                   <button onClick={() => setPreview(t)}>Preview</button>
-                  <button onClick={() => router.push(`/admin/email/templates/${t.id}`)}>Edit</button>
-                  <button onClick={() => setSending(t)}>Send</button>
-                  <button className="danger" onClick={() => remove(t)}>
-                    Delete
-                  </button>
+                  {perm.edit && <button onClick={() => router.push(`/admin/email/templates/${t.id}`)}>Edit</button>}
+                  {perm.edit && <button onClick={() => setSending(t)}>Send</button>}
+                  {perm.del && (
+                    <button className="danger" onClick={() => remove(t)}>
+                      Delete
+                    </button>
+                  )}
                 </div>
               </td>
             </tr>
@@ -155,9 +158,11 @@ export default function EmailTemplatesView() {
         title="Email templates"
         sub="What NoKard sends. ⚡ categories go out on their own when something happens, using the newest published template; drafts never send."
         action={
-          <button className="primary btn-icon" onClick={() => router.push(`/admin/email/templates/new${category ? `?category=${category}` : ""}`)}>
-            <Svg d={ICON.plus} /> New template
-          </button>
+          perm.create && (
+            <button className="primary btn-icon" onClick={() => router.push(`/admin/email/templates/new${category ? `?category=${category}` : ""}`)}>
+              <Svg d={ICON.plus} /> New template
+            </button>
+          )
         }
       />
       {error && <p className="error">{error}</p>}
@@ -198,9 +203,11 @@ export default function EmailTemplatesView() {
                       {live.name} →
                     </button>
                   ) : (
-                    <button className="link auto-link" onClick={() => router.push(`/admin/email/templates/new?category=${c.value}`)}>
-                      + Create template
-                    </button>
+                    perm.create && (
+                      <button className="link auto-link" onClick={() => router.push(`/admin/email/templates/new?category=${c.value}`)}>
+                        + Create template
+                      </button>
+                    )
                   )}
                 </div>
               );

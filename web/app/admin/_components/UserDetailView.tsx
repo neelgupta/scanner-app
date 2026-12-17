@@ -10,7 +10,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { DEFAULT_RANGE, DateFilter, longDay, rangeFromParams } from "./DateRange";
 import { Avatar } from "./UsersView";
-import { type Payment, type PlanStatus, Expired, api, fmtDate, rupees, timeAgo, useAdmin } from "./client";
+import { type Payment, type PlanStatus, Expired, api, fmtDate, rupees, timeAgo, useAdmin, can } from "./client";
 
 type Day = { date: string; scans: number; scanErrors: number; drafts: number; logins: number };
 type Sums = { calls: number; errors: number; cost: number; pages: number; images: number; input_tokens: number; output_tokens: number; avg_ms: number };
@@ -37,7 +37,7 @@ type Detail = {
     email: string | null;
     phone: string | null;
     admin: boolean;
-    staff: boolean;
+    roleId: string | null;
     created: string;
     passwordChanged: string | null;
     google: boolean;
@@ -162,7 +162,7 @@ export default function UserDetailView({ username }: { username: string }) {
             <strong>Removed on {fmtDate(u.removedAt)}.</strong> They can't log in. Everything below is kept, and counts in the
             Dashboard and AI usage totals.
           </div>
-          {me.admin && (
+          {can(me, "users", "delete") && (
             <button
               className="primary"
               onClick={async () => {
@@ -190,7 +190,6 @@ export default function UserDetailView({ username }: { username: string }) {
           <p className="muted">
             @{u.username}
             {u.admin && <span className="badge admin">ADMIN</span>}
-            {u.staff && <span className="badge staff">STAFF</span>}
             {u.google && <span className="badge google">GOOGLE</span>}
           </p>
           <div className="profile-facts">

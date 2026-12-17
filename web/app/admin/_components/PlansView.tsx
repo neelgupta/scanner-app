@@ -3,7 +3,7 @@
 /** Plans page: free scans, subscription plans (add, edit, hide, delete), GST invoice details, payments and revenue. */
 import { ICON, Svg } from "./emailClient";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
-import { type AdminPlan, type InvoiceSettings, type Payment, Expired, api, rupees, timeAgo, useAdmin } from "./client";
+import { type AdminPlan, type InvoiceSettings, type Payment, Expired, api, rupees, timeAgo, useAdmin, can } from "./client";
 import { csvTime, downloadCsv } from "./csv";
 import Link from "next/link";
 import { Dialog, type DialogSpec } from "./Dialog";
@@ -28,7 +28,7 @@ const STATUS_LABEL: Record<Payment["status"], string> = { paid: "Paid", created:
 const PAY_PAGE = 25;
 
 export default function PlansView() {
-  const { onExpired } = useAdmin();
+  const { me, onExpired } = useAdmin();
   const [data, setData] = useState<Billing | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<AdminPlan | "new" | null>(null);
@@ -122,7 +122,7 @@ export default function PlansView() {
           <h1>Plans</h1>
           <p className="muted">What users can buy in the app after their free scans.</p>
         </div>
-        {tab === "plans" && (
+        {tab === "plans" && can(me, "plans", "create") && (
           <button className="primary btn-icon" onClick={() => setEditing("new")}>
             <Svg d={ICON.plus} /> Add plan
           </button>
@@ -182,9 +182,11 @@ export default function PlansView() {
               {data.plans.length === 0 && !editing && (
                 <div className="card empty-plans">
                   <p className="muted">No plans yet. Add one so users can keep scanning after their free scans.</p>
-                  <button className="primary" onClick={() => setEditing("new")}>
-                    + Add plan
-                  </button>
+                  {can(me, "plans", "create") && (
+                    <button className="primary" onClick={() => setEditing("new")}>
+                      + Add plan
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -198,9 +200,13 @@ export default function PlansView() {
                         <RowMenu
                           label={`Actions for ${p.name}`}
                           items={[
-                            { label: "Edit", onSelect: () => setEditing(p) },
-                            { label: p.active ? "Hide from app" : "Show in app", onSelect: () => toggle(p) },
-                            { label: "Delete plan", onSelect: () => remove(p), danger: true },
+                            ...(can(me, "plans", "edit")
+                              ? [
+                                  { label: "Edit", onSelect: () => setEditing(p) },
+                                  { label: p.active ? "Hide from app" : "Show in app", onSelect: () => toggle(p) },
+                                ]
+                              : []),
+                            ...(can(me, "plans", "delete") ? [{ label: "Delete plan", onSelect: () => remove(p), danger: true }] : []),
                           ]}
                         />
                       </div>

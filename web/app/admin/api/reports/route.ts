@@ -1,4 +1,4 @@
-import { HttpError, deps, json, requireAdmin, route } from "@/lib/http";
+import { HttpError, deps, json, requirePerm, route } from "@/lib/http";
 import { type Group, MAX_DAYS, addDays, autoGroup, daysBetween } from "@/lib/reports";
 import { dayKey } from "@/lib/stats";
 
@@ -9,10 +9,10 @@ const GROUPS = ["day", "week", "month"];
 
 /**
  * The Reports page: ?from=YYYY-MM-DD&to=YYYY-MM-DD (default the last 30 days, up to a year) and
- * ?group=day|week|month (default: by the range's length). Admins only: it includes revenue.
+ * ?group=day|week|month (default: by the range's length). A role with own data gets only the caller's numbers.
  */
 export const GET = route(async (req) => {
-  await requireAdmin(req);
+  const { only } = await requirePerm(req, "reports", "view");
   const q = new URL(req.url).searchParams;
   const today = dayKey();
   let to = q.get("to") ?? "";
@@ -23,5 +23,5 @@ export const GET = route(async (req) => {
   if (daysBetween(from, to) > MAX_DAYS) from = addDays(to, -(MAX_DAYS - 1));
   const g = q.get("group") ?? "";
   const group = (GROUPS.includes(g) ? g : autoGroup(daysBetween(from, to))) as Group;
-  return json(await deps.reports.report(from, to, group));
+  return json(await deps.reports.report(from, to, group, only?.username));
 });

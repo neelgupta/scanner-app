@@ -12,7 +12,7 @@ import { type Block, type BlockType, CATEGORIES, type MailButton, VARIABLES, cat
 import { api } from "./client";
 import { Dialog, type DialogSpec } from "./Dialog";
 import { PreviewDialog, SendDialog } from "./EmailTemplatesView";
-import { InboxPreview, type MailTemplate, Toggle, fileToBase64, kb, previewImageUrl, previewOf, useFail } from "./emailClient";
+import { InboxPreview, type MailTemplate, Toggle, fileToBase64, kb, previewImageUrl, previewOf, useEmailPerms, useFail } from "./emailClient";
 
 type Draft = {
   name: string;
@@ -493,6 +493,7 @@ function BlockEditor({ b, templateId, onChange }: { b: Block; templateId: string
 
 export default function TemplateBuilder({ id, initialCategory }: { id: string; initialCategory?: string }) {
   const fail = useFail();
+  const perm = useEmailPerms();
   const router = useRouter();
   const isNew = id === "new";
   const [saved, setSaved] = useState<MailTemplate | null>(null);
@@ -630,17 +631,21 @@ export default function TemplateBuilder({ id, initialCategory }: { id: string; i
         <div className="tb-actions">
           {saved && (
             <span className="tb-status">
-              <Toggle on={saved.published} label="Published" onChange={publish} />
+              <Toggle on={saved.published} label="Published" disabled={!perm.edit} onChange={publish} />
               <span className={saved.published ? "badge on" : "badge off"}>{saved.published ? "PUBLISHED" : "DRAFT"}</span>
             </span>
           )}
-          {saved && iconBtn(I.trash, "Delete template", remove, { danger: true })}
-          <button type="button" className="btn-outline" onClick={() => setSending(true)} disabled={!saved || dirty} title={!saved || dirty ? "Save first" : "Send to chosen users"}>
-            <Svg d={I.send} size={16} /> Send
-          </button>
-          <button type="button" className="primary btn-icon" onClick={save} disabled={busy || (!dirty && !isNew)}>
-            <Svg d={I.save} size={16} /> {busy ? "Saving…" : dirty || isNew ? "Save" : "Saved"}
-          </button>
+          {saved && perm.del && iconBtn(I.trash, "Delete template", remove, { danger: true })}
+          {perm.edit && (
+            <button type="button" className="btn-outline" onClick={() => setSending(true)} disabled={!saved || dirty} title={!saved || dirty ? "Save first" : "Send to chosen users"}>
+              <Svg d={I.send} size={16} /> Send
+            </button>
+          )}
+          {(isNew ? perm.create : perm.edit) && (
+            <button type="button" className="primary btn-icon" onClick={save} disabled={busy || (!dirty && !isNew)}>
+              <Svg d={I.save} size={16} /> {busy ? "Saving…" : dirty || isNew ? "Save" : "Saved"}
+            </button>
+          )}
         </div>
       </header>
       {(error || note) && (
