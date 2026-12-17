@@ -14,7 +14,7 @@ const when = (iso: string | null) =>
     : null;
 
 export default function CardDetailView({ id }: { id: string }) {
-  const { onExpired } = useAdmin();
+  const { me, onExpired } = useAdmin();
   const router = useRouter();
   const [card, setCard] = useState<AdminCard | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -233,9 +233,11 @@ export default function CardDetailView({ id }: { id: string }) {
               <dl className="cd-kv">
                 <dt>User</dt>
                 <dd>
-                  <Link href={`/admin/users/${encodeURIComponent(card.username)}`}>
-                    {card.name ?? card.username}
-                  </Link>
+                  {me.admin ? (
+                    <Link href={`/admin/users/${encodeURIComponent(card.username)}`}>{card.name ?? card.username}</Link>
+                  ) : (
+                    card.name ?? card.username
+                  )}
                   {card.name && <div className="muted cd-sub">{card.username}</div>}
                 </dd>
                 <dt>Sent from</dt>

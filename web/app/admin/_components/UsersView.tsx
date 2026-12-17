@@ -255,7 +255,7 @@ export default function UsersView() {
         ? {
             title: `Make ${u.username} staff?`,
             message:
-              "They can log in to this admin panel with their own username and password and see the dashboard, users, cards and AI usage. They can add users and edit regular users' details, but can't give or end plans, remove users, or open Plans and settings. Their app keeps working as before.",
+              "They get a STAFF badge. In the web panel they still see only their own dashboard, cards and AI usage, like any user. Their app keeps working as before.",
             confirmLabel: "Make staff",
             onConfirm: async () => {
               await act(async () => {
@@ -266,7 +266,7 @@ export default function UsersView() {
           }
         : {
             title: `Remove ${u.username} from staff?`,
-            message: "They can't open the admin panel any more. They stay an app user with their plan and cards.",
+            message: "They lose the STAFF badge. They stay an app user with their plan and cards, and can still log in to the web panel to see their own data.",
             confirmLabel: "Remove from staff",
             danger: true,
             onConfirm: async () => {

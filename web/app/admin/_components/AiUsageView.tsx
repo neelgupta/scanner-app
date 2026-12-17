@@ -66,7 +66,7 @@ const n = (v: number) => v.toLocaleString("en-IN");
 const secs = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 
 export default function AiUsageView() {
-  const { onExpired } = useAdmin();
+  const { me, onExpired } = useAdmin();
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
@@ -226,14 +226,16 @@ export default function AiUsageView() {
       <div className="toolbar ai-toolbar">
         <DateFilter range={range} earliest={data.range.earliest} onChange={setRange} />
         <span className="muted range-text">{rangeText}</span>
-        <SearchSelect
-          label="User"
-          allLabel="All users"
-          placeholder="Search users…"
-          value={user}
-          options={data.options.users.map((u) => ({ value: u.id, label: u.username, sub: u.removed ? "removed" : undefined }))}
-          onChange={(v) => setParams({ user: v || null })}
-        />
+        {me.admin && (
+          <SearchSelect
+            label="User"
+            allLabel="All users"
+            placeholder="Search users…"
+            value={user}
+            options={data.options.users.map((u) => ({ value: u.id, label: u.username, sub: u.removed ? "removed" : undefined }))}
+            onChange={(v) => setParams({ user: v || null })}
+          />
+        )}
         <SearchSelect
           label="Service"
           allLabel="All services"
@@ -419,10 +421,12 @@ export default function AiUsageView() {
                 {data.byUser.slice((userPage - 1) * USER_PAGE, userPage * USER_PAGE).map((u) => (
                   <tr key={u.user_id ?? `name:${u.username ?? "-"}`}>
                     <td>
-                      {u.username ? (
+                      {u.username && me.admin ? (
                         <Link href={`/admin/users/${encodeURIComponent(u.username)}`} className="user-link" title="Open their details">
                           {u.username}
                         </Link>
+                      ) : u.username ? (
+                        u.username
                       ) : (
                         <span className="muted">(no user)</span>
                       )}

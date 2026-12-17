@@ -1,193 +1,823 @@
-# Card Scanner
+# NoKard (Card Scanner)
 
-Photograph business cards and invitations with your phone. Azure AI reads the details (Document Intelligence OCR + Azure OpenAI) and each card is saved as a row in **your own** Google Sheet, with the photo in **your own** Google Drive.
+Photograph business cards with your phone. AI reads the details, the card is saved as a contact (on the NoKard server
+and in the user's **own** Google Sheet, with the photo in their **own** Google Drive), and the app helps you follow up:
+AI-drafted WhatsApp or email messages, automatic template emails from your Gmail, reminders, and an AI assistant
+("Ask Nitya") that researches the person and company on the web.
+
+This README explains the whole repo: what each part does, and how every flow works from the tap on the phone to the
+database. The diagrams are [Mermaid](https://mermaid.js.org/) and render on GitHub and in the VS Code Markdown preview.
+
+---
+
+## Contents
+
+1. [The big picture](#1-the-big-picture)
+2. [Repo map](#2-repo-map)
+3. [Mobile app (Flutter)](#3-mobile-app-flutter)
+   - [Screens and navigation](#31-screens-and-navigation)
+   - [Flow: log in / sign up](#32-flow-log-in--sign-up)
+   - [Flow: scanning a card (the core flow)](#33-flow-scanning-a-card-the-core-flow)
+   - [Flow: Google Drive connect and sync](#34-flow-google-drive-connect-and-sync)
+   - [Flow: contacts, search and duplicates](#35-flow-contacts-search-and-duplicates)
+   - [Flow: follow-ups](#36-flow-follow-ups)
+   - [Flow: email templates (from the user's Gmail)](#37-flow-email-templates-from-the-users-gmail)
+   - [Flow: Ask Nitya](#38-flow-ask-nitya)
+   - [Flow: plans and payments](#39-flow-plans-and-payments)
+   - [Flow: events, My card, My network](#310-flow-events-my-card-my-network)
+   - [Mobile file guide](#311-mobile-file-guide)
+4. [Server and admin panel (Next.js)](#4-server-and-admin-panel-nextjs)
+   - [How every request is handled](#41-how-every-request-is-handled)
+   - [API reference (used by the phone)](#42-api-reference-used-by-the-phone)
+   - [Card reading pipeline](#43-card-reading-pipeline)
+   - [Background workers](#44-background-workers)
+   - [System email (admin → app users)](#45-system-email-admin--app-users)
+   - [Admin panel](#46-admin-panel)
+   - [Database](#47-database)
+   - [Server file guide](#48-server-file-guide)
+5. [Setup and running](#5-setup-and-running)
+6. [Building and releasing the app](#6-building-and-releasing-the-app)
+7. [Development rules](#7-development-rules)
+
+---
+
+## 1. The big picture
+
+```mermaid
+flowchart LR
+    subgraph Phone["📱 Phone: Flutter app (mobile/)"]
+        APP[NoKard app]
+        LOCAL[(On the phone:<br/>login, scan queue,<br/>scheduled follow-ups,<br/>My card)]
+    end
+
+    subgraph Server["🖥️ Server: Next.js (web/)"]
+        API[API routes<br/>app/*/route.ts]
+        ADMIN[Admin panel<br/>/admin]
+        WORKERS[Background workers<br/>email every 30 s / 60 s]
+    end
+
+    DB[(PostgreSQL<br/>users, cards, plans,<br/>payments, emails, usage)]
+
+    subgraph AI["🤖 AI providers"]
+        AZ[Azure Document<br/>Intelligence OCR]
+        OAI[OpenAI]
+        GEM[Google Gemini]
+    end
+
+    subgraph Google["Google (the user's own account)"]
+        SHEET[Google Sheet<br/>'NoKard' / tab Cards]
+        DRIVE[Google Drive<br/>card photos]
+        GMAIL[Gmail<br/>template emails]
+    end
+
+    RZP[Razorpay<br/>payment links]
+    BROWSER[Admin in a browser]
+
+    APP <-->|"HTTPS + Bearer token"| API
+    APP --- LOCAL
+    APP -->|"drive.file: writes rows + photos directly"| SHEET
+    APP --> DRIVE
+    API <--> DB
+    ADMIN <--> DB
+    WORKERS <--> DB
+    API -->|"read card, drafts,<br/>search, Ask Nitya"| AI
+    WORKERS -->|"send from user's Gmail"| GMAIL
+    API -->|"create link / verify"| RZP
+    BROWSER --> ADMIN
+```
+
+**In one sentence each:**
+
+| Part | What it does |
+|---|---|
+| **Mobile app** (`mobile/`) | Flutter, Android first. Login, camera, background scanning queue, contacts, follow-ups, plans, My card, My network, Ask Nitya. Writes cards to the user's Google Sheet/Drive **directly from the phone**. |
+| **Server** (`web/`) | One Next.js project that is both the **API** for the app and the **admin panel**. Reads cards with AI, stores every card, handles plans/payments (Razorpay), sends emails, logs AI cost. |
+| **PostgreSQL** | Users, every scanned/saved card (details + photos), events, plans, payments and invoices, email templates and outbox, Ask Nitya chats, usage counts, AI usage. Tables are created automatically. |
+| **Google** | Each user connects *their own* Google account. The app only gets `drive.file` (it sees only files it made). Optional Gmail `gmail.send` lets the server send the user's template emails. |
+| **AI** | Azure OCR + OpenAI, or OpenAI alone, or Gemini: whichever is configured. Used for reading cards, drafting follow-ups, plain-words search and Ask Nitya. |
+
+---
+
+## 2. Repo map
 
 ```
-mobile/   Flutter app: login, connect Google, scan, save, saved cards
-web/      Next.js app: admin panel (web) + API for the phone app (login, card reading, drafts, My card). Stores no user data.
+scanner-app/
+├── README.md                  ← this file
+├── brand/                     logo (nokard-mark.svg)
+├── release/                   card-scanner.apk (the build served at /app.apk)
+├── release-server-url.txt     the production server address used by the release build
+│
+├── mobile/                    Flutter app
+│   ├── lib/
+│   │   ├── main.dart          start: saved login? → Shell : Login
+│   │   ├── app_state.dart     shared state: account, Google, contacts, events, save/sync logic
+│   │   ├── api.dart           every call to the server + Session (login token)
+│   │   ├── scan_queue.dart    background scanning (Chat tab / Keep scanning)
+│   │   ├── user_sheet.dart    writes to the user's Google Sheet + Drive
+│   │   ├── google_account.dart  Google sign-in, Drive token, Gmail handoff
+│   │   ├── records.dart       sheet columns, Contact model, duplicates
+│   │   ├── …                  (full list in §3.11)
+│   │   └── screens/           one file per screen/tab
+│   ├── android/ ios/          platform projects (Android is the shipped one)
+│   ├── build_release.sh       builds release/card-scanner.apk
+│   ├── dev.sh                 runs on a USB-connected phone with hot reload
+│   └── google-web-client-id.txt  Google Web OAuth client ID (not a secret)
+│
+└── web/                       Next.js server (API + admin panel)
+    ├── app/
+    │   ├── admin/             admin panel pages, _components/, api/ (admin-only routes)
+    │   ├── login/ register/ auth/google/ me/     account routes
+    │   ├── scan/ cards/ draft/ search/ ask/      card routes
+    │   ├── events/ network/                      events & My network
+    │   ├── billing/                              plans, checkout, Razorpay return, history, invoices
+    │   ├── email/                                user email templates, Gmail, outbox, click tracking
+    │   ├── card/ card.vcf/                       public "My card" page + contact file
+    │   └── app.apk/ health/ avatar/ mail-image/  public helpers
+    ├── lib/                   all server logic (stores, AI, email, billing…) – see §4.8
+    ├── scripts/               CLI tools: seed, users, extract, online, network-sim, db-import
+    ├── instrumentation.ts     runs once at startup: banner + starts the workers
+    ├── Dockerfile, deploy.sh  Cloud Run deployment
+    └── .env.example           every setting, explained
 ```
 
-## How it works
+---
 
-- **Accounts:** users sign up in the app (10 free scans), or the admin creates them in the admin panel (`/admin`) or with `npm run users`.
-- **Each user connects their own Google account in the app**, once. The app then creates a **Card Scanner** sheet (tab **Cards**) and a **Card Scanner Photos** folder in *their* Drive, and writes to them directly from the phone.
-- **Limited Drive access.** The app uses Google's `drive.file` permission, so it can only see files it created, not the rest of the user's Drive.
-- **The server only reads cards.** It checks the login, sends the photo to Azure (or Gemini) and returns the fields. It never sees or stores anyone's sheet, photos or Google sign-in.
+## 3. Mobile app (Flutter)
 
-Sheet columns:
+### 3.1 Screens and navigation
+
+```mermaid
+flowchart TD
+    START([App opens<br/>main.dart]) --> HAS{Saved login<br/>on the phone?}
+    HAS -- no --> LOGIN[Login screen]
+    HAS -- yes --> SHELL
+    LOGIN -->|username/email + password| SHELL
+    LOGIN -->|Continue with Google| GL[google_login.dart] -->|new account: ask mobile no.| SHELL
+    LOGIN -->|Create account| REG[Register screen] --> SHELL
+
+    SHELL[["Shell screen (bottom bar)<br/>opens on Chat"]]
+    SHELL --> HOME[Home<br/>priorities, scans left,<br/>connect / sync Google]
+    SHELL --> CONTACTS[Contacts<br/>search, filters, duplicates]
+    SHELL --> FU[Follow-ups<br/>New / Hot / Warm leads]
+    SHELL --> CHAT[Chat<br/>send card photos + notes]
+    SHELL --> SCANBTN((Scan button))
+
+    SCANBTN --> CANSCAN{Scans left?}
+    CANSCAN -- no --> PLANS[Plans screen]
+    CANSCAN -- yes --> CAM[Camera] --> CHAT
+
+    CONTACTS --> CONTACT[Contact screen<br/>call, WhatsApp, status, tags, note]
+    CONTACT --> FOLLOW[Follow up screen<br/>AI draft → WhatsApp / email]
+    CONTACT --> NITYA[Ask Nitya chat]
+    CONTACTS --> DUP[Duplicate compare]
+
+    HOME --> MENU[Account menu]
+    MENU --> PLANS
+    MENU --> HIST[Purchase history]
+    MENU --> MYCARD[My card QR]
+    MENU --> NET[My network map]
+    MENU --> TPL[Email templates + Clicks report]
+    MENU --> OUT([Log out / Disconnect Google])
+```
+
+> The **Insights** tab exists (`screens/insights_tab.dart`) but is currently switched off in `shell_screen.dart`.
+
+**Where state lives:** one `AppState` ([app_state.dart](mobile/lib/app_state.dart)) is created by the Shell and shared
+by all screens. It holds the account (plan, name, photo), the Google connection, the contact list (Sheet rows +
+cards only on the server), the events list, custom tags and the `ScanQueue`.
+
+When the app opens or comes back to the foreground, the Shell calls `GET /me` so admin changes (plan given, name
+changed, account removed) show up without logging out. A `401` sends the user back to the Login screen.
+
+---
+
+### 3.2 Flow: log in / sign up
+
+There are three ways in, and all end with the same thing: a **30-day session token** saved on the phone
+(`Session` in [api.dart](mobile/lib/api.dart)), sent as `Authorization: Bearer <token>` on every request.
+
+```mermaid
+sequenceDiagram
+    actor U as User
+    participant App as App
+    participant G as Google Sign-In
+    participant S as Server
+    participant DB as PostgreSQL
+
+    alt Username / email + password
+        U->>App: types credentials
+        App->>S: POST /login
+        S->>DB: verify scrypt hash (users)
+        S-->>App: token + user + plan status
+    else Create account
+        U->>App: username, name, email, mobile, password, photo?
+        App->>S: POST /register
+        S->>DB: create user (10 free scans)
+        S--)S: "Welcome" system email (if a template is published)
+        S-->>App: token + user + plan
+    else Continue with Google
+        App->>G: pick account
+        G-->>App: ID token
+        App->>S: POST /auth/google {idToken}
+        S->>S: verify JWT against Google's keys
+        S->>DB: find by Google id → else by email (link) → else create user
+        S-->>App: token + user + needsPhone
+        opt needsPhone
+            App->>U: ask mobile number → PATCH /me
+        end
+        App->>G: connect Drive with the same account
+    end
+    App->>App: save Session, open Shell
+```
+
+Security details (server side, [web/lib/http.ts](web/lib/http.ts) and [web/lib/session.ts](web/lib/session.ts)):
+
+- The token is `base64url(payload).HMAC-SHA256` signed with `SESSION_SECRET`. Changing that secret logs everyone out.
+- A **password reset** invalidates every token issued before it. A removed user's token never works again.
+- Login is rate-limited to 10 tries / 15 min per username; sign-ups to 5 / hour per IP.
+
+---
+
+### 3.3 Flow: scanning a card (the core flow)
+
+There are two ways to scan:
+
+- **Quick / background (default):** the scan button or the Chat camera. Photos go into the **scan queue** and you can
+  keep shooting; up to 3 cards are read at once in the background and appear in the Chat as replies.
+- **Review mode:** on the Scan screen with *Keep scanning* turned off, you wait for the result and the
+  **Card scanned** screen opens so you can edit fields, add quick tags and a (voice) note before saving.
+
+```mermaid
+sequenceDiagram
+    actor U as User
+    participant App as App (ScanQueue / AppState)
+    participant S as Server
+    participant AI as AI reader
+    participant DB as PostgreSQL
+    participant GS as User's Google Sheet + Drive
+
+    U->>App: take photo (front, optional back)
+    App->>App: copy photo to app storage, add to queue (survives app restart)
+    App->>S: POST /scan (multipart: image, back)
+    S->>S: check login, take one scan from allowance (chargeScan)
+    alt no scans left
+        S-->>App: 402 → app shows Plans
+    end
+    S->>S: rate limit (60/hour), fix rotation, resize to JPEG
+    S->>AI: read card (see §4.3)
+    alt AI could not read it
+        S->>S: give the scan back (refund)
+        S-->>App: error → shown in Chat with "Retry"
+    end
+    S->>DB: store card as "scanned" (details + photos)
+    S-->>App: fields + cardId + plan status
+    App->>App: build sheet row (records.dart): event, tags, status, note, Source
+    App->>S: POST /cards (record, scanId=cardId)
+    S->>DB: mark that stored scan as saved
+    S->>DB: queue a template email if one matches (see §3.7)
+    S-->>App: card id (+ email status)
+    alt Google Drive connected
+        App->>GS: upload photo(s) to "Card Scanner Photos" folder
+        App->>GS: append row to the Sheet
+        App->>S: PATCH /cards/:id {drive: synced}
+    else not connected / Google error
+        App->>App: keep as "not synced" (synced later, see §3.4)
+    end
+    App-->>U: contact appears in Chat and Contacts
+```
+
+**What a saved card looks like** (the Sheet columns, built in [records.dart](mobile/lib/records.dart) and mirrored on
+the server in [web/lib/cardRecord.ts](web/lib/cardRecord.ts)):
 
 `Date | Name | Designation | Business | Address | City | State | Country | Zip Code | Website | Category | Social Media | Notes | Email1 | Email2 | Contact1 | Contact2 | Contact3 | Card | Card Back | Event | Tags | Status | Conversation Note`
 
-The last five columns were added with the NoKard design. They're added to an older sheet's header automatically the first time the new app saves to it.
+- **Date** is a real date/time. **Category** is the type of business, guessed by the AI.
+- **Contact1–3 / Email1–2** hold the first three phones and two emails; extras go into **Notes**.
+- **Card / Card Back** are "View card" links to the photos in Drive.
+- **Event** = the "Saving to" event, **Tags** = quick tags, **Status** = lead status (New, Hot, Warm, Followed up,
+  Quoted, Cold; set from the tags at first), **Conversation Note** = typed or spoken notes (one line per note).
+- Every value except Date is written as plain text, so `+91…` stays intact and nothing runs as a formula.
+- Older sheets with only the first 19 columns get the new headers added automatically.
 
-How they're filled:
-- **Date** is a real date and time.
-- **Category** is the type of business, worked out by the AI.
-- **Contact1–3 and Email1–2** hold the first three numbers and first two emails. Extras go into Notes.
-- **Card** and **Card Back** are **View card** / **View back** links to the photos in Drive.
-- **Event** is the "Saving to" event chosen on the scan screen. **Tags** are the quick tags. **Status** is the lead status (New, Hot, Warm, Followed up, Quoted, Cold). **Conversation Note** is the typed or spoken note.
-- **Text** is stored as plain text, so `+91…` stays intact and nothing can run as a formula.
+**Notes in the Chat:** a note you send goes to the newest card (still in the queue, or already saved). Replying to a
+card's bubble attaches the note to that card.
 
-## 1. Server: web/ (Next.js)
+---
 
-One Next.js project holds both the admin panel and the API the phone app calls. Requires Node 20.9 or later.
+### 3.4 Flow: Google Drive connect and sync
 
+Every card is **always saved on the server first**, so Google is optional. Connecting Google puts cards in the
+user's own Sheet too.
+
+```mermaid
+flowchart TD
+    A[User taps<br/>Connect Google Drive] --> B[Google account picker +<br/>consent: drive.file<br/>optional: gmail.send]
+    B --> C{Allowed Drive?}
+    C -- no --> X[Show 'tick the Drive box' message]
+    C -- yes --> D[Find or create the user's Sheet<br/>and 'Card Scanner Photos' folder]
+    D --> E{Cards saved<br/>while not connected?}
+    E -- no --> DONE([Connected])
+    E -- yes --> ASK{App asks:<br/>Sync now?}
+    ASK -- Not now --> KEEP[Cards stay in NoKard only<br/>'Sync now' on Home/Chat later]
+    ASK -- Sync --> SYNC[For each not-synced card:<br/>download photo from server →<br/>upload to Drive → append row →<br/>PATCH /cards/:id synced]
+    SYNC --> DEL[Also remove rows of cards<br/>deleted while offline]
+    DEL --> DONE
+    B -. gmail.send ticked .-> GM[One-time code → POST /email/gmail<br/>server keeps encrypted refresh token]
 ```
-web/
-  app/                      Next.js App Router
-    admin/                  admin panel: layout with sidebar, page.tsx (Dashboard), users/ (Users),
-                            _components/ (shared React components), api/ (admin-only: users, stats)
-    login/ me/ scan/ draft/ API routes used by the phone app (route.ts in each)
-    card/ card.vcf/         public "My card" page and contact file
-    health/ app.apk/        status check and the Android app download
-  lib/                      shared server code: users, sessions, card reading (Azure/Gemini), drafts, config
-  scripts/                  command-line tools: users, extract, online
-  instrumentation.ts        prints the startup message (which AI is in use, missing settings, users)
+
+- Google access is remembered **per app user and Google account**, so logging out and back in keeps the connection.
+- Without Drive, the Contacts list reads cards from the server (`GET /cards`), photos from `GET /cards/:id/photo`.
+- Deleting a card removes its Sheet row and moves its photos to the Drive trash. On the server it is only hidden
+  (`deleted_at`).
+- If the Sheet or folder was deleted in Drive, it's recreated on the next save.
+
+---
+
+### 3.5 Flow: contacts, search and duplicates
+
+- **Contacts tab** lists every card (Sheet rows + server-only cards), newest first, with filters: Hot leads,
+  Follow-up due, a tag, an event, or **Duplicates**.
+- **Instant search** runs on the phone: every typed word must appear on the card, accents don't matter, and a country
+  finds its other names and phone code ("Turkey" finds Türkiye and +90).
+- **Search with AI** sends only the *sentence* (plus the user's event and tag names) to `POST /search`. The AI returns
+  a search plan (words per column, dates), and the phone runs it over the contacts. Contacts never leave the phone
+  for this.
+- **Duplicates** groups cards that share an email or phone (last 10 digits). *Compare* shows them side by side
+  (Same / Different per field). Nothing is merged automatically.
+- **Contact screen:** call, WhatsApp, email, open website/maps, change status and tags, edit the note (saved in one
+  update to Sheet + server), save to phone contacts, scan the back side, Ask Nitya, follow up.
+
+---
+
+### 3.6 Flow: follow-ups
+
+```mermaid
+flowchart LR
+    C[Contact] --> F[Follow up screen]
+    F -->|POST /draft<br/>name, role, business, event, note, tags| AI[AI writes a WhatsApp<br/>or email message]
+    AI --> F
+    F --> WHEN{When?}
+    WHEN -- Send now --> OPEN[Open WhatsApp / mail app<br/>with the message typed in]
+    WHEN -- 7 PM / tomorrow 10 AM --> SCHED[Saved on the phone +<br/>local notification]
+    SCHED -->|at that time| NOTIF[🔔 '3 follow-ups ready to send'] --> TAB[Follow-ups tab:<br/>send each in one tap]
+    OPEN --> STATUS[Status → Followed up]
 ```
+
+- Drafts are not stored on the server (only counted for the dashboard).
+- WhatsApp doesn't let apps send by themselves, so the user always taps **Send** in WhatsApp.
+- Scheduling lives in [scheduler.dart](mobile/lib/scheduler.dart): one notification per time slot.
+
+---
+
+### 3.7 Flow: email templates (from the user's Gmail)
+
+Users can keep up to **5 templates** (Account menu → Email templates). They go **from the user's own Gmail** to the
+people whose cards they save.
+
+```mermaid
+flowchart TD
+    SAVE[Card saved with an email<br/>POST /cards] --> MATCH{Active template<br/>for this card?}
+    MATCH -- none --> NOPE([nothing sent])
+    MATCH -- yes --> PICK[Pick best: template for the card's event<br/>beats 'All events'; newest wins]
+    PICK --> MODE{Template mode}
+    MODE -- auto --> NOW[send_at = now]
+    MODE -- scheduled --> LATER[send_at = next 'HH:MM'<br/>in the user's time zone]
+    MODE -- manual --> NOPE2([only when the user taps<br/>Email in Chat / contact])
+    NOW & LATER --> FILL[Fill {{name}}, {{company}}, {{event}},<br/>{{my_name}}… → email_outbox]
+    FILL --> GMAIL{Gmail connected?}
+    GMAIL -- no --> WAIT[status: waiting_gmail]
+    WAIT -->|user connects Gmail| PEND
+    GMAIL -- yes --> PEND[status: pending]
+    PEND -->|worker every 30 s| SEND[Send via Gmail API<br/>with attachments + buttons]
+    SEND --> SENT[sent / failed]
+    SENT -.->|recipient clicks a button| CLICK[/email/click/id/n<br/>logs click → redirects/]
+    CLICK --> REPORT[Clicks report in the app]
+```
+
+- Buttons (up to 3) are links that pass through the server so clicks can be counted.
+- Gmail: the app gets a one-time code with the `gmail.send` scope, the server turns it into a refresh token and keeps
+  it **encrypted** (`gmail_accounts`). Needs the Google web client ID + secret set in admin **Settings → API keys**.
+- Code: [web/lib/email.ts](web/lib/email.ts), [mobile/lib/email_api.dart](mobile/lib/email_api.dart),
+  [email_templates_screen.dart](mobile/lib/screens/email_templates_screen.dart).
+
+---
+
+### 3.8 Flow: Ask Nitya
+
+An AI chat about **one card**: who is this person, what does the company do, how should I approach them.
+
+```mermaid
+sequenceDiagram
+    actor U as User
+    participant App
+    participant S as Server (lib/askCard.ts)
+    participant AI as OpenAI (web search) or Gemini (Google Search)
+    participant Web as Business website
+
+    U->>App: question on a contact
+    App->>S: POST /ask {card details, chat so far, question, cardKey}
+    S->>AI: is this about this card?
+    alt off topic
+        S-->>App: fixed "I can only help with this card" reply
+    end
+    S->>Web: read home + services/about/contact pages (public addresses only)
+    S->>AI: answer using card + website text + web search
+    S->>AI: review the answer (re-ask if it fails the check)
+    S->>S: save question + answer (nitya_messages)
+    S-->>App: answer
+```
+
+- Chats are kept on the server per user and card, so they survive reinstalls and show on other phones
+  (`GET /ask?card=…`, cleared with `DELETE /ask?card=…`).
+- The website reader ([web/lib/siteText.ts](web/lib/siteText.ts)) refuses private/local addresses and parked domains.
+- Limited to 100 questions per user per hour. Each call (and web search) is logged in AI usage with its cost.
+
+---
+
+### 3.9 Flow: plans and payments
+
+```mermaid
+stateDiagram-v2
+    [*] --> Free: sign up (10 free scans)
+    Free --> NoScans: free scans used up<br/>(email: free_scans_used_up)
+    Free --> Active: buys a plan / admin gives one
+    NoScans --> Active: buys a plan / admin gives one
+    Active --> Active: buy again → days + scans added on top
+    Active --> NoScans: plan expires<br/>(emails: ending soon 7 days before, ended)
+    note right of Active
+        Plan scan limit is "fair use":
+        scanning never stops, the user
+        is only flagged in the admin panel.
+    end note
+```
+
+Buying a plan:
+
+```mermaid
+sequenceDiagram
+    actor U as User
+    participant App
+    participant S as Server
+    participant R as Razorpay
+    participant DB as PostgreSQL
+
+    U->>App: Plans → Buy
+    App->>S: POST /billing/checkout {planId}
+    S->>DB: payment row (status: created)
+    S->>R: create Payment Link (price + GST, 60 min)
+    S-->>App: link URL
+    App->>R: open in browser (UPI / card / net banking)
+    U->>R: pays
+    R->>S: redirect to /billing/return (signed)
+    S->>S: verify signature → mark paid, start plan,<br/>issue GST invoice no. (NC/26-27/0001)
+    S--)U: "Plan bought" email (+ invoice PDF if set up)
+    Note over App,S: If the user never comes back through the return page:<br/>the app's next GET /billing, or the minute worker,<br/>asks Razorpay and settles the payment.
+    App->>S: GET /billing (on return to the app)
+    S-->>App: plan active
+```
+
+- Money is stored in **paise** (₹1 = 100). Taking a scan and confirming a payment lock the user's row in a
+  transaction, so nothing is double-counted.
+- **Purchase history** (`GET /billing/history`) lists paid plans with a signed, expiring link to the GST invoice PDF.
+- Invoices need the seller's details (legal name, address, GSTIN, SAC) entered on the admin **Plans** page.
+- Admins are never charged for scans.
+
+---
+
+### 3.10 Flow: events, My card, My network
+
+**Events ("Saving to")** – the conference or expo new cards are saved under. Picked on the Scan screen or in the Chat
+(the choice is shared). Stored on the server (`/events`, `/events/current`) so the list is the same on every phone.
+Each card keeps the event it was scanned with, even if the choice changes while it's still in the queue.
+
+**My card** – the user's own digital business card:
+
+```mermaid
+flowchart LR
+    A[My card screen<br/>details kept on the phone] --> B["Link /card?d=&lt;base64 JSON&gt;<br/>+ QR code"]
+    B --> C[Someone scans the QR]
+    C --> D[Public contact page<br/>with current profile photo]
+    D --> E[Save contact → /card.vcf]
+```
+
+The details travel **inside the link**, so the server stores nothing for My card.
+
+**My network** – see other NoKard users nearby on a map (1–30 km):
+
+- Turning it on sends the phone's location (`PUT /network`), only while the app is open (on open, on resume, every
+  minute on the map). Turning it off deletes the location (`DELETE /network`).
+- Only people who are on can see others. Locations older than 24 h are hidden.
+- Tap someone to send them a note and files on WhatsApp.
+- `npm run network-sim` creates fake moving users for testing; they're marked TEST on the admin Live map.
+
+---
+
+### 3.11 Mobile file guide
+
+| File | Responsibility |
+|---|---|
+| [main.dart](mobile/lib/main.dart) | Entry point: saved session → Shell, otherwise Login. |
+| [api.dart](mobile/lib/api.dart) | Every server call, `Session` (token storage), `ServerConfig` (server URL), plan/billing models, error types (`SessionExpired`, `PaymentRequired`). |
+| [app_state.dart](mobile/lib/app_state.dart) | Shared state + the main actions: `saveCard`, `updateContact`, `deleteContact`, `syncToDrive`, `connectGoogle`, `reload`, photo cache. |
+| [scan_queue.dart](mobile/lib/scan_queue.dart) | Background scanning (3 at a time), retries, notes per card, Chat history log. Persists to app storage. |
+| [user_sheet.dart](mobile/lib/user_sheet.dart) | Google Sheets/Drive REST calls: find/create sheet and folder, append/update/delete rows, upload/download photos. |
+| [google_account.dart](mobile/lib/google_account.dart) | Google Sign-In: login ID token, Drive token, Gmail one-time code. |
+| [records.dart](mobile/lib/records.dart) | Sheet columns, `buildRecord`, `Contact` model, duplicate detection. |
+| [models.dart](mobile/lib/models.dart) | Review form fields, `ScanResult`, `Draft`, Nitya message models. |
+| [search.dart](mobile/lib/search.dart) | Instant search + AI search plan. |
+| [scheduler.dart](mobile/lib/scheduler.dart) | Scheduled follow-ups and local notifications. |
+| [email_api.dart](mobile/lib/email_api.dart) | Email templates, outbox, Clicks report, Gmail connect. |
+| [network.dart](mobile/lib/network.dart) | My network: location permission, share/stop, nearby people. |
+| [my_card.dart](mobile/lib/my_card.dart) | My card data and its link/QR encoding (must match `web/lib/card.ts`). |
+| [event_picker.dart](mobile/lib/event_picker.dart) | "Saving to" picker. |
+| [voice_note.dart](mobile/lib/voice_note.dart) | Note field with speech-to-text mic. |
+| [phone_contact.dart](mobile/lib/phone_contact.dart) | Opens the phone's New contact screen pre-filled. |
+| [whatsapp_share.dart](mobile/lib/whatsapp_share.dart) | Send note + files to a WhatsApp chat (Android native intent). |
+| [profile_photo.dart](mobile/lib/profile_photo.dart), [photo_viewer.dart](mobile/lib/photo_viewer.dart) | Profile photo picker; full-screen card photos. |
+| [theme.dart](mobile/lib/theme.dart), [ui.dart](mobile/lib/ui.dart), [validators.dart](mobile/lib/validators.dart) | Look and feel, shared widgets, form validation. |
+| `screens/` | `login`, `register`, `google_login`, `auth_layout`, `shell`, `home_tab`, `chat_tab`, `contacts_tab`, `followups_tab`, `insights_tab` (hidden), `scan_screen`, `card_scanned_screen`, `contact_screen`, `duplicate_compare_screen`, `follow_up_screen`, `nitya_screen`, `plans_screen`, `purchase_history_screen`, `my_card_screen`, `network_screen`, `email_templates_screen`, `email_report_screen`, `email_details`, `settings_screen` (server address, dev builds only). |
+
+---
+
+## 4. Server and admin panel (Next.js)
+
+One Next.js (App Router) project, Node 20.9+. Every API endpoint is a `route.ts` file; the folder path is the URL
+(`app/scan/route.ts` → `POST /scan`). All server logic is in `web/lib/`.
+
+### 4.1 How every request is handled
+
+Every route handler is wrapped in `route(...)` from [web/lib/http.ts](web/lib/http.ts):
+
+```mermaid
+flowchart TD
+    REQ[Request from app or admin panel] --> W["route() wrapper"]
+    W --> K[syncApiKeys: reload API keys from DB<br/>at most every 15 s]
+    K --> WK[make sure the email workers are running]
+    WK --> H[Route handler]
+    H --> AUTH{"requireUser / requireStaff / requireAdmin<br/>(Bearer token)"}
+    AUTH -- invalid / expired / removed --> E401[401 → app logs out]
+    AUTH -- ok --> RL{Rate limit}
+    RL -- over --> E429[429]
+    RL -- ok --> V[Validate body with zod]
+    V --> LOGIC[lib/ store or service<br/>deps.cards, deps.billing, …]
+    LOGIC --> DB[(PostgreSQL)]
+    LOGIC --> OK[JSON response]
+    H -. thrown HttpError .-> ERR["{ detail: 'message' }<br/>shown to the user as is"]
+```
+
+- `deps` (in `http.ts`) holds every store and service (users, cards, billing, email, AI…), created once per server.
+- Errors are always JSON `{ "detail": "…" }`, written so the app can show them to the user directly.
+- **API keys** (OpenAI, Gemini, Azure, Razorpay, Google web client) are managed in **admin → Settings → API keys**,
+  stored encrypted in the `settings` table. `.env` values are imported only once, the very first time.
+
+Rate limits (per user unless noted): scans 60/h (`SCANS_PER_HOUR`), drafts 120/h, AI search 200/h, Ask Nitya 100/h,
+login 10/15 min per username, sign-up 5/h per IP, My network 1500/h.
+
+### 4.2 API reference (used by the phone)
+
+| Method & path | Login | What it does |
+|---|---|---|
+| `GET /health` | – | Server is up. |
+| `POST /login` | – | Username/email + password → token, user, plan. |
+| `POST /register` | – | Create account (10 free scans) → token. |
+| `POST /auth/google` | – | Google ID token → token (logs in, links, or creates the account). |
+| `GET /me` · `PATCH /me` | ✔ | Current account and plan · change own photo / mobile number. |
+| `POST /scan` | ✔ | Photo(s) → fields + `cardId`. Charges a scan, stores the card as scanned. |
+| `GET /cards` | ✔ | Saved cards (`?drive=not_synced` for ones to sync). |
+| `POST /cards` | ✔ | Save a card (`record`, `scanId`, photos). Queues a template email. |
+| `PATCH /cards/:id` · `DELETE /cards/:id` | ✔ | Edit details / mark synced · hide the card. |
+| `GET /cards/:id/photo?side=front\|back` | ✔ | Card photo (JPEG). |
+| `POST /draft` | ✔ | AI follow-up message (WhatsApp or email). |
+| `POST /search` | ✔ | Plain-words sentence → search plan. |
+| `POST /ask` · `GET /ask?card=` · `DELETE /ask?card=` | ✔ | Ask Nitya: ask · chat history · clear. |
+| `GET /events` · `POST /events` · `PUT /events/current` | ✔ | Events list · add/use one · set the current one. |
+| `GET/PUT/DELETE /network` | ✔ | My network: nearby people · share location · turn off. |
+| `GET /billing` | ✔ | Allowance, plans on offer, pending link (and settles pending payments). |
+| `POST /billing/checkout` | ✔ | Razorpay payment link for a plan. |
+| `GET /billing/return` | – | Razorpay redirect after paying (signature checked). |
+| `GET /billing/history` · `GET /billing/invoice/:id` | ✔ / signed link | Purchase history · GST invoice PDF. |
+| `GET/POST /email/templates`, `…/templates/:id`, `…/attachments` | ✔ | User's email templates and files. |
+| `POST /email/gmail` · `DELETE /email/gmail` | ✔ | Connect / disconnect Gmail. |
+| `POST /email/send` | ✔ | Send a template to a card now. |
+| `GET /email/outbox` · `/email/outbox/:id` · `GET /email/report` | ✔ | Sent/scheduled emails · Clicks report. |
+| `GET /email/click/:id/:n` | – | Tracked button link in an email → redirect. |
+| `GET /card?d=` · `GET /card.vcf?d=` | – | Public My card page · contact file. |
+| `GET /avatar/:username` | signed link | Profile photo. |
+| `GET /app.apk` | – | Download the latest Android app. |
+| `GET /mail-image/:id` | – | Images used in system emails. |
+
+Admin-only endpoints live under `/admin/api/...` (users, cards, stats, reports, AI usage, plans, billing, API keys,
+mail accounts, templates, routing, logs, network).
+
+### 4.3 Card reading pipeline
+
+[web/lib/extract.ts](web/lib/extract.ts) picks the reader; `EXTRACTOR=azure|openai|gemini` forces one.
+
+```mermaid
+flowchart TD
+    IN[Front photo + optional back<br/>normalized: EXIF rotation, resized JPEG] --> PICK{Which reader is set up?<br/>config.cardReader}
+    PICK -- "Azure keys + OpenAI key" --> AZ
+    PICK -- "only OpenAI key" --> OA
+    PICK -- "only Gemini key" --> GE
+    PICK -- none --> ERR[Error: no card reader configured]
+
+    subgraph AZ[Azure + OpenAI  · azureExtract.ts]
+        A1[Azure Document Intelligence<br/>prebuilt-read OCR] 
+        A2[OpenAI reads the photo<br/>strict JSON schema]
+        A1 & A2 --> A3[ocrCheck.ts: fix phones / emails / website<br/>against the exact OCR text]
+    end
+    subgraph OA[OpenAI only · openaiExtract.ts]
+        O1[Photo → vision model<br/>OPENAI_MODEL, default gpt-4.1-mini]
+    end
+    subgraph GE[Gemini · geminiExtract.ts]
+        G1[Photo → Gemini models<br/>tried in order on overload]
+    end
+
+    AZ & OA & GE --> OUT[CardData fields<br/>name, designation, business, address,<br/>phones, emails, website, category, …]
+    OUT --> LOG[Each AI call logged in ai_usage<br/>tokens, pages, time, cost USD]
+```
+
+Test on one photo: `npm run extract -- path/to/card.jpg`. The startup banner says which reader is active.
+
+### 4.4 Background workers
+
+Started by [web/instrumentation.ts](web/instrumentation.ts) when the server boots (and re-checked by every request):
+
+| Worker | Every | Does |
+|---|---|---|
+| Template email worker ([lib/email.ts](web/lib/email.ts)) | 30 s | Sends users' due template emails from their Gmail (`email_outbox`). |
+| System mail worker ([lib/mailSend.ts](web/lib/mailSend.ts)) | 60 s | Sends scheduled system emails (`mail_scheduled`). |
+| ↳ date triggers ([lib/mailTriggers.ts](web/lib/mailTriggers.ts)) | 60 s | "Plan ending soon" (7 days before) and "Plan ended" emails, each sent once. |
+| ↳ payment sweep ([lib/checkout.ts](web/lib/checkout.ts)) | 10 min | Asks Razorpay about payments whose link closed; marks them paid or not. |
+
+### 4.5 System email (admin → app users)
+
+Separate from the users' own templates: these are emails **NoKard itself** sends to app users.
+
+```mermaid
+flowchart LR
+    EV[Event: sign-up, plan bought,<br/>plan given, ending soon, ended,<br/>free scans used, password reset] --> T[Newest PUBLISHED template<br/>of that category]
+    MAN[Admin presses Send<br/>General / Announcement] --> T
+    T --> R{Routing rule<br/>for the category?}
+    R -- no --> NOW[send now]
+    R -- yes --> WHEN[mailbox + when:<br/>now / delay / time of day /<br/>days before/after plan end]
+    WHEN -->|later| Q[(mail_scheduled)] -->|minute worker| NOW
+    NOW --> MB[Mailbox: rule's, else round-robin<br/>of active mail accounts, else SMTP_* in .env]
+    MB --> SEND[nodemailer: SMTP or Gmail OAuth]
+    SEND --> LOGS[(mail_logs: every attempt<br/>resend from the admin panel)]
+```
+
+No published template for a category means nothing is sent. Drafts never send.
+
+### 4.6 Admin panel
+
+Open `http://localhost:8000/admin` and log in with the admin account (`npm run seed`). **Any app user** (staff
+included) can also log in here, and sees only **their own** Dashboard, Cards and AI usage: the APIs limit the data to
+the caller (`requirePanel` + `mineOnly` in `lib/http.ts`). Only admins see everyone's data and the other pages.
+
+The login has the same choices as the app: username or email + password (with show/hide), or **Continue with Google** (`POST /auth/google`
+with `panel: true`). From the panel, Google only logs in an existing account, found by its linked Google account or by
+email, and never creates one (people sign up in the app). The button uses the Google web client ID from **Settings → API keys** (or
+`GOOGLE_CLIENT_ID`), and needs the panel's address (e.g. `https://scanner.sourcecube.io`, `http://localhost:8000`)
+under **Authorized JavaScript origins** for that client in Google Cloud Console.
+
+| Page | Who | What |
+|---|---|---|
+| **Dashboard** `/admin` | everyone (non-admins: own data) | Users, active users, scans, failed scans, drafts, per-day and per-user activity for a date range; CSV export. |
+| **Users** | admin | Add, rename, reset password, give a plan, make staff, remove (soft) / restore; user detail page. |
+| **Cards** | everyone (non-admins: own cards) | Every user's cards with search, filters, photos (full screen). |
+| **Reports** | admin | Numbers by day/week/month vs the previous period: sign-ups, scans, cards, payments, AI cost, emails. |
+| **AI usage** | everyone (non-admins: own calls) | Every AI call: who, what for, model, tokens, time, estimated cost. |
+| **Live map** | admin | Everyone with My network on. |
+| **Email** → Templates, Mail accounts, Routing, Logs | admin | System email (see §4.5). Templates are built from blocks with `{{variables}}` and a live preview. |
+| **Plans** | admin | Create plans (price, GST, days, scan limit, features), free scans count, seller details for GST invoices. |
+| **Settings** | admin | API keys (OpenAI, Gemini, Azure, Razorpay, Google web client + secret) and other global settings. |
+
+### 4.7 Database
+
+PostgreSQL at `DATABASE_URL`. Tables are created on first connect; changes are added at the **end** of `MIGRATIONS` in
+[web/lib/db.ts](web/lib/db.ts) and applied once on the next start (never edit one that already ran).
+
+```mermaid
+erDiagram
+    users ||--o| accounts : "allowance & plan"
+    users ||--o{ payments : buys
+    users ||--o{ cards : saves
+    users ||--o{ events : "Saving to"
+    users ||--o| network : "My network"
+    users ||--o| user_photos : has
+    users ||--o{ email_templates : owns
+    users ||--o| gmail_accounts : "Gmail link"
+    users ||--o{ nitya_messages : "Ask Nitya"
+    users ||--o{ ai_usage : "AI calls"
+    users ||--o{ usage_days : "daily counts"
+    plans ||--o{ payments : "plan bought"
+    email_templates ||--o{ email_attachments : files
+    email_templates ||--o{ email_outbox : "emails sent"
+    email_outbox ||--o{ email_clicks : clicks
+    mail_templates ||--o{ mail_logs : "system emails"
+    mail_accounts ||--o{ mail_logs : "sent from"
+```
+
+| Group | Tables |
+|---|---|
+| Accounts | `users` (scrypt hash, admin/staff flags, Google id, soft delete), `user_photos`, `usage_users`, `usage_days` |
+| Cards | `cards` (record JSON + photos, `drive` synced/not_synced, `saved_at`, `deleted_at`), `events`, `network`, `nitya_messages` |
+| Billing | `plans`, `accounts`, `payments` (paise, GST, invoice no.), `invoice_counters`, `settings` |
+| User emails | `email_templates`, `email_attachments`, `gmail_accounts`, `email_outbox`, `email_clicks` |
+| System emails | `mail_accounts`, `mail_templates`, `mail_template_files`, `mail_images`, `mail_routing_rules`, `mail_scheduled`, `mail_logs`, `mail_triggers` |
+| Cost | `ai_usage` |
+
+Back up regularly (it holds payment data): `pg_dump "$DATABASE_URL" > nocard-$(date +%F).sql`
+
+### 4.8 Server file guide
+
+| Area | Files in `web/lib/` |
+|---|---|
+| Plumbing | `http.ts` (deps, `route()`, auth, rate limits), `config.ts` (env), `db.ts` (pool + migrations), `session.ts` (tokens), `secrets.ts` (encrypted API keys), `banner.ts` (startup message) |
+| Users | `users.ts`, `profile.ts` (photo, validation), `googleAuth.ts` (Google ID token check), `stats.ts` (usage counts) |
+| Cards | `cards.ts` (store), `cardRecord.ts` (fields → sheet row), `imaging.ts` (sharp), `schema.ts` (CardData) |
+| AI | `extract.ts`, `extractCommon.ts`, `azureExtract.ts`, `openaiExtract.ts`, `geminiExtract.ts`, `ocrCheck.ts`, `draft.ts`, `search.ts`, `askCard.ts`, `siteText.ts`, `nityaChats.ts`, `aiUsage.ts` |
+| Billing | `billing.ts` (plans, allowance, payments), `checkout.ts`, `razorpay.ts`, `invoice.ts`, `invoicePdf.ts`, `planInput.ts` |
+| User emails | `email.ts`, `emailInput.ts` |
+| System emails | `mailShared.ts` (categories, variables, rendering), `mailTemplates.ts`, `mailAccounts.ts`, `mailSend.ts`, `mailProvider.ts`, `mailTriggers.ts`, `mailInput.ts`, `mailLogQuery.ts` |
+| Other | `events.ts`, `eventInput.ts`, `network.ts`, `networkInput.ts`, `card.ts` (My card page/vCard), `reports.ts` |
+
+Scripts (`web/scripts/`, run with `npm run <name>`): `seed` (admin account), `users` (add/reset/remove/list),
+`extract` (test card reading), `online` (server + Cloudflare tunnel), `network-sim` (fake My network users),
+`db:import` (old JSON files → PostgreSQL).
+
+---
+
+## 5. Setup and running
+
+### 5.1 Server
 
 ```bash
 cd web
 npm install
-cp .env.example .env        # fill in SESSION_SECRET, and the AZURE_* settings or GEMINI_API_KEY
-npm run build               # after any code change
-npm start                   # production server on port 8000 (or: npm run dev while developing)
+cp .env.example .env        # set DATABASE_URL, SESSION_SECRET, GOOGLE_CLIENT_ID, ADMIN_USERNAME/PASSWORD
+npm run seed                # creates the admin account (safe to re-run; --reset-password to reset it)
+npm run dev                 # development, port 8000
+# or: npm run build && npm start
 ```
 
-The paths the phone app uses (`/login`, `/me`, `/scan`, `/draft`, `/card`, `/app.apk`, `/health`) are unchanged.
+Then open `http://localhost:8000/admin`, log in, and add the AI and Razorpay keys under **Settings → API keys**.
 
-**Public address:** none during development: the server runs locally and the phone reaches it over USB or the same Wi-Fi (see *Running on a phone over USB*). `PUBLIC_URL` in `.env` is left empty. For going live: Tailscale Funnel (`https://card-scanner.tail3994d8.ts.net`, needs Tailscale installed and `tailscale funnel --bg 8000`) and set `PUBLIC_URL` to it. Alternatively, `npm run online` starts the server plus a Cloudflare tunnel: a temporary trycloudflare.com address, or a fixed one with `CLOUDFLARE_TUNNEL_TOKEN` + `PUBLIC_URL`.
+**Card reader priority:** Azure (`AZURE_DOCINTEL_ENDPOINT` + `AZURE_DOCINTEL_KEY` + OpenAI key) → OpenAI alone →
+Gemini. Drafts and Ask Nitya use OpenAI (or Gemini when that's the reader).
 
-**On this computer** the server runs as a background service (`~/.config/systemd/user/card-scanner.service`, runs `next start -p 8000`). After changing code: `npm run build && systemctl --user restart card-scanner`.
-
-### Admin panel
-
-Open `http://localhost:8000/admin` (from another computer on the Wi-Fi: `http://192.168.1.60:8000/admin`) and log in with the **admin** account. The sidebar has two pages:
-
-- **Dashboard** (`/admin`): pick a date range (today, last 7 / 14 / 30 / 90 days, or a custom range up to 120 days back; it's kept in the address, e.g. `/admin?range=30d`). It shows app users, active users, scans and scans that couldn't be read, AI drafts, the busiest day, scans per day, per-user activity, and server status. **Export CSV** downloads the daily totals or the per-user activity for the chosen range (opens in Excel or Google Sheets). The server keeps **counts only** (in PostgreSQL); card details never leave each user's Google Sheet.
-- **Users** (`/admin/users`), where you can:
-- add a user (the password is generated and shown once, or set your own)
-- reset a password (this signs that user out on every phone)
-- rename a user
-- remove a user (they're signed out immediately)
-
-- **Email** (`/admin/email`, admins only): the emails NoKard itself sends to app users. These are separate from the templates users make in the app, which go from their own Gmail.
-  - **Templates:** built from blocks (text, image, buttons, divider, space), with `{{variables}}` and a live preview. Categories marked ⚡ go out on their own: welcome, plan bought (can attach the GST invoice), plan given, plan ending soon (7 days before), plan ended, free scans used up, and password reset. Each of those uses the newest *published* template of its category; drafts never send. General and Announcement templates are sent by hand (**Send**, to chosen users).
-  - **Mail accounts:** SMTP mailboxes, or Gmail connected with **Connect Google Account**. That uses the Google web client from Settings → API keys; add `<PUBLIC_URL>/admin/api/mail-accounts/oauth/google/callback` to its Authorized redirect URIs. Active mailboxes take turns sending. With none active, `SMTP_HOST`… in `.env` is used.
-  - **Routing:** optional rules per category: which mailbox sends it, and when (right away, after a delay, at a time of day, or days before or after the plan's end date). Later sends wait in a queue that is checked every minute.
-  - **Logs:** every attempt, with filters and CSV export. A failed email can be viewed and sent again.
-
-Users created here are app users. The only admin is the panel login made by the seeder: set `ADMIN_USERNAME` and `ADMIN_PASSWORD` in `web/.env`, then run:
+**On this computer** the server runs as a user service (`~/.config/systemd/user/card-scanner.service`, `next start -p 8000`):
 
 ```bash
-npm run seed                      # creates the admin (safe to re-run)
-npm run seed -- --reset-password  # sets the admin's password back to ADMIN_PASSWORD
+npm run build && systemctl --user restart card-scanner   # after code or .env changes
+systemctl --user status card-scanner                     # is it running?
+journalctl --user -u card-scanner -f                     # live log (scans, errors)
 ```
 
-App users can also be added on the computer: `npm run users -- add <username> --password "their-password"`. Leave out `--password` to get a generated one.
+**Public address:** during development none is needed (the phone reaches the PC over USB or Wi-Fi). Production runs
+at the address in `release-server-url.txt` (`https://scanner.sourcecube.io`); set `PUBLIC_URL` to it. Alternatives:
+Tailscale Funnel, or `npm run online` (Cloudflare tunnel).
 
-### Managing users
+**Managing users from the terminal:**
 
 ```bash
-npm run users -- add asha --name "Asha Patel"   # prints a generated password. Give it to the user.
+npm run users -- add asha --name "Asha Patel"    # prints a generated password
 npm run users -- reset-password asha             # add --password "…" to choose it
-npm run users -- remove asha                    # locks them out immediately
+npm run users -- remove asha
 npm run users -- list
 ```
 
-Passwords are stored only as scrypt hashes, in PostgreSQL (see *Data*). A login lasts 30 days. Each user can do 60 scans per hour (`SCANS_PER_HOUR`).
+### 5.2 Google Cloud setup (one time)
 
-## 2. Google sign-in setup (one-time, Google Cloud Console)
+Project `saas-workshop-493407`:
 
-Use project `saas-workshop-493407`:
+1. **APIs & Services → Library:** enable **Google Sheets API**, **Google Drive API** (and **Gmail API** for template emails).
+2. **Google Auth Platform → Data access:** add `https://www.googleapis.com/auth/drive.file` (and `gmail.send`).
+3. **Clients → Create → Web application** ("Card Scanner web"): put its Client ID in
+   `mobile/google-web-client-id.txt` and `GOOGLE_CLIENT_ID` in `web/.env`. Put the ID and its secret in admin
+   **Settings → API keys** (needed for Gmail). Add `<PUBLIC_URL>/admin/api/mail-accounts/oauth/google/callback` to
+   its Authorized redirect URIs (for admin mail accounts).
+4. **Clients → Create → Android:** package `com.cardscanner.card_scanner`, SHA-1 of the release key
+   `30:60:26:D5:FC:38:77:2F:29:A6:79:A7:F0:49:F1:A5:94:CF:42:67`.
+5. **Audience:** while in *Testing* only listed test users (max 100) can connect. **Publish app** to allow anyone.
 
-1. **APIs & Services → Library:** enable **Google Sheets API** and **Google Drive API**.
-2. **Google Auth Platform → Data access:** add the scope `https://www.googleapis.com/auth/drive.file`.
-3. **Google Auth Platform → Clients → Create client → Web application:**
-   - Name it "Card Scanner web".
-   - Copy its **Client ID** into `mobile/google-web-client-id.txt`. This is an ID, not a secret.
-4. **Google Auth Platform → Clients → Create client → Android:**
-   - Package name: `com.cardscanner.card_scanner`
-   - SHA-1: the release key's fingerprint, `30:60:26:D5:FC:38:77:2F:29:A6:79:A7:F0:49:F1:A5:94:CF:42:67`
-5. **Google Auth Platform → Audience.** While the app is in **Testing**, only the Google accounts listed under **Test users** (up to 100) can connect their Drive, so add each user's Google email there. To allow any Google account, click **Publish app**. With only `drive.file`, publishing needs no Google review.
+### 5.3 Running the app on a phone (USB, hot reload)
 
-## 3. Deploy to Google Cloud Run (permanent address)
-
-> **Out of date:** this still uploads `users.json`, but the server now keeps its data in PostgreSQL. Before deploying to Cloud Run, set up a hosted PostgreSQL (e.g. Cloud SQL) and pass its `DATABASE_URL` to the service.
-
-One-time setup:
-1. Link a billing account to the project. The free tier covers normal use.
-2. Run `~/development/google-cloud-sdk/bin/gcloud auth login`.
-
-Then:
-```bash
-cd web
-npm run users -- add <first-user>
-./deploy.sh
-```
-The keys and the user list go into Google Secret Manager; the code upload never includes them. The service address is saved to `release-server-url.txt`. For later user changes, run `npm run users -- push`; no redeploy is needed.
-
-## 4. Build the release app
+1. Phone: enable Developer options → **USB debugging**, plug in (File transfer mode), tap **Allow**.
+2. Start the server (`cd web && npm run dev`), then:
 
 ```bash
-cd mobile
-./build_release.sh
-```
-This creates `release/card-scanner.apk`, with the server address and Google client built in, and no settings to enter. Send the file to users (WhatsApp, Drive, USB).
-
-To test against a local server instead, run `BACKEND_URL=http://<this-pc-ip>:8000 ./build_release.sh`.
-
-**Signing key:** the build is signed with `mobile/android/upload-keystore.jks` and `key.properties`. **Back them up.** Updates only install over the existing app when they're signed with the same key, and Google sign-in is registered to this key's SHA-1.
-
-## Using the app
-
-1. Log in with your username and password.
-2. Tap **Connect Google Drive** and choose your Google account. This is needed once.
-3. Tap the blue **scan** button in the middle of the bottom bar.
-   - Pick the event under **Saving to** if you're at one.
-   - Turn on **Front + back** for two-sided cards.
-   - Take the photo, or choose one from the gallery.
-4. On **Card scanned**, tap any quick tags and add a note by typing or with the mic. Then tap **Scan next**, or **Save & follow up** to open an AI-drafted WhatsApp or email message.
-5. Use the tabs:
-   - **Home:** today's priorities.
-   - **Contacts:** search and filter by Hot leads, Follow-up due or a tag.
-   - **Follow-ups:** everyone not yet followed up.
-   - **Insights:** this week's hot leads, follow-ups and suggested next actions.
-
-   Tap a contact to call them, message them, change their status or tags, or edit the note. The account menu (tap your initials on Home) has **My plan**, **Purchase history**, **My card**, **Open my Google Sheet**, **Disconnect Google** and **Log out**.
-
-## Data (PostgreSQL)
-
-Users, plans, payments, each user's scan allowance and the dashboard's usage counts are in PostgreSQL, at `DATABASE_URL` in `web/.env` (e.g. `postgres://postgres:password@localhost:5432/no-card`). Scanned cards are **not** stored on the server: they go to each user's own Google Sheet.
-
-- **Tables are created automatically** the first time the server (or a script) connects. Later schema changes go at the end of `MIGRATIONS` in `web/lib/db.ts` and apply on the next start.
-- **Tables:** `users`, `plans`, `accounts` (free scans used + current plan), `payments`, `settings`, `usage_users`, `usage_days`. Money is in paise (₹1 = 100).
-- **Moving from the old JSON files:** `npm run db:import` copies `users.json`, `billing.json` and `stats.json` into the database. It's safe to run again (it never overwrites rows already there).
-- **Back up** regularly, since this is payment data: `pg_dump "$DATABASE_URL" > nocard-$(date +%F).sql`
-
-## Development
-
-```bash
-cd web && npm run typecheck        # there are no automated tests: test each feature by hand on the web and the phone
-cd mobile && flutter analyze
+cd mobile && ./dev.sh             # debug build, hot reload on save (r reload, R restart, q quit)
+cd mobile && ./dev.sh --release   # real release build over USB
+cd mobile && ./dev.sh --wifi      # use the PC's Wi-Fi address instead of the USB cable
+BACKEND_URL=https://… ./dev.sh    # any other server
 ```
 
-### Running on a phone over USB (no APK to download)
+By default the phone reaches the PC through the cable (`adb reverse`). `dev.sh` builds are signed with the release
+key, so Google sign-in works and they install over the released app.
 
-1. On the phone: **Settings → About phone → Version**, tap **Build number** 7 times. Then **Additional settings → Developer options → USB debugging** on. (realme/OPPO: also turn on **Disable permission monitoring** if installs fail.)
-2. Plug it in with USB mode **File transfer**, unlock it and tap **Allow** on the USB debugging prompt (tick **Always allow from this computer**).
-3. Start the server (`cd web && npm run dev`), then:
-
-```bash
-cd mobile && ./dev.sh             # installs and opens the app; r = hot reload, R = restart, q = quit
-cd mobile && ./dev.sh --release   # the real release build, installed over USB
-cd mobile && ./dev.sh --wifi      # talks to the server over Wi-Fi, so it keeps working unplugged
-```
-
-By default the app reaches this computer's server through the USB cable (`adb reverse`), so it needs no Wi-Fi or tunnel, but only connects while plugged in. With `--wifi` it uses this computer's Wi-Fi address instead (phone on the same Wi-Fi; rebuild if the address changes). To point it elsewhere: `BACKEND_URL=https://… ./dev.sh`.
-
-Builds from `dev.sh` are signed with the release key, so Google sign-in works and they install over the app from `build_release.sh` (data is kept).
-
-Flutter, Java 21, cloudflared and the Google Cloud CLI are installed in `~/development`. To use them in new terminals, add this to `~/.bashrc`:
+Tools live in `~/development`. Add to `~/.bashrc`:
 
 ```bash
 export PATH="$HOME/development/flutter/bin:$HOME/development/jdk-21/bin:$HOME/development/google-cloud-sdk/bin:$PATH"
@@ -195,27 +825,41 @@ export JAVA_HOME="$HOME/development/jdk-21"
 export ANDROID_HOME="$HOME/Android/Sdk"
 ```
 
-### Card reading (Azure, OpenAI or Gemini)
+---
 
-The server picks the first one that is set up (`EXTRACTOR=azure`, `EXTRACTOR=openai` or `EXTRACTOR=gemini` forces one):
-1. **Azure Document Intelligence + OpenAI:** `AZURE_DOCINTEL_ENDPOINT`, `AZURE_DOCINTEL_KEY` and `OPENAI_API_KEY`. Document Intelligence (`prebuilt-read`) reads the text, then OpenAI sorts it into the fields.
-2. **OpenAI alone:** `OPENAI_API_KEY` (a normal key from platform.openai.com). The photo goes straight to `OPENAI_MODEL` (default `gpt-4.1-mini`), with no separate OCR.
-3. **Google Gemini:** `GEMINI_API_KEY`.
+## 6. Building and releasing the app
 
-Follow-up drafts are written by OpenAI (or Gemini when that's the reader). The startup message says which reader is in use.
+```bash
+cd mobile
+BACKEND_URL=https://scanner.sourcecube.io ./build_release.sh   # production build
+BACKEND_URL=http://<this-pc-ip>:8000 ./build_release.sh        # test build against a local server
+```
 
-To test on one photo: `npm run extract -- path/to/card.jpg`.
+This writes `release/card-scanner.apk` with the server address and Google client ID built in (no settings for users
+to enter). The server offers it at `/app.apk`; staff get a share link for it in the app's account menu.
 
+Without `BACKEND_URL` the script uses `PUBLIC_URL` from `web/.env`, then the Cloud Run address.
 
-systemctl --user restart card-scanner    # after changing web/.env (e.g. adding the Azure keys) or the code
-systemctl --user stop card-scanner       # stop it
-systemctl --user start card-scanner      # start it again
-systemctl --user status card-scanner     # is it running?
-journalctl --user -u card-scanner -f     # watch its log (scans, errors); Ctrl+C to exit
+> **Signing key:** `mobile/android/upload-keystore.jks` + `key.properties` (not in git). **Back them up.** Updates
+> only install over the existing app with the same key, and Google sign-in is registered to its SHA-1.
 
-npm run build && systemctl --user restart card-scanner
-npm run dev
+**Cloud Run** (`web/Dockerfile`, `web/deploy.sh`) is an alternative host. Note: the deploy script predates
+PostgreSQL; set up a hosted database (e.g. Cloud SQL) and pass its `DATABASE_URL` before using it.
 
+---
 
+## 7. Development rules
 
-BACKEND_URL=https://scanner.sourcecube.io ./build_release.sh
+- **No automated tests.** Every feature is tested by hand on the web and on the phone. Before committing:
+
+  ```bash
+  cd web && npm run typecheck
+  cd mobile && flutter analyze
+  ```
+
+- **Database changes:** add a new entry at the end of `MIGRATIONS` in `web/lib/db.ts`. Never edit one that has run.
+- **Sheet columns:** the app ([records.dart](mobile/lib/records.dart)) and server
+  ([cardRecord.ts](web/lib/cardRecord.ts)) build the same row; change both together.
+- **My card link format:** [my_card.dart](mobile/lib/my_card.dart) and [card.ts](web/lib/card.ts) must match.
+- **Errors:** throw `HttpError(status, "message for the user")` in routes; the app shows `detail` as is.
+- **Email categories** (`web/lib/mailShared.ts`): only add new values at the end; never remove one in use.

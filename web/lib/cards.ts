@@ -194,8 +194,8 @@ export class CardStore {
     return r ? { ...toCard(r), username: r.username, name: r.name ?? null } : undefined;
   }
 
-  /** Admin: totals over all users. */
-  async summary(): Promise<{ saved: number; scanned: number; removed: number; notSynced: number; users: number; today: number }> {
+  /** Admin: totals over all users, or one user's (by username: the web panel for a non-admin). */
+  async summary(username?: string): Promise<{ saved: number; scanned: number; removed: number; notSynced: number; users: number; today: number }> {
     const [r] = await this.db.query(
       `select count(*) filter (where saved_at is not null and deleted_at is null)::int as saved,
          count(*) filter (where saved_at is null and deleted_at is null)::int as scanned,
@@ -203,7 +203,8 @@ export class CardStore {
          count(*) filter (where saved_at is not null and deleted_at is null and drive = 'not_synced')::int as not_synced,
          count(distinct user_id)::int as users,
          count(*) filter (where created >= now() - interval '24 hours')::int as today
-       from cards`,
+       from cards ${username ? "where user_id = (select id from users where username = $1)" : ""}`,
+      username ? [username] : [],
     );
     return { saved: r.saved, scanned: r.scanned, removed: r.removed, notSynced: r.not_synced, users: r.users, today: r.today };
   }

@@ -1,13 +1,23 @@
 "use client";
 
 /**
- * The admin panel frame: login screen until an admin or staff member is signed in, then a sidebar (Dashboard, Users,
+ * The panel frame: login screen until someone is signed in, then a sidebar (Dashboard, Users,
  * Cards, AI usage, Live map, Email, Plans, Settings) beside the current page. Staff don't get Live map, Email, Plans or
  * Settings (payments, API keys).
  */
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { type CSSProperties, type FormEvent, type KeyboardEvent, type PointerEvent, type ReactNode, useCallback, useEffect, useState } from "react";
+import {
+  type CSSProperties,
+  type FormEvent,
+  type KeyboardEvent,
+  type PointerEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { AdminCtx, Expired, type Me, api, readToken, saveToken, useAdmin } from "./client";
 import mark from "./nokard-mark.svg";
 
@@ -34,7 +44,7 @@ type NavGroup = { label: string; icon: string; adminOnly?: boolean; base: string
 
 const NAV: (NavLink | NavGroup)[] = [
   { href: "/admin", label: "Dashboard", icon: ICONS.dashboard, exact: true },
-  { href: "/admin/users", label: "Users", icon: ICONS.users },
+  { href: "/admin/users", label: "Users", icon: ICONS.users, adminOnly: true },
   { href: "/admin/cards", label: "Cards", icon: ICONS.cards },
   { href: "/admin/reports", label: "Reports", icon: ICONS.reports, adminOnly: true },
   { href: "/admin/ai", label: "AI usage", icon: ICONS.ai },
@@ -214,8 +224,7 @@ export default function AdminShell({ children }: { children: ReactNode }) {
       if (!readToken()) return setChecking(false);
       try {
         const m = await api<Me>("GET", "/me");
-        if (m.admin || m.staff) setMe(m);
-        else logout("This account doesn't have access to the admin panel.");
+        setMe(m);
       } catch (e) {
         logout(e instanceof Expired ? e.message : undefined);
       } finally {
@@ -252,7 +261,7 @@ export default function AdminShell({ children }: { children: ReactNode }) {
           <div className="sidebar-foot">
             <span>
               {me.name || me.username}
-              {!me.admin && <span className="badge staff">STAFF</span>}
+              {!me.admin && <span className="badge staff">{me.staff ? "STAFF" : "USER"}</span>}
             </span>
             <button className="link" onClick={() => logout()}>
               Log out
@@ -266,22 +275,110 @@ export default function AdminShell({ children }: { children: ReactNode }) {
   );
 }
 
+/** The bits of Google Identity Services ("Sign in with Google") the login uses. */
+type GoogleId = {
+  initialize(o: { client_id: string; callback: (r: { credential?: string }) => void; ux_mode?: "popup"; auto_select?: boolean }): void;
+  renderButton(el: HTMLElement, o: Record<string, unknown>): void;
+};
+declare global {
+  interface Window {
+    google?: { accounts?: { id?: GoogleId } };
+  }
+}
+
+const GSI_SRC = "https://accounts.google.com/gsi/client";
+
+/** Loads Google's sign-in script once. */
+function loadGsi(): Promise<GoogleId> {
+  return new Promise((resolve, reject) => {
+    const ready = () => (window.google?.accounts?.id ? resolve(window.google.accounts.id) : reject(new Error("Google sign-in didn't load.")));
+    if (window.google?.accounts?.id) return ready();
+    let el = document.querySelector<HTMLScriptElement>(`script[src="${GSI_SRC}"]`);
+    if (!el) {
+      el = document.createElement("script");
+      el.src = GSI_SRC;
+      el.async = true;
+      document.head.appendChild(el);
+    }
+    el.addEventListener("load", ready, { once: true });
+    el.addEventListener("error", () => reject(new Error("Couldn't reach Google. Check the connection.")), { once: true });
+  });
+}
+
+const EYE_ICONS = {
+  show: "M1 12s4-8 11-8 11 8 11 8-4 8-11 8S1 12 1 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
+  hide: "M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19M14.12 14.12a3 3 0 1 1-4.24-4.24M1 1l22 22",
+};
+
+
+/**
+ * The login: username or email + password (with show/hide), or "Continue with Google", the same choices as the app.
+ * Admins see everyone's data; everyone else only their own.
+ */
 function Login({ error, onLogin, onError }: { error: string | null; onLogin: (m: Me) => void; onError: (e: string | null) => void }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [google, setGoogle] = useState<"loading" | "ready" | "busy" | "off">("loading");
+  const googleBox = useRef<HTMLDivElement>(null);
+
+  const finish = useCallback(
+    (r: { token: string; user: Me }) => {
+      saveToken(r.token);
+      onError(null);
+      onLogin(r.user);
+    },
+    [onError, onLogin],
+  );
+
+  // Google's button: shown only when the server has a Google web client ID.
+  useEffect(() => {
+    let gone = false;
+    (async () => {
+      try {
+        const { clientId } = await api<{ clientId: string | null }>("GET", "/auth/google");
+        if (!clientId) return setGoogle("off");
+        const gsi = await loadGsi();
+        if (gone || !googleBox.current) return;
+        gsi.initialize({
+          client_id: clientId,
+          ux_mode: "popup",
+          auto_select: false,
+          callback: async ({ credential }) => {
+            if (!credential) return onError("Google sign-in was cancelled.");
+            setGoogle("busy");
+            onError(null);
+            try {
+              finish(await api<{ token: string; user: Me }>("POST", "/auth/google", { idToken: credential, panel: true }));
+            } catch (err) {
+              onError((err as Error).message);
+            } finally {
+              setGoogle("ready");
+            }
+          },
+        });
+        const width = Math.min(400, Math.max(220, Math.round(googleBox.current.getBoundingClientRect().width)));
+        gsi.renderButton(googleBox.current, { theme: "outline", size: "large", shape: "rectangular", text: "continue_with", logo_alignment: "center", width });
+        setGoogle("ready");
+      } catch {
+        if (!gone) setGoogle("off");
+      }
+    })();
+    return () => {
+      gone = true;
+    };
+  }, [finish, onError]);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
+    if (!username.trim() || !password) return onError("Enter your username (or email) and password.");
     setBusy(true);
+    onError(null);
     try {
       const r = await api<{ token: string; user: Me }>("POST", "/login", { username, password });
-      if (!r.user.admin && !r.user.staff)
-        return onError("This account doesn't have access to the admin panel. Ask an admin to make it staff.");
-      saveToken(r.token);
       setPassword("");
-      onError(null);
-      onLogin(r.user);
+      finish(r);
     } catch (err) {
       onError((err as Error).message);
     } finally {
@@ -291,29 +388,59 @@ function Login({ error, onLogin, onError }: { error: string | null; onLogin: (m:
 
   return (
     <section className="card narrow">
-      <h1>Admin login</h1>
-      <p className="muted">Use an admin or staff username and password.</p>
-      <form onSubmit={submit} autoComplete="on">
+      <h1>Log in</h1>
+      <p className="muted">Log in with your NoKard account.</p>
+      <form onSubmit={submit} autoComplete="on" noValidate>
         <label>
-          Username
-          <input name="username" autoComplete="username" required autoFocus value={username} onChange={(e) => setUsername(e.target.value)} />
+          Username or email
+          <input
+            name="username"
+            autoComplete="username"
+            autoCapitalize="none"
+            spellCheck={false}
+            autoFocus
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+          />
         </label>
         <label>
           Password
-          <input
-            name="password"
-            type="password"
-            autoComplete="current-password"
-            required
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />
+          <span className="pw-field">
+            <input
+              name="password"
+              type={showPassword ? "text" : "password"}
+              autoComplete="current-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+            <button
+              type="button"
+              className="pw-eye"
+              title={showPassword ? "Hide password" : "Show password"}
+              aria-label={showPassword ? "Hide password" : "Show password"}
+              onClick={() => setShowPassword((v) => !v)}
+            >
+              <svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d={showPassword ? EYE_ICONS.hide : EYE_ICONS.show} />
+              </svg>
+            </button>
+          </span>
         </label>
         {error && <p className="error">{error}</p>}
-        <button className="primary" type="submit" disabled={busy}>
-          Log in
+        <button className="primary login-submit" type="submit" disabled={busy || google === "busy"}>
+          {busy ? "Logging in…" : "Log in"}
         </button>
       </form>
+
+      {google !== "off" && (
+        <>
+          <div className="login-or"><span>or</span></div>
+          <div className="login-google">
+            <div ref={googleBox} className="login-google-btn" hidden={google === "busy"} />
+            {google === "busy" && <p className="muted">Signing in with Google…</p>}
+          </div>
+        </>
+      )}
     </section>
   );
 }
@@ -325,7 +452,7 @@ export function AdminOnly({ children }: { children: ReactNode }) {
   return (
     <section className="card narrow">
       <h1>Admins only</h1>
-      <p className="muted">Reports, plans, payments, email and settings can only be opened by an admin.</p>
+      <p className="muted">Users, reports, plans, payments, email and settings can only be opened by an admin.</p>
     </section>
   );
 }

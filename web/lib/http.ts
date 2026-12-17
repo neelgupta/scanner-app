@@ -194,11 +194,17 @@ export async function requireAdmin(req: Request): Promise<UserRecord> {
   return user;
 }
 
-/** An admin or a staff member: for looking around the admin panel (and the few changes staff may make). */
-export async function requireStaff(req: Request): Promise<UserRecord> {
-  const user = await requireUser(req);
-  if (!user.admin && !user.staff) throw new HttpError(403, "Only admins and staff can do this.");
-  return user;
+/**
+ * Anyone signed in, for the web panel's Dashboard, Cards and AI usage. Admins see everyone's data; everyone else
+ * (staff and app users) only their own: see mineOnly.
+ */
+export async function requirePanel(req: Request): Promise<UserRecord> {
+  return requireUser(req);
+}
+
+/** For a non-admin, the user the panel's data is limited to; undefined for an admin (everyone's). */
+export function mineOnly(me: UserRecord): UserRecord | undefined {
+  return me.admin ? undefined : me;
 }
 
 /** Staff may only change regular app users; admins may change anyone. */

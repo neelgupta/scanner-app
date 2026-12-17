@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { cardReader, config } from "@/lib/config";
-import { deps, json, requireStaff, route } from "@/lib/http";
+import { deps, json, mineOnly, requirePanel, route } from "@/lib/http";
 import { dayKey } from "@/lib/stats";
 
 export const dynamic = "force-dynamic";
@@ -22,13 +22,14 @@ function datesBetween(from: string, to: string): string[] {
 
 /**
  * Everything the dashboard shows for a date range (?from=YYYY-MM-DD&to=YYYY-MM-DD, default the last 14 days):
- * totals, one entry per day, per-user activity and server status.
+ * totals, one entry per day, per-user activity and server status. A non-admin gets only their own numbers.
  */
 export const GET = route(async (req) => {
-  await requireStaff(req);
+  const me = await requirePanel(req);
+  const only = mineOnly(me);
   const [stats, allUsers] = await Promise.all([deps.stats.snapshot(), deps.users.list()]);
   // Removed users still count in the history (scans per day, activity), just not as current app users.
-  const appUsers = allUsers.filter((u) => !u.admin);
+  const appUsers = allUsers.filter((u) => (only ? u.username === only.username : !u.admin));
   const activeAppUsers = appUsers.filter((u) => !u.removedAt);
   const now = new Date();
   const today = dayKey(now);
@@ -41,7 +42,7 @@ export const GET = route(async (req) => {
   if (from < earliest) from = earliest;
   if (from > to) from = to;
   const dates = datesBetween(from, to);
-  const ai = await deps.aiUsage.total(from, to);
+  const ai = await deps.aiUsage.total(from, to, only?.id);
   const inRange = new Set(dates);
 
   const days = dates.map((date) => {

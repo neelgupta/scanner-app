@@ -1,12 +1,23 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import { GoogleAuthError, verifyGoogleIdToken } from "@/lib/googleAuth";
+import { GoogleAuthError, googleClientIds, verifyGoogleIdToken } from "@/lib/googleAuth";
+import { config } from "@/lib/config";
 import { HttpError, clientIp, deps, json, limits, publicOrigin, readJson, route } from "@/lib/http";
 import { avatarUrl, toAvatar } from "@/lib/profile";
 import { createSession } from "@/lib/session";
 import type { UserRecord } from "@/lib/users";
 
-const GoogleIn = z.object({ idToken: z.string().min(20).max(5000) });
+const GoogleIn = z.object({
+  idToken: z.string().min(20).max(5000),
+  /** From the web panel's login: only existing accounts get in; none is ever created. */
+  panel: z.boolean().optional(),
+});
+
+/** The web client ID for the admin panel's "Sign in with Google" button (public, like any OAuth client ID). */
+export const GET = route(async () => {
+  const clientId = config.google.webClientId || googleClientIds()[0] || null;
+  return json({ clientId });
+});
 
 /** Google's profile photo, as ours (256 × 256); null if it can't be fetched. "=s96-c" → "=s512-c" for a sharper one. */
 async function googlePhoto(url: string): Promise<Buffer | null> {
@@ -25,6 +36,7 @@ async function googlePhoto(url: string): Promise<Buffer | null> {
  * - a user has the same (verified) email → link Google to that account and log in;
  * - otherwise → create the account (name, email and photo from Google, a username from the email), with the free
  *   scans. The mobile number is still missing then, so the answer says so (needsPhone) and the app asks for it.
+ * From the web panel (panel: true) only existing accounts get in; none is ever created.
  */
 export const POST = route(async (req) => {
   if (!deps.sessionSecret) throw new HttpError(500, "SESSION_SECRET is not set on the server.");
@@ -38,6 +50,11 @@ export const POST = route(async (req) => {
   } catch (e) {
     if (e instanceof GoogleAuthError) throw new HttpError(401, e.message);
     throw e;
+  }
+
+  if (parsed.data.panel) {
+    const found = (await deps.users.findByGoogle(g.sub)) ?? (await deps.users.findByEmail(g.email));
+    if (!found) throw new HttpError(403, `No NoKard account uses ${g.email}. Sign up in the NoKard app first.`);
   }
 
   let user: UserRecord | undefined = await deps.users.findByGoogle(g.sub);
@@ -83,6 +100,7 @@ export const POST = route(async (req) => {
         email: user.email ?? g.email,
         phone: user.phone ?? null,
         admin: !!user.admin,
+        staff: !!user.staff,
         photoUrl: photo ? avatarUrl(publicOrigin(req), user.username, photo.v, deps.sessionSecret) : null,
       },
       created,

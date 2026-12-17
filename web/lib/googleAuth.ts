@@ -31,8 +31,17 @@ async function keyFor(kid: string): Promise<JsonWebKey | undefined> {
 
 const part = (s: string) => JSON.parse(Buffer.from(s, "base64url").toString("utf8"));
 
+/**
+ * The OAuth client IDs a sign-in may be for: GOOGLE_CLIENT_ID (the app), plus the web client set in Settings → API
+ * keys (the admin panel's "Sign in with Google" button).
+ */
+export function googleClientIds(): string[] {
+  return [...new Set([...config.googleClientIds, config.google.webClientId].filter(Boolean))];
+}
+
 export async function verifyGoogleIdToken(idToken: string): Promise<GoogleUser> {
-  if (!config.googleClientIds.length) throw new GoogleAuthError("Google sign-in isn't set up on the server (GOOGLE_CLIENT_ID).");
+  const clientIds = googleClientIds();
+  if (!clientIds.length) throw new GoogleAuthError("Google sign-in isn't set up on the server (GOOGLE_CLIENT_ID).");
   const pieces = idToken.split(".");
   if (pieces.length !== 3) throw new GoogleAuthError("Google sign-in failed. Try again.");
   const [h, p, sig] = pieces;
@@ -56,7 +65,7 @@ export async function verifyGoogleIdToken(idToken: string): Promise<GoogleUser> 
   const now = Date.now() / 1000;
   const aud = claims.aud;
   if (!["accounts.google.com", "https://accounts.google.com"].includes(String(claims.iss))) throw new GoogleAuthError("Google sign-in failed. Try again.");
-  if (typeof aud !== "string" || !config.googleClientIds.includes(aud)) throw new GoogleAuthError("This Google sign-in is for a different app.");
+  if (typeof aud !== "string" || !clientIds.includes(aud)) throw new GoogleAuthError("This Google sign-in is for a different app.");
   if (typeof claims.exp !== "number" || claims.exp < now - 60) throw new GoogleAuthError("The Google sign-in expired. Try again.");
   if (typeof claims.sub !== "string" || typeof claims.email !== "string") throw new GoogleAuthError("Google didn't share the account's email.");
   if (claims.email_verified !== true && claims.email_verified !== "true") throw new GoogleAuthError("This Google account's email isn't verified.");
