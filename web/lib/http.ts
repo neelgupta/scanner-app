@@ -13,8 +13,9 @@ import { EmailStore, ensureEmailWorker } from "./email";
 import { EventStore } from "./events";
 import { MailAccountStore } from "./mailAccounts";
 import { MailError, MailService, ensureMailWorker } from "./mailSend";
-import { askAboutCard } from "./askCard";
+import { askAboutCard, researchCard } from "./askCard";
 import { NityaChatStore } from "./nityaChats";
+import { NityaResearchStore } from "./nityaResearch";
 import { MailTemplateStore } from "./mailTemplates";
 import { MailTriggers, rememberOrigin } from "./mailTriggers";
 import { NetworkStore } from "./network";
@@ -55,6 +56,7 @@ export const deps = {
   email: new EmailStore(db),
   events: new EventStore(db),
   nityaChats: new NityaChatStore(db),
+  nityaResearch: new NityaResearchStore(db),
   network: new NetworkStore(db),
   reports: new ReportStore(db, Number(process.env.USD_TO_INR) || 88),
   mailAccounts,
@@ -68,6 +70,7 @@ export const deps = {
   draft: draftFollowUp as typeof draftFollowUp,
   search: planSearch as typeof planSearch,
   ask: askAboutCard as typeof askAboutCard,
+  research: researchCard as typeof researchCard,
   scansPerHour: config.scansPerHour,
   apkPath: config.apkPath,
 };

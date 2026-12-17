@@ -15,7 +15,6 @@ import '../phone_contact.dart';
 import '../photo_viewer.dart';
 import '../records.dart';
 import '../scan_queue.dart';
-import '../search.dart';
 import '../theme.dart';
 import '../ui.dart';
 import 'contact_screen.dart';
@@ -148,129 +147,6 @@ class ChatTabState extends State<ChatTab> {
   /// The photo just scrolled to: highlighted for a moment, like WhatsApp.
   String? _flash;
 
-  /// Filter (header button): which cards the chat shows. A card's photo, reply and notes show or hide together.
-  bool _showFilters = false;
-  _Show _show = _Show.all;
-
-  /// Null: every event; '': cards with no event; else that event.
-  String? _eventFilter;
-  final _search = TextEditingController();
-
-  bool get _filtering => _show != _Show.all || _eventFilter != null || _search.text.trim().isNotEmpty;
-
-  /// "Search with AI" on the search box's text ([_aiFor]): dropped when the text changes.
-  SearchPlan? _ai;
-  String? _aiFor;
-  bool _aiBusy = false;
-
-  bool get _aiOn => _ai != null && _aiFor == _search.text.trim();
-
-  Future<void> _askAi() async {
-    final q = _search.text.trim();
-    if (q.isEmpty || _aiBusy) return;
-    final s = AppScope.read(context);
-    FocusScope.of(context).unfocus();
-    setState(() => _aiBusy = true);
-    try {
-      final plan = await aiSearch(
-        s.session,
-        q,
-        events: {...s.events, for (final c in s.contacts) ?c.event},
-        tags: {for (final c in s.contacts) ...c.tags, ...s.allTags},
-      );
-      if (mounted && _search.text.trim() == q) {
-        setState(() {
-          _ai = plan;
-          _aiFor = q;
-        });
-      }
-    } catch (e) {
-      if (mounted) await showError(context, "Couldn't search with AI", e);
-    } finally {
-      if (mounted) setState(() => _aiBusy = false);
-    }
-  }
-
-  void _clearFilters() => setState(() {
-        _ai = null;
-        _show = _Show.all;
-        _eventFilter = null;
-        _search.clear();
-      });
-
-  /// Cards sharing an email or phone with another card ("Duplicates"), worked out when that filter is on.
-  Set<Contact> _duplicates = Set.identity();
-
-  bool _matches(Object t, Set<Object> withNotes) {
-    final c = t is Contact ? t : null;
-    final i = t is QueueItem ? t : null;
-    final emails = c?.cardId == null ? const <SentEmail>[] : (_emails[c!.cardId] ?? const <SentEmail>[]);
-    final ok = switch (_show) {
-      _Show.all => true,
-      _Show.saved => c != null,
-      _Show.reading => i != null && i.status != QueueStatus.failed,
-      _Show.failed => i != null && i.status == QueueStatus.failed,
-      _Show.hot => c?.isHot ?? false,
-      _Show.emailed => emails.any((e) => e.status == 'sent'),
-      // Saved with an address, and no email sent or on its way (failed or cancelled ones don't count).
-      _Show.notEmailed => c != null && c.email != null && !emails.any((e) => e.status != 'failed' && e.status != 'cancelled'),
-      _Show.notes => withNotes.contains(t),
-      _Show.duplicates => c != null && _duplicates.contains(c),
-    };
-    if (!ok) return false;
-    if (_eventFilter != null) {
-      final ev = (c?.event ?? i?.event ?? '').trim().toLowerCase();
-      if (_eventFilter!.isEmpty ? ev.isNotEmpty : ev != _eventFilter!.toLowerCase()) return false;
-    }
-    final q = _search.text.trim().toLowerCase();
-    if (q.isNotEmpty && (c == null || !(_aiOn ? _ai!.matches(c) : c.matches(q)))) return false;
-    return true;
-  }
-
-  Future<void> _pickEventFilter(List<String> events) async {
-    const all = '\u0000all';
-    final picked = await showModalBottomSheet<String>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (c) => SafeArea(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(c).height * 0.7),
-          child: ListView(
-            shrinkWrap: true,
-            children: [
-              const Padding(
-                padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
-                child: Text('Show cards from', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-              ),
-              ListTile(
-                leading: const Icon(Icons.all_inclusive_rounded),
-                title: const Text('All events'),
-                selected: _eventFilter == null,
-                onTap: () => Navigator.pop(c, all),
-              ),
-              ListTile(
-                leading: const Icon(Icons.block),
-                title: const Text('No event'),
-                selected: _eventFilter == '',
-                onTap: () => Navigator.pop(c, ''),
-              ),
-              for (final e in events)
-                ListTile(
-                  leading: const Icon(Icons.event_outlined),
-                  title: Text(e),
-                  selected: e == _eventFilter,
-                  onTap: () => Navigator.pop(c, e),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (picked == null || !mounted) return;
-    setState(() => _eventFilter = picked == all ? null : picked);
-  }
-
   /// Template emails per saved card (by card id), shown under each reply: sent, scheduled, waiting.
   Map<String, List<SentEmail>> _emails = {};
   Set<String> _emailCards = {};
@@ -321,11 +197,16 @@ class ChatTabState extends State<ChatTab> {
   /// replies and notes, so it's further up; if it isn't built yet, scroll up until it is.
   Future<void> _showPhoto(Object target) async {
     final id = _photoId(target);
-    final key = _photoKeys[id];
-    if (key == null) return;
+    final key = _photoKeys.putIfAbsent(id, GlobalKey.new);
     for (var i = 0; i < 60 && key.currentContext == null && _scroll.hasClients; i++) {
       final p = _scroll.position;
-      if (p.pixels >= p.maxScrollExtent) break;
+      if (p.pixels >= p.maxScrollExtent) {
+        if (_hidden == 0) break;
+        _more(); // the photo is older than what's built: build more, then keep looking
+        await WidgetsBinding.instance.endOfFrame;
+        if (!mounted) return;
+        continue;
+      }
       _scroll.jumpTo((p.pixels + p.viewportDimension * 0.8).clamp(0, p.maxScrollExtent));
       await WidgetsBinding.instance.endOfFrame;
       if (!mounted) return;
@@ -347,36 +228,9 @@ class ChatTabState extends State<ChatTab> {
     }
   }
 
-  /// Long-press on a card: Reply, Open contact, Delete.
-  Future<void> _actions(Object target) async {
+  /// "Delete" in a card's ⋮ menu: a photo not read yet comes off the queue; a saved card, after asking, is deleted.
+  Future<void> _delete(Object target) async {
     final s = AppScope.read(context);
-    final busy = target is QueueItem && (target.status == QueueStatus.reading || target.status == QueueStatus.saving);
-    final choice = await showModalBottomSheet<String>(
-      context: context,
-      showDragHandle: true,
-      builder: (c) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(leading: const Icon(Icons.reply_rounded), title: const Text('Reply'), onTap: () => Navigator.pop(c, 'reply')),
-            if (target is Contact)
-              ListTile(leading: const Icon(Icons.person_outline), title: const Text('Open contact'), onTap: () => Navigator.pop(c, 'open')),
-            ListTile(
-              enabled: !busy,
-              leading: Icon(Icons.delete_outline, color: busy ? AppColors.muted : const Color(0xFFDC2626)),
-              title: Text('Delete', style: TextStyle(color: busy ? AppColors.muted : const Color(0xFFDC2626))),
-              subtitle: busy ? const Text('Wait until this card has been read') : null,
-              onTap: () => Navigator.pop(c, 'delete'),
-            ),
-            const SizedBox(height: 8),
-          ],
-        ),
-      ),
-    );
-    if (!mounted || choice == null) return;
-    if (choice == 'reply') return _reply(target);
-    if (choice == 'open' && target is Contact) return openPage(context, ContactScreen(contact: target));
-    if (choice != 'delete') return;
 
     if (target is QueueItem) {
       // Not read or saved yet: nothing in the Sheet, just take it off the queue.
@@ -420,6 +274,44 @@ class ChatTabState extends State<ChatTab> {
   void initState() {
     super.initState();
     _text.addListener(() => setState(() {}));
+    _scroll.addListener(() {
+      if (!_scroll.hasClients) return;
+      final up = _scroll.offset > 300;
+      if (up != _scrolledUp) setState(() => _scrolledUp = up);
+      // Close to the oldest built message: build older ones before you reach the top.
+      final p = _scroll.position;
+      if (p.pixels > p.maxScrollExtent - 600) _more();
+    });
+  }
+
+  /// Scrolled up from the latest message (the ⌄ button shows).
+  bool _scrolledUp = false;
+
+  /// How many of the latest messages the chat builds; older ones are added as you scroll up ([_more]).
+  static const _page = 40;
+  int _shown = _page;
+
+  /// Older messages not built yet.
+  int _hidden = 0;
+
+  /// Near the top: the next [_page] older messages.
+  void _more() {
+    if (_hidden == 0) return;
+    setState(() => _shown += _page);
+  }
+
+  /// A row's identity: the day for a date line; else the kind of message, its card and its time.
+  String _rowKey(Object row) => switch (row) {
+        DateTime d => 'day|${d.toIso8601String()}',
+        _PhotoMsg m => 'photo|${_photoId(m.target)}',
+        _ReplyMsg m => 'reply|${_photoId(m.target)}',
+        _NoteMsg m => 'note|${_photoId(m.target)}|${m.at.microsecondsSinceEpoch}|${m.text.hashCode}',
+        _ => '$row',
+      };
+
+  void _toLatest() {
+    if (!_scroll.hasClients) return;
+    _scroll.animateTo(0, duration: const Duration(milliseconds: 350), curve: Curves.easeOutCubic);
   }
 
   @override
@@ -429,7 +321,6 @@ class ChatTabState extends State<ChatTab> {
     _focus.dispose();
     _scroll.dispose();
     _emailPoll?.cancel();
-    _search.dispose();
     super.dispose();
   }
 
@@ -440,7 +331,10 @@ class ChatTabState extends State<ChatTab> {
         : await ImagePicker().pickMultiImage(maxWidth: 1600, maxHeight: 1600, imageQuality: 85, limit: 20);
     if (files.isEmpty) return;
     await s.queue.add([for (final f in files) f.path]);
-    if (mounted && files.length > 1) snack(context, '${files.length} cards queued. They are read in the background.', kind: Toast.info);
+    if (!mounted) return;
+    files.length > 1
+        ? snack(context, '${files.length} cards queued. They are read in the background.', kind: Toast.info)
+        : snack(context, 'Card sent. It is read in the background.', kind: Toast.info);
   }
 
   Future<void> _send() async {
@@ -467,6 +361,7 @@ class ChatTabState extends State<ChatTab> {
       if (!mounted) return;
       _text.clear();
       setState(() => (_listening = false, _replyTo = null));
+      snack(context, 'Note added.', kind: Toast.success);
     } catch (e) {
       if (mounted) snack(context, "Couldn't add the note: $e", kind: Toast.error);
     }
@@ -523,6 +418,7 @@ class ChatTabState extends State<ChatTab> {
           onShowPhoto: showPhoto,
           onSave: t is Contact ? () => _saveToPhone(t) : null,
           onNote: () => _reply(t),
+          onDelete: () => _delete(t),
           // Email: saved cards with an address (and on the server, so the email can be filled in from them).
           onEmail: t is Contact && t.email != null && t.cardId != null ? () => _email(t) : null,
           emails: t is Contact ? _emails[t.cardId] ?? const [] : const [],
@@ -544,35 +440,33 @@ class ChatTabState extends State<ChatTab> {
           for (final m in msgs)
             if (m is _ReplyMsg && m.target is Contact && (m.target as Contact).cardId != null) (m.target as Contact).cardId!,
         });
-        final filtering = _filtering;
-        _duplicates = _show == _Show.duplicates
-            ? (Set<Contact>.identity()..addAll(duplicateGroups(s.contacts).expand((g) => g.contacts)))
-            : Set.identity();
-        final withNotes = Set<Object>.identity()..addAll([for (final m in msgs) if (m is _NoteMsg) m.target]);
-        final match = Map<Object, bool>.identity();
-        final shown = filtering ? msgs.where((m) => match[m.target] ??= _matches(m.target, withNotes)).toList() : msgs;
-        final matched = match.values.where((v) => v).length;
-        // Events to filter by: the ones chosen before and the ones the chat's cards were saved under.
-        final events = <String>{
-          ...s.events,
-          for (final m in msgs)
-            if (m is _ReplyMsg) ?(switch (m.target) { Contact c => c.event, QueueItem i => i.event, _ => null })?.trim(),
-        }.where((e) => e.isNotEmpty).toList();
+        // Only the latest [_shown] messages are built; scrolling near the top shows the next ones (see initState).
+        _hidden = math.max(0, msgs.length - _shown);
+        final window = _hidden == 0 ? msgs : msgs.sublist(_hidden);
         final rows = <Object>[];
         DateTime? day;
-        for (final m in shown) {
+        for (final m in window) {
           final d = DateTime(m.at.year, m.at.month, m.at.day);
           if (d != day) rows.add(day = d);
           rows.add(m);
         }
         final entries = rows.reversed.toList();
+        // Each row's key, so a row keeps its own state (a photo loading, its size) when rows above or below it come
+        // and go, instead of Flutter handing it to the message that's now at its position.
+        // (Two cards saved at the same minute with the same name would share one: the second gets "#2".)
+        final seen = <String, int>{};
+        final keys = [
+          for (final r in entries)
+            if (_rowKey(r) case final k) (seen[k] = (seen[k] ?? 0) + 1) == 1 ? k : '$k#${seen[k]}',
+        ];
+        final index = {for (final (i, k) in keys.indexed) k: i};
         final busy = q.waiting;
         return Column(
           children: [
             // Header
             Padding(
               // Tight: the chat gets the room. (Was 12 above, 8 below.)
-              padding: EdgeInsets.fromLTRB(widget.onBack != null ? 6 : 20, 4, 12, 2),
+              padding: EdgeInsets.fromLTRB(widget.onBack != null ? 6 : 20, 4, 16, 8),
               child: Row(
                 children: [
                   if (widget.onBack != null) ...[
@@ -599,59 +493,25 @@ class ChatTabState extends State<ChatTab> {
                     ),
                   ),
                   if (busy > 0) const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.5)),
-                  IconButton(
-                    visualDensity: VisualDensity.compact,
-                    tooltip: 'Filter',
-                    onPressed: () => setState(() => _showFilters = !_showFilters),
-                    icon: Badge(
-                      isLabelVisible: filtering,
-                      smallSize: 9,
-                      backgroundColor: AppColors.primary,
-                      child: Icon(
-                        Icons.filter_list_rounded,
-                        color: filtering || _showFilters ? AppColors.primary : AppColors.text,
-                      ),
-                    ),
-                  ),
+                  const SizedBox(width: 10),
+                  // The event new cards are saved under (same choice as on the Scan screen).
+                  _EventChip(event: s.currentEvent),
                 ],
               ),
             ),
-            // Saving to: the event new cards go under (same choice as on the Scan screen).
-            _EventBar(event: s.currentEvent, onTap: () => chooseEvent(context)),
-            if (_showFilters || filtering)
-              _FilterBar(
-                open: _showFilters,
-                search: _search,
-                show: _show,
-                event: _eventFilter,
-                filtering: filtering,
-                count: matched,
-                onShow: (v) => setState(() => _show = v),
-                onEvent: () => _pickEventFilter(events),
-                onSearch: () => setState(() {}),
-                onOpen: () => setState(() => _showFilters = true),
-                onClear: _clearFilters,
-                // A sentence and Enter: the AI search.
-                onSubmit: (q) {
-                  if (q.trim().split(RegExp(r'\s+')).length >= 3 || matched == 0) _askAi();
-                },
-                ai: _search.text.trim().isEmpty
-                    ? null
-                    : AiSearchRow(
-                        on: _aiOn,
-                        busy: _aiBusy,
-                        label: _aiOn ? _ai!.label : null,
-                        count: matched,
-                        query: _search.text.trim(),
-                        onAsk: _askAi,
-                        onOff: () => setState(() => _ai = null),
-                      ),
-              ),
             if (!s.connected && !s.restoring)
               const Padding(padding: EdgeInsets.fromLTRB(16, 0, 16, 8), child: ConnectGooglePanel(collapsible: true))
             else if (s.connected && s.toSync > 0)
               const Padding(padding: EdgeInsets.fromLTRB(16, 0, 16, 8), child: SyncBanner()),
             Expanded(
+              // The chat's wallpaper (a faint pattern, like WhatsApp's), with the scroll-to-latest button over it.
+              child: CustomPaint(
+                painter: const _Wallpaper(),
+                isComplex: true,
+                // Scrolling repaints only the list, not the wallpaper under it.
+                child: RepaintBoundary(child: Stack(
+                  children: [
+                    Positioned.fill(
               child: entries.isEmpty && (s.restoring || s.loading)
                   // Opening the chat: the saved cards are still coming from Google.
                   ? const Center(
@@ -664,8 +524,6 @@ class ChatTabState extends State<ChatTab> {
                         ],
                       ),
                     )
-                  : entries.isEmpty && filtering
-                  ? _NoMatch(onClear: _clearFilters)
                   : entries.isEmpty
                   ? const _Empty()
                   : ListView.builder(
@@ -673,21 +531,56 @@ class ChatTabState extends State<ChatTab> {
                       reverse: true,
                       padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
                       itemCount: entries.length,
+                      findChildIndexCallback: (key) => key is ValueKey<String> ? index[key.value] : null,
                       itemBuilder: (context, i) {
                         final row = entries[i];
-                        if (row is DateTime) return _DayLine(row);
+                        if (row is DateTime) return _DayLine(row, key: ValueKey(keys[i]));
                         final m = row as _Msg;
                         final deleting = m.target is Contact && _deleting.contains(_key(m.target as Contact));
-                        return _Swipe(
-                          onReply: () => _reply(m.target),
-                          onLongPress: () => _actions(m.target),
-                          child: Opacity(
-                            opacity: deleting ? 0.4 : 1,
-                            child: IgnorePointer(ignoring: deleting, child: _bubble(m, deleting)),
+                        // The list is newest first: the one above this on screen is entries[i + 1]. A bubble starts a
+                        // run (tail, more space) unless that one is from the same side.
+                        final above = i + 1 < entries.length ? entries[i + 1] : null;
+                        final first = above is! _Msg || (above is _ReplyMsg) != (m is _ReplyMsg);
+                        return _BubbleGroup(
+                          key: ValueKey(keys[i]),
+                          first: first,
+                          child: _Swipe(
+                            onReply: () => _reply(m.target),
+                            child: Opacity(
+                              opacity: deleting ? 0.4 : 1,
+                              child: IgnorePointer(ignoring: deleting, child: _bubble(m, deleting)),
+                            ),
                           ),
                         );
                       },
                     ),
+                    ),
+                    // Scrolled up: a round ⌄ at the bottom right goes back to the latest, like WhatsApp.
+                    Positioned(
+                      right: 12,
+                      bottom: 12,
+                      child: AnimatedScale(
+                        scale: _scrolledUp ? 1 : 0,
+                        duration: const Duration(milliseconds: 160),
+                        child: Material(
+                          color: AppColors.surface,
+                          shape: const CircleBorder(),
+                          elevation: 3,
+                          child: InkWell(
+                            customBorder: const CircleBorder(),
+                            onTap: _toLatest,
+                            child: const SizedBox(
+                              width: 42,
+                              height: 42,
+                              child: Icon(Icons.keyboard_double_arrow_down_rounded, color: AppColors.muted),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                )),
+              ),
             ),
             if (_replyTo != null)
               _ReplyStrip(
@@ -726,7 +619,7 @@ class _Stamp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = onDark ? Colors.white70 : AppColors.muted;
+    const color = AppColors.muted;
     return Padding(
       padding: const EdgeInsets.fromLTRB(6, 2, 6, 2),
       child: Row(
@@ -742,7 +635,8 @@ class _Stamp extends StatelessWidget {
             SizedBox(width: 11, height: 11, child: CircularProgressIndicator(strokeWidth: 1.6, color: color)),
           ] else if (icon != null) ...[
             const SizedBox(width: 4),
-            Icon(icon, size: 14, color: color),
+            // Read and saved: blue double tick, like WhatsApp's read receipt.
+            Icon(icon, size: 15, color: icon == Icons.done_all_rounded ? AppColors.primary : color),
           ],
         ],
       ),
@@ -769,11 +663,12 @@ class _Quote extends StatelessWidget {
         ),
       _ => ('Card', null),
     };
-    final accent = onDark ? Colors.white : AppColors.primary;
+    const accent = AppColors.primary;
     return Container(
       constraints: const BoxConstraints(minWidth: 180),
       decoration: BoxDecoration(
-        color: onDark ? const Color(0x26FFFFFF) : AppColors.primarySoft,
+        // In your own (light blue) bubble: a slightly darker strip, like a quote in WhatsApp.
+        color: onDark ? const Color(0x183459E6) : AppColors.primarySoft,
         borderRadius: BorderRadius.circular(8),
         border: Border(left: BorderSide(color: accent, width: 4)),
       ),
@@ -797,7 +692,7 @@ class _Quote extends StatelessWidget {
                   line ?? title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: onDark ? Colors.white : AppColors.text, fontSize: 13),
+                  style: const TextStyle(color: AppColors.text, fontSize: 13),
                 ),
               ],
             ),
@@ -877,9 +772,13 @@ class _ReplyBubble extends StatelessWidget {
     this.onSave,
     this.onNote,
     this.onEmail,
+    this.onDelete,
     this.emails = const [],
   });
   final Object target;
+
+  /// "Delete" in the ⋮ menu at the card's top right.
+  final VoidCallback? onDelete;
   final DateTime at;
   final bool deleting;
 
@@ -943,13 +842,40 @@ class _ReplyBubble extends StatelessWidget {
       );
     }
     final c = t as Contact;
+    // Tapping the photo quote scrolls up to the photo; anywhere else on the card opens its contact page.
     return _Theirs(
-      onTap: onShowPhoto,
-      child: Column(
+      onTap: () => openPage(context, ContactScreen(contact: c)),
+      // The ⋮ floats over the top right corner, so the card keeps its full width (and its buttons their layout).
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          _savedCard(context, c),
+          if (onDelete != null && !deleting) Positioned(top: -6, right: -10, child: _CardMenu(onDelete: onDelete!)),
+        ],
+      ),
+    );
+  }
+
+  Widget _savedCard(BuildContext context, Contact c) {
+    return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (c['Card'] != null) ...[_Quote(target: c, line: 'Photo you sent'), const SizedBox(height: 8)],
-          _ContactSummary(contact: c, canShowPhoto: onShowPhoto != null),
+          // The top row leaves room on the right for the ⋮.
+          if (c['Card'] != null) ...[
+            Padding(
+              padding: const EdgeInsets.only(right: 28),
+              child: Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: onShowPhoto,
+                  child: _Quote(target: c, line: 'Photo you sent'),
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
+          _ContactSummary(contact: c, menuRoom: c['Card'] == null),
           if (emails.isNotEmpty) ...[const SizedBox(height: 8), _EmailStatus(emails: emails)],
           if (!deleting) ...[
             const SizedBox(height: 8),
@@ -996,6 +922,43 @@ class _ReplyBubble extends StatelessWidget {
                 const NotSyncedBadge(),
               _Stamp(at),
             ],
+          ),
+        ],
+    );
+  }
+}
+
+/// The ⋮ at a saved card's top right: its menu (Delete).
+class _CardMenu extends StatelessWidget {
+  const _CardMenu({required this.onDelete});
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    const red = Color(0xFFDC2626);
+    return SizedBox(
+      width: 30,
+      height: 30,
+      child: PopupMenuButton<String>(
+        tooltip: 'More',
+        padding: EdgeInsets.zero,
+        iconSize: 20,
+        icon: const Icon(Icons.more_vert_rounded, color: AppColors.muted),
+        position: PopupMenuPosition.under,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        onSelected: (v) {
+          if (v == 'delete') onDelete();
+        },
+        itemBuilder: (_) => const [
+          PopupMenuItem(
+            value: 'delete',
+            child: Row(
+              children: [
+                Icon(Icons.delete_outline_rounded, color: red, size: 20),
+                SizedBox(width: 10),
+                Text('Delete', style: TextStyle(color: red, fontWeight: FontWeight.w600)),
+              ],
+            ),
           ),
         ],
       ),
@@ -1048,7 +1011,7 @@ class _NoteBubble extends StatelessWidget {
 
 /// "Today", "Yesterday" or "2 Dec" between days.
 class _DayLine extends StatelessWidget {
-  const _DayLine(this.day);
+  const _DayLine(this.day, {super.key});
   final DateTime day;
 
   @override
@@ -1062,38 +1025,75 @@ class _DayLine extends StatelessWidget {
             : shortDate(day);
     return Center(
       child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 10),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        margin: const EdgeInsets.only(top: 12, bottom: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
         decoration: BoxDecoration(
           color: AppColors.surface,
-          borderRadius: BorderRadius.circular(99),
-          border: Border.all(color: AppColors.border),
+          borderRadius: BorderRadius.circular(8),
+          boxShadow: const [BoxShadow(color: Color(0x14000000), blurRadius: 1, offset: Offset(0, 1))],
         ),
-        child: Text(label, style: const TextStyle(color: AppColors.muted, fontSize: 12, fontWeight: FontWeight.w700)),
+        child: Text(label, style: const TextStyle(color: AppColors.muted, fontSize: 12.5, fontWeight: FontWeight.w600)),
       ),
     );
   }
 }
 
 class _ContactSummary extends StatelessWidget {
-  const _ContactSummary({required this.contact, this.canShowPhoto = false});
+  const _ContactSummary({required this.contact, this.menuRoom = false});
   final Contact contact;
-  final bool canShowPhoto;
+
+  /// No photo quote above: the name row leaves room on the right for the card's ⋮.
+  final bool menuRoom;
 
   @override
   Widget build(BuildContext context) {
     final c = contact;
-    Widget line(IconData icon, String text) => Padding(
+    // Long values (an address, social links) wrap onto a few lines rather than being cut off. With a link (phone,
+    // email, website, address, social), tapping it opens that in its app (browser, dialer, mail, Maps), not the card.
+    Widget line(IconData icon, String text, {int maxLines = 2, Uri? link}) {
+      final row = Padding(
           padding: const EdgeInsets.only(top: 4),
           child: Row(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(icon, size: 15, color: AppColors.primary),
+              Padding(padding: const EdgeInsets.only(top: 2), child: Icon(icon, size: 15, color: AppColors.primary)),
               const SizedBox(width: 6),
-              Flexible(child: Text(text, style: const TextStyle(fontSize: 13.5), overflow: TextOverflow.ellipsis)),
+              Flexible(
+                child: Text(
+                  text,
+                  style: link == null
+                      ? const TextStyle(fontSize: 13.5)
+                      : const TextStyle(fontSize: 13.5, color: AppColors.primary, fontWeight: FontWeight.w600),
+                  maxLines: maxLines,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
             ],
           ),
         );
+      if (link == null) return row;
+      return InkWell(
+        borderRadius: BorderRadius.circular(6),
+        onTap: () => openLink(context, link),
+        onLongPress: () async {
+          await Clipboard.setData(ClipboardData(text: text));
+          if (context.mounted) snack(context, 'Copied.', kind: Toast.info);
+        },
+        child: row,
+      );
+    }
+    // Everything the scan found, each phone and email on its own line.
+    final phones = {for (final k in ['Contact1', 'Contact2', 'Contact3']) ?c[k]};
+    final emails = {for (final k in ['Email1', 'Email2']) ?c[k]};
+    final street = c['Address'];
+    // City, state, zip and country, unless the address line already has them.
+    final place = [
+      for (final k in ['City', 'State', 'Zip Code', 'Country'])
+        if (c[k] != null && !(street?.toLowerCase().contains(c[k]!.toLowerCase()) ?? false)) c[k]!,
+    ];
+    final address = [?street, ...place].join(', ');
+    final social = (c['Social Media'] ?? '').split(RegExp(r'[\n;]+')).map((x) => x.trim()).where((x) => x.isNotEmpty);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1103,15 +1103,23 @@ class _ContactSummary extends StatelessWidget {
             const Icon(Icons.check_circle_rounded, size: 16, color: AppColors.good),
             const SizedBox(width: 6),
             Flexible(child: Text(c.title, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5))),
+            if (menuRoom) const SizedBox(width: 28),
           ],
         ),
         if (c.roleLine.isNotEmpty) Text(c.roleLine, style: const TextStyle(color: AppColors.muted, fontSize: 13)),
-        if (c.phone != null) line(Icons.call_rounded, c.phone!),
-        if (c.email != null) line(Icons.mail_rounded, c.email!),
+        for (final p in phones)
+          line(Icons.call_rounded, p, maxLines: 1, link: whatsappNumber(p).length >= 6 ? phoneUri(p) : null),
+        for (final e in emails) line(Icons.mail_rounded, e, maxLines: 1, link: e.contains('@') ? emailUri(e) : null),
+        if (c['Website'] != null) line(Icons.language_rounded, c['Website']!, maxLines: 1, link: webUri(c['Website']!)),
+        if (address.isNotEmpty) line(Icons.location_on_outlined, address, maxLines: 4, link: mapsUri(address)),
+        for (final x in social) line(Icons.alternate_email_rounded, x, maxLines: 1, link: webUri(x)),
+        if (c['Category'] != null) line(Icons.category_outlined, c['Category']!),
+        if (c['Notes'] != null) line(Icons.notes_rounded, c['Notes']!, maxLines: 4),
         if (c.event != null) line(Icons.event_outlined, c.event!),
+        if (c.tags.isNotEmpty) line(Icons.sell_outlined, c.tags.join(', ')),
         const SizedBox(height: 4),
         Text(
-          canShowPhoto ? 'Saved · tap to see the card photo' : 'Saved',
+          'Saved · tap to see the full details',
           style: const TextStyle(color: AppColors.primary, fontSize: 12, fontWeight: FontWeight.w700),
         ),
       ],
@@ -1119,201 +1127,40 @@ class _ContactSummary extends StatelessWidget {
   }
 }
 
-/// What the chat's filter shows.
-enum _Show {
-  all('All'),
-  saved('Saved', Icons.check_circle_outline_rounded),
-  reading('Reading', Icons.hourglass_top_rounded),
-  failed("Couldn't read", Icons.error_outline_rounded),
-  hot('Hot leads', Icons.local_fire_department_rounded),
-  emailed('Emailed', Icons.mark_email_read_outlined),
-  notEmailed('Not emailed', Icons.unsubscribe_outlined),
-  notes('With notes', Icons.sticky_note_2_outlined),
-  duplicates('Duplicates', Icons.content_copy_rounded);
-
-  const _Show(this.label, [this.icon]);
-  final String label;
-  final IconData? icon;
-
-  Tone? get tone => switch (this) {
-        _Show.saved || _Show.emailed => greenTone,
-        _Show.failed || _Show.hot => redTone,
-        _Show.reading => amberTone,
-        _Show.notEmailed || _Show.notes => blueTone,
-        _Show.duplicates => amberTone,
-        _Show.all => null,
-      };
-}
-
-/// Under the event bar: search, what to show and which event. Closed (header button) while filtering: a line saying
-/// so, with Clear.
-class _FilterBar extends StatelessWidget {
-  const _FilterBar({
-    required this.open,
-    required this.search,
-    required this.show,
-    required this.event,
-    required this.filtering,
-    required this.count,
-    required this.onShow,
-    required this.onEvent,
-    required this.onSearch,
-    required this.onOpen,
-    required this.onClear,
-    required this.onSubmit,
-    required this.ai,
-  });
-  final ValueChanged<String> onSubmit;
-
-  /// "Search with AI" (or what it found), under the search box when something is typed.
-  final Widget? ai;
-  final bool open;
-  final TextEditingController search;
-  final _Show show;
+/// The event new cards are saved under, in the chat's header: tap to choose another.
+class _EventChip extends StatelessWidget {
+  const _EventChip({required this.event});
   final String? event;
-  final bool filtering;
-  final int count;
-  final ValueChanged<_Show> onShow;
-  final VoidCallback onEvent;
-  final VoidCallback onSearch;
-  final VoidCallback onOpen;
-  final VoidCallback onClear;
-
-  @override
-  Widget build(BuildContext context) {
-    final summary = Row(
-      children: [
-        Expanded(
-          child: Text(
-            '$count ${count == 1 ? 'card' : 'cards'} shown',
-            style: const TextStyle(color: AppColors.muted, fontSize: 13, fontWeight: FontWeight.w600),
-          ),
-        ),
-        TextButton(onPressed: onClear, child: const Text('Clear')),
-      ],
-    );
-    if (!open) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(20, 0, 8, 0),
-        child: InkWell(onTap: onOpen, child: summary),
-      );
-    }
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          TextField(
-            controller: search,
-            textInputAction: TextInputAction.search,
-            onChanged: (_) => onSearch(),
-            onSubmitted: onSubmit,
-            decoration: InputDecoration(
-              isDense: true,
-              hintText: 'Search, or ask: "cards from Turkey"',
-              prefixIcon: const Icon(Icons.search_rounded),
-              suffixIcon: search.text.isEmpty
-                  ? null
-                  : IconButton(
-                      icon: const Icon(Icons.close),
-                      onPressed: () {
-                        search.clear();
-                        onSearch();
-                      },
-                    ),
-            ),
-          ),
-          ?ai,
-          const SizedBox(height: 8),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                FilterPill(
-                  event == null ? 'All events' : (event!.isEmpty ? 'No event' : event!),
-                  on: event != null,
-                  tone: followUpTone,
-                  icon: Icons.calendar_month_outlined,
-                  onTap: onEvent,
-                ),
-                for (final v in _Show.values)
-                  FilterPill(v.label, on: show == v, tone: v.tone, icon: v.icon, onTap: () => onShow(v)),
-              ],
-            ),
-          ),
-          if (filtering) summary,
-        ],
-      ),
-    );
-  }
-}
-
-/// The filter matches no card.
-class _NoMatch extends StatelessWidget {
-  const _NoMatch({required this.onClear});
-  final VoidCallback onClear;
-
-  @override
-  Widget build(BuildContext context) => Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.filter_alt_off_outlined, size: 40, color: AppColors.muted),
-            const SizedBox(height: 10),
-            const Text('No cards match this filter.', style: TextStyle(color: AppColors.muted)),
-            TextButton(onPressed: onClear, child: const Text('Show all cards')),
-          ],
-        ),
-      );
-}
-
-/// "Saving to [event]" under the chat's title: tap to choose the event new cards are saved under.
-class _EventBar extends StatelessWidget {
-  const _EventBar({required this.event, required this.onTap});
-  final String? event;
-  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final on = event != null;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+    final color = on ? AppColors.primary : AppColors.muted;
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.5),
       child: Material(
         color: on ? AppColors.primarySoft : AppColors.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: BorderSide(color: on ? AppColors.primary.withValues(alpha: 0.35) : AppColors.border),
-        ),
+        shape: StadiumBorder(side: BorderSide(color: on ? AppColors.primary.withValues(alpha: 0.35) : AppColors.border)),
         child: InkWell(
-          borderRadius: BorderRadius.circular(12),
-          onTap: onTap,
+          customBorder: const StadiumBorder(),
+          // A menu dropping down from this button, not a sheet from the bottom.
+          onTap: () => chooseEvent(context, dropdown: true),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
             child: Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.calendar_month_outlined, size: 19, color: on ? AppColors.primary : AppColors.muted),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text.rich(
-                    TextSpan(children: [
-                      TextSpan(
-                        text: on ? 'Saving to  ' : 'No event',
-                        style: TextStyle(color: AppColors.muted, fontSize: 13, fontWeight: on ? FontWeight.w500 : FontWeight.w600),
-                      ),
-                      TextSpan(
-                        text: on ? event : '  ·  tap to choose one',
-                        style: TextStyle(
-                          color: on ? AppColors.primary : AppColors.muted,
-                          fontWeight: on ? FontWeight.w800 : FontWeight.w400,
-                          fontSize: 14,
-                        ),
-                      ),
-                    ]),
+                Icon(Icons.calendar_month_outlined, size: 18, color: color),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    on ? event! : 'No event',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: color, fontWeight: on ? FontWeight.w800 : FontWeight.w600, fontSize: 14),
                   ),
                 ),
-                Icon(Icons.keyboard_arrow_down_rounded, color: on ? AppColors.primary : AppColors.muted),
+                Icon(Icons.keyboard_arrow_down_rounded, size: 20, color: color),
               ],
             ),
           ),
@@ -1325,12 +1172,11 @@ class _EventBar extends StatelessWidget {
 
 // ---------- Reply (swipe right or long-press, like WhatsApp) ----------
 
-/// Swipe a card to the right (it follows your finger, then springs back) or long-press it, to reply to it.
+/// Swipe a card to the right (it follows your finger, then springs back) to reply to it.
 class _Swipe extends StatefulWidget {
-  const _Swipe({required this.child, required this.onReply, required this.onLongPress});
+  const _Swipe({required this.child, required this.onReply});
   final Widget child;
   final VoidCallback onReply;
-  final VoidCallback onLongPress;
 
   @override
   State<_Swipe> createState() => _SwipeState();
@@ -1344,7 +1190,6 @@ class _SwipeState extends State<_Swipe> {
   Widget build(BuildContext context) {
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
-      onLongPress: widget.onLongPress,
       onHorizontalDragUpdate: (d) => setState(() => _dx = (_dx + d.delta.dx).clamp(0, 90)),
       onHorizontalDragEnd: (_) {
         if (_dx >= _trigger) widget.onReply();
@@ -1420,27 +1265,139 @@ class _ReplyStrip extends StatelessWidget {
 
 // ---------- Bubbles ----------
 
-/// Something you sent: on the right, in blue.
+/// The chat's background: the app's light grey with faint icons scattered over it (cards, chats, calls, mail…),
+/// like WhatsApp's doodle wallpaper.
+class _Wallpaper extends CustomPainter {
+  const _Wallpaper();
+
+  static const _icons = [
+    Icons.badge_outlined,
+    Icons.chat_bubble_outline_rounded,
+    Icons.call_outlined,
+    Icons.mail_outline_rounded,
+    Icons.event_outlined,
+    Icons.photo_camera_outlined,
+    Icons.handshake_outlined,
+    Icons.qr_code_2_rounded,
+  ];
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawRect(Offset.zero & size, Paint()..color = const Color(0xFFEEF0F6));
+    const step = 64.0;
+    var n = 0;
+    for (var y = 10.0; y < size.height; y += step) {
+      final shift = ((y / step).round().isOdd) ? step / 2 : 0.0;
+      for (var x = 10.0 + shift; x < size.width; x += step) {
+        final icon = _icons[n++ % _icons.length];
+        final tp = TextPainter(
+          text: TextSpan(
+            text: String.fromCharCode(icon.codePoint),
+            style: TextStyle(
+              fontFamily: icon.fontFamily,
+              package: icon.fontPackage,
+              fontSize: 22,
+              color: const Color(0x0F3459E6),
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        canvas.save();
+        canvas.translate(x + 11, y + 11);
+        canvas.rotate((n % 3 - 1) * 0.25);
+        tp.paint(canvas, const Offset(-11, -11));
+        canvas.restore();
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_Wallpaper old) => false;
+}
+
+/// Your bubbles: WhatsApp's light green, in the app's blue.
+const _mineColor = Color(0xFFDCE5FF);
+
+/// Where a bubble sits in a run of bubbles from the same side: the first gets the tail and more space above it.
+class _BubbleGroup extends InheritedWidget {
+  const _BubbleGroup({super.key, required this.first, required super.child});
+  final bool first;
+
+  static bool firstOf(BuildContext context) => context.dependOnInheritedWidgetOfExactType<_BubbleGroup>()?.first ?? true;
+
+  @override
+  bool updateShouldNotify(_BubbleGroup old) => old.first != first;
+}
+
+/// A chat bubble with WhatsApp's little tail at the top corner on the sender's side (the first of a run only).
+/// Every bubble keeps [_tail] free on that side, so bubbles in a run line up whether they have a tail or not.
+class _BubbleShape extends ShapeBorder {
+  const _BubbleShape({required this.right, required this.tail});
+  final bool right;
+  final bool tail;
+
+  static const _tail = 8.0;
+  static const _r = 14.0;
+
+  @override
+  EdgeInsetsGeometry get dimensions => EdgeInsets.only(left: right ? 0 : _tail, right: right ? _tail : 0);
+
+  Path _path(Rect rect) {
+    final b = right
+        ? Rect.fromLTRB(rect.left, rect.top, rect.right - _tail, rect.bottom)
+        : Rect.fromLTRB(rect.left + _tail, rect.top, rect.right, rect.bottom);
+    const r = Radius.circular(_r);
+    final path = Path()
+      ..addRRect(RRect.fromRectAndCorners(
+        b,
+        topLeft: !right && tail ? Radius.zero : r,
+        topRight: right && tail ? Radius.zero : r,
+        bottomLeft: r,
+        bottomRight: r,
+      ));
+    if (!tail) return path;
+    // The tail: from the bubble's top corner out to the side, then back in a little lower.
+    final x = right ? b.right : b.left;
+    final d = right ? 1.0 : -1.0;
+    final t = Path()
+      ..moveTo(x - d, b.top)
+      ..lineTo(x + d * (_tail - 2), b.top)
+      ..quadraticBezierTo(x + d * (_tail + 1), b.top + 1, x + d * (_tail - 1), b.top + 3)
+      ..lineTo(x - d, b.top + 13)
+      ..close();
+    return Path.combine(PathOperation.union, path, t);
+  }
+
+  @override
+  Path getOuterPath(Rect rect, {TextDirection? textDirection}) => _path(rect);
+
+  @override
+  Path getInnerPath(Rect rect, {TextDirection? textDirection}) => _path(rect);
+
+  @override
+  void paint(Canvas canvas, Rect rect, {TextDirection? textDirection}) {}
+
+  @override
+  ShapeBorder scale(double t) => this;
+}
+
+const _bubbleShadow = [BoxShadow(color: Color(0x1F000000), blurRadius: 1, offset: Offset(0, 1))];
+
+/// Something you sent: on the right, light blue.
 class _Mine extends StatelessWidget {
   const _Mine({required this.child});
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
+    final first = _BubbleGroup.firstOf(context);
     return Align(
       alignment: Alignment.centerRight,
       child: Container(
-        margin: const EdgeInsets.only(top: 6, left: 60),
-        padding: const EdgeInsets.all(4),
-        decoration: BoxDecoration(
-          color: AppColors.primary,
-          borderRadius: const BorderRadius.only(
-            topLeft: Radius.circular(16),
-            topRight: Radius.circular(16),
-            bottomLeft: Radius.circular(16),
-            bottomRight: Radius.circular(4),
-          ),
-        ),
+        margin: EdgeInsets.only(top: first ? 8 : 2, left: 52),
+        // The shape keeps room on the right for the tail: the content sits inside the bubble.
+        padding: const EdgeInsets.fromLTRB(4, 4, 4 + _BubbleShape._tail, 4),
+        decoration: ShapeDecoration(color: _mineColor, shape: _BubbleShape(right: true, tail: first), shadows: _bubbleShadow),
         child: child,
       ),
     );
@@ -1456,23 +1413,21 @@ class _Theirs extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final first = _BubbleGroup.firstOf(context);
+    final shape = _BubbleShape(right: false, tail: first);
     return Align(
       alignment: Alignment.centerLeft,
       child: Container(
-        margin: const EdgeInsets.only(top: 6, right: 60),
+        margin: EdgeInsets.only(top: first ? 8 : 2, right: 52),
+        decoration: ShapeDecoration(shape: shape, shadows: _bubbleShadow),
         child: Material(
           color: color ?? AppColors.surface,
-          shape: const RoundedRectangleBorder(
-            borderRadius: BorderRadius.only(
-              topLeft: Radius.circular(16),
-              topRight: Radius.circular(16),
-              bottomLeft: Radius.circular(4),
-              bottomRight: Radius.circular(16),
-            ),
-            side: BorderSide(color: AppColors.border),
-          ),
+          shape: shape,
           clipBehavior: Clip.antiAlias,
-          child: InkWell(onTap: onTap, child: Padding(padding: const EdgeInsets.fromLTRB(14, 10, 14, 10), child: child)),
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(padding: const EdgeInsets.fromLTRB(14 + _BubbleShape._tail, 10, 14, 10), child: child),
+          ),
         ),
       ),
     );
@@ -1486,7 +1441,7 @@ class _NoteText extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
-        child: Text(text, style: const TextStyle(color: Colors.white, fontSize: 15, height: 1.35)),
+        child: Text(text, style: const TextStyle(color: AppColors.text, fontSize: 15, height: 1.35)),
       );
 }
 
@@ -1502,10 +1457,21 @@ class _DrivePhoto extends StatefulWidget {
 }
 
 class _DrivePhotoState extends State<_DrivePhoto> {
-  late final Future<Uint8List> _bytes = AppScope.read(context).photo(widget.link);
+  late Future<Uint8List> _bytes = AppScope.read(context).photo(widget.link);
 
   /// Already downloaded (e.g. the same photo is in a bubble above): shown in the first frame.
-  late final Uint8List? _ready = AppScope.read(context).cachedPhoto(widget.link);
+  late Uint8List? _ready = AppScope.read(context).cachedPhoto(widget.link);
+
+  @override
+  void didUpdateWidget(_DrivePhoto old) {
+    super.didUpdateWidget(old);
+    // Given another photo: load that one (never keep showing the old one).
+    if (old.link != widget.link) {
+      final s = AppScope.read(context);
+      _bytes = s.photo(widget.link);
+      _ready = s.cachedPhoto(widget.link);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1527,11 +1493,11 @@ class _DrivePhotoState extends State<_DrivePhoto> {
                   cacheWidth: (math.max(widget.width, widget.height * 1.8) * MediaQuery.devicePixelRatioOf(context)).round(),
                 )
               : Container(
-                  color: const Color(0x33FFFFFF),
+                  color: const Color(0x14000000),
                   child: Center(
                     child: snap.hasError
-                        ? const Icon(Icons.image_not_supported_outlined, color: Colors.white70)
-                        : const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)),
+                        ? const Icon(Icons.image_not_supported_outlined, color: AppColors.muted)
+                        : const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.primary)),
                   ),
                 ),
         ),
@@ -1598,51 +1564,79 @@ class _Composer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final hasText = controller.text.trim().isNotEmpty;
+    // Like WhatsApp: + (photos from the gallery), a round text box with the camera inside it (hidden while typing),
+    // and the mic (send once there's text) in a round button on the right.
     return Container(
-      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+      padding: const EdgeInsets.fromLTRB(4, 6, 8, 6),
       decoration: const BoxDecoration(color: AppColors.surface, border: Border(top: BorderSide(color: AppColors.border))),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          IconButton(tooltip: 'Take a photo', onPressed: onCamera, icon: const Icon(Icons.photo_camera_rounded, color: AppColors.primary)),
-          IconButton(tooltip: 'Choose photos', onPressed: onGallery, icon: const Icon(Icons.photo_library_outlined, color: AppColors.primary)),
+          IconButton(
+            tooltip: 'Choose photos',
+            onPressed: onGallery,
+            icon: const Icon(Icons.add_rounded, size: 28, color: AppColors.primary),
+          ),
           Expanded(
-            child: TextField(
-              focusNode: focus,
-              controller: controller,
-              minLines: 1,
-              maxLines: 4,
-              maxLength: 1000,
-              textCapitalization: TextCapitalization.sentences,
-              decoration: InputDecoration(
-                hintText: listening
-                    ? 'Listening… speak your note'
-                    : replying
-                        ? 'Your note for this card'
-                        : 'Note for the last card (optional)',
-                counterText: '',
-                isDense: true,
-                contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                filled: true,
-                fillColor: AppColors.background,
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(22), borderSide: BorderSide.none),
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 46),
+              decoration: BoxDecoration(
+                color: AppColors.background,
+                borderRadius: BorderRadius.circular(24),
+                border: Border.all(color: AppColors.border),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Expanded(
+                    child: TextField(
+                      focusNode: focus,
+                      controller: controller,
+                      minLines: 1,
+                      maxLines: 5,
+                      maxLength: 1000,
+                      textCapitalization: TextCapitalization.sentences,
+                      style: const TextStyle(fontSize: 15.5),
+                      // No placeholder (like WhatsApp's box, but empty).
+                      decoration: const InputDecoration(
+                        counterText: '',
+                        isDense: true,
+                        contentPadding: EdgeInsets.fromLTRB(18, 13, 8, 13),
+                        filled: false,
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                      ),
+                    ),
+                  ),
+                  if (!hasText)
+                    IconButton(
+                      tooltip: 'Take a photo',
+                      onPressed: onCamera,
+                      icon: const Icon(Icons.photo_camera_outlined, color: AppColors.muted),
+                    ),
+                ],
               ),
             ),
           ),
           const SizedBox(width: 6),
-          hasText && !listening
-              ? IconButton.filled(
-                  tooltip: 'Send note',
-                  onPressed: onSend,
-                  style: IconButton.styleFrom(backgroundColor: AppColors.primary),
-                  icon: const Icon(Icons.send_rounded, color: Colors.white),
-                )
-              : IconButton.filled(
-                  tooltip: listening ? 'Stop' : 'Speak a note',
-                  onPressed: listening ? onSend : onMic,
-                  style: IconButton.styleFrom(backgroundColor: listening ? const Color(0xFFDC2626) : AppColors.navy),
-                  icon: Icon(listening ? Icons.stop_rounded : Icons.mic_rounded, color: Colors.white),
-                ),
+          SizedBox(
+            width: 46,
+            height: 46,
+            child: hasText && !listening
+                ? IconButton.filled(
+                    tooltip: 'Send note',
+                    onPressed: onSend,
+                    style: IconButton.styleFrom(backgroundColor: AppColors.primary),
+                    icon: const Icon(Icons.send_rounded, color: Colors.white, size: 21),
+                  )
+                : IconButton.filled(
+                    tooltip: listening ? 'Stop' : 'Speak a note',
+                    onPressed: listening ? onSend : onMic,
+                    style: IconButton.styleFrom(backgroundColor: listening ? const Color(0xFFDC2626) : AppColors.primary),
+                    icon: Icon(listening ? Icons.stop_rounded : Icons.mic_rounded, color: Colors.white, size: 22),
+                  ),
+          ),
         ],
       ),
     );

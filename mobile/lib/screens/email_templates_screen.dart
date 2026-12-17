@@ -99,6 +99,7 @@ class _EmailTemplatesScreenState extends State<EmailTemplatesScreen> {
     try {
       await _api.disconnectGmail();
       await _load();
+      if (mounted) snack(context, 'Gmail disconnected.', kind: Toast.success);
     } catch (e) {
       if (mounted) await showError(context, "Couldn't disconnect Gmail", e);
     }
@@ -645,7 +646,9 @@ class _TemplateEditorScreenState extends State<TemplateEditorScreen> {
     if (!ok || !mounted) return;
     try {
       await EmailApi(AppScope.read(context).session).delete(_t.id!);
-      if (mounted) Navigator.pop(context, true);
+      if (!mounted) return;
+      snack(context, 'Template deleted.', kind: Toast.success);
+      Navigator.pop(context, true);
     } catch (e) {
       if (mounted) await showError(context, "Couldn't delete the template", e);
     }
@@ -1031,6 +1034,7 @@ class _SentEmailsScreenState extends State<SentEmailsScreen> {
     try {
       await _api.markSentByHand(e.id);
       await _load();
+      if (mounted) snack(context, 'Marked as sent.', kind: Toast.success);
     } catch (err) {
       if (mounted) await showError(context, "Couldn't update it", err);
     }
@@ -1048,6 +1052,7 @@ class _SentEmailsScreenState extends State<SentEmailsScreen> {
     try {
       await _api.cancel(e.id);
       await _load();
+      if (mounted) snack(context, "Cancelled: the email won't be sent.", kind: Toast.success);
     } catch (err) {
       if (mounted) await showError(context, "Couldn't cancel it", err);
     }

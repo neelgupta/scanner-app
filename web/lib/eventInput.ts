@@ -13,3 +13,10 @@ export function eventName(body: unknown, allowNone = false): string | null {
   if (name.length > MAX_EVENT_NAME) throw new HttpError(400, `An event's name can be up to ${MAX_EVENT_NAME} characters.`);
   return name;
 }
+
+/** A rename's names in a request body: { name, to }, both trimmed. */
+export function eventRename(body: unknown): { from: string; to: string } {
+  const from = eventName(body)!;
+  const to = eventName({ name: (body as { to?: unknown } | null)?.to })!;
+  return { from, to };
+}

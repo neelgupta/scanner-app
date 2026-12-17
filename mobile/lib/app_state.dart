@@ -8,6 +8,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
@@ -233,22 +234,100 @@ class AppState extends ChangeNotifier {
   /// A photo already downloaded, to show at once (no loading frame).
   Uint8List? cachedPhoto(String link) => _photoBytes[link];
 
-  /// A card's photo: from Google Drive, or from our server for a card not synced yet.
+  /// A card's photo: from this phone's photo cache, else from Google Drive (or from our server for a card not
+  /// synced yet), then kept in the cache so it's downloaded only once.
   Future<Uint8List> photo(String link) {
     final cached = _photos[link];
     if (cached != null) return cached;
-    final Future<Uint8List> f;
-    if (link.startsWith(serverPhotoPrefix)) {
-      final ref = link.substring(serverPhotoPrefix.length);
-      f = Api.cardPhoto(session, ref.replaceFirst('#back', ''), back: ref.endsWith('#back'));
-    } else {
-      f = sheet.photo(link);
-    }
+    final f = _photoFromDiskOrNetwork(link);
     _photos[link] = f;
     f.then((b) => _photoBytes[link] = b, onError: (_) {
       if (identical(_photos[link], f)) _photos.remove(link);
     });
     return f;
+  }
+
+  Future<Uint8List> _photoFromDiskOrNetwork(String link) async {
+    final file = await _photoFile(link);
+    if (file != null) {
+      try {
+        if (await file.exists()) {
+          final bytes = await file.readAsBytes();
+          if (bytes.isNotEmpty) {
+            unawaited(file.setLastModified(DateTime.now()).catchError((_) {})); // recently seen: kept longest
+            return bytes;
+          }
+        }
+      } catch (_) {} // unreadable: download it again
+    }
+    final Uint8List bytes;
+    if (link.startsWith(serverPhotoPrefix)) {
+      final ref = link.substring(serverPhotoPrefix.length);
+      bytes = await Api.cardPhoto(session, ref.replaceFirst('#back', ''), back: ref.endsWith('#back'));
+    } else {
+      bytes = await sheet.photo(link);
+    }
+    if (file != null && bytes.isNotEmpty) {
+      // Written under a temporary name, then renamed: a half-written file is never read as the photo.
+      final tmp = File('${file.path}.part');
+      unawaited(tmp.writeAsBytes(bytes, flush: true).then((t) => t.rename(file.path)).then((_) => _trimPhotoCache(), onError: (_) {}));
+    }
+    return bytes;
+  }
+
+  /// Card photos saved on this phone, one folder per user. A photo never changes once saved (a new photo is a new
+  /// link), so a cached one is never out of date.
+  Future<Directory?>? _photoDir;
+  Future<Directory?> _photoFolder() => _photoDir ??= () async {
+        try {
+          final base = await getApplicationSupportDirectory();
+          final safe = user.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+          return await Directory('${base.path}/photo_cache/$safe').create(recursive: true);
+        } catch (_) {
+          return null; // no cache: photos still load, just from the network each time
+        }
+      }();
+
+  Future<File?> _photoFile(String link) async {
+    final dir = await _photoFolder();
+    if (dir == null) return null;
+    // FNV-1a hash of the link as the file name (links are long and full of characters a file name can't have).
+    var h = 0xcbf29ce484222325;
+    for (final c in utf8.encode(link)) {
+      h = (h ^ c) * 0x100000001b3;
+    }
+    return File('${dir.path}/${h.toUnsigned(64).toRadixString(16)}.img');
+  }
+
+  /// The photo cache is kept under ~300 MB: past that, the photos seen longest ago go first.
+  static const _photoCacheBytes = 300 * 1024 * 1024;
+  bool _trimming = false;
+  int _photoWrites = 0;
+
+  Future<void> _trimPhotoCache() async {
+    if (_trimming || _photoWrites++ % 20 != 0) return; // checked on the first new photo, then every 20th
+    _trimming = true;
+    try {
+      final dir = await _photoFolder();
+      if (dir == null) return;
+      final files = <(File, FileStat)>[
+        await for (final e in dir.list())
+          if (e is File && e.path.endsWith('.img')) (e, await e.stat()),
+      ];
+      var total = files.fold<int>(0, (n, f) => n + f.$2.size);
+      if (total <= _photoCacheBytes) return;
+      files.sort((a, b) => a.$2.modified.compareTo(b.$2.modified));
+      for (final (file, stat) in files) {
+        if (total <= _photoCacheBytes * 0.8) break;
+        try {
+          await file.delete();
+          total -= stat.size;
+        } catch (_) {}
+      }
+    } catch (_) {
+    } finally {
+      _trimming = false;
+    }
   }
 
   // ---------- Syncing to Google Drive ----------
@@ -316,8 +395,8 @@ class AppState extends ChangeNotifier {
             };
             if (changes.isNotEmpty) await sheet.update(row.row, changes);
           } else {
-            final front = card.hasFront ? await Api.cardPhoto(session, card.id) : null;
-            final back = card.hasBack ? await Api.cardPhoto(session, card.id, back: true) : null;
+            final front = card.hasFront ? await photo('$serverPhotoPrefix${card.id}') : null;
+            final back = card.hasBack ? await photo('$serverPhotoPrefix${card.id}#back') : null;
             final record = {for (final col in columns) col: card.record[col], cardIdColumn: card.id};
             await sheet.saveRecord(record, photo: front, backPhoto: back, photoName: _photoName(record));
           }
@@ -572,6 +651,8 @@ class AppState extends ChangeNotifier {
     currentEvent = p.getString(_k('event.current'));
     // Never sent (chosen before it was kept on the server): send it, unless there's none.
     _currentEventUnsent = p.getBool(_k('event.current.unsent')) ?? currentEvent != null;
+    // Events made on this phone the server may not have yet. Never kept (an older app): all of them, once.
+    _eventsUnsent = (p.getStringList(_k('events.unsent')) ?? events).toSet();
     customTags = p.getStringList(_k('tags')) ?? [];
     _syncDeclined = (p.getStringList(_k('sync.declined')) ?? []).toSet();
     _sheetDeletes = (p.getStringList(_k('sheet.deletes')) ?? []).toSet();
@@ -595,6 +676,7 @@ class AppState extends ChangeNotifier {
       events = [e, ...events.where((x) => x != e)].take(_maxEvents).toList();
       await p.setString(_k('event.current'), e);
       await p.setStringList(_k('events'), events);
+      await _setEventsUnsent({..._eventsUnsent, e});
     }
     notifyListeners();
     await _markCurrentEventUnsent(true);
@@ -623,6 +705,7 @@ class AppState extends ChangeNotifier {
       final r = await Api.setCurrentEvent(session, currentEvent);
       if (choice != _eventChoice) return; // chosen again meanwhile: that one is being sent
       await _markCurrentEventUnsent(false);
+      if (currentEvent != null) await _setEventsUnsent(_eventsUnsent.difference({currentEvent}));
       await _setEvents(r.events);
     } catch (_) {}
   }
@@ -636,11 +719,14 @@ class AppState extends ChangeNotifier {
     final choice = _eventChoice;
     try {
       var server = await Api.events(session);
-      final missing = events.where((e) => !server.events.contains(e)).toList();
+      // Only events made here and not sent yet: one missing from the server for another reason was renamed or
+      // deleted (maybe on another phone), and mustn't come back.
+      final missing = events.where((e) => _eventsUnsent.contains(e) && !server.events.contains(e)).toList();
       // Oldest first, so the server keeps this phone's order.
       for (final e in missing.reversed) {
         server = await Api.useEvent(session, e);
       }
+      await _setEventsUnsent({});
       if (choice != _eventChoice) return; // the user picked one meanwhile: setEvent sends it
       if (_currentEventUnsent) {
         await _sendCurrentEvent();
@@ -660,6 +746,47 @@ class AppState extends ChangeNotifier {
   }
 
   bool _syncingEvents = false;
+
+  Set<String> _eventsUnsent = {};
+
+  Future<void> _setEventsUnsent(Set<String> names) async {
+    _eventsUnsent = names;
+    final p = await SharedPreferences.getInstance();
+    await p.setStringList(_k('events.unsent'), names.toList());
+  }
+
+  /// Takes the server's answer to a rename or delete: its list and current event.
+  Future<void> _takeEvents(EventList r) async {
+    if (r.current != currentEvent) {
+      currentEvent = r.current;
+      final p = await SharedPreferences.getInstance();
+      r.current == null ? await p.remove(_k('event.current')) : await p.setString(_k('event.current'), r.current!);
+    }
+    await _setEvents(r.events);
+  }
+
+  /// Renames an event, and the cards saved under it (in the Sheet and on our server). Needs the internet.
+  /// Returns how many cards were renamed.
+  Future<int> renameEvent(String from, String to) async {
+    final name = to.trim();
+    if (name.isEmpty || name == from) return 0;
+    _eventChoice++; // an older answer from the server mustn't bring the old name back
+    await _setEventsUnsent(_eventsUnsent.difference({from}));
+    await _takeEvents(await Api.renameEvent(session, from, name));
+    var renamed = 0;
+    for (final c in contacts.where((c) => c.event?.trim() == from).toList()) {
+      await updateContact(c, {'Event': name});
+      renamed++;
+    }
+    return renamed;
+  }
+
+  /// Takes an event out of the list. Cards saved under it keep it. If it was the one chosen, new cards get none.
+  Future<void> deleteEvent(String name) async {
+    _eventChoice++;
+    await _setEventsUnsent(_eventsUnsent.difference({name}));
+    await _takeEvents(await Api.deleteEvent(session, name));
+  }
 
   Future<void> _setEvents(List<String> list) async {
     events = list.take(_maxEvents).toList();

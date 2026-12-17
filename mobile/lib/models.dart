@@ -68,6 +68,34 @@ class NityaReply {
   static List<String> searchedFrom(Object? json) => [for (final q in (json as List? ?? const [])) if (q is String) q];
 }
 
+/// What Nitya found on the web about a card: the business, and the person on it (null: the card names no one).
+class NityaResearch {
+  NityaResearch.fromJson(Map json)
+      : business = replyFrom(json['business'] as Map? ?? const {}),
+        person = json['person'] is Map ? replyFrom(json['person'] as Map) : null,
+        at = DateTime.tryParse(json['at'] as String? ?? '')?.toLocal() ?? DateTime.now();
+  final NityaReply business;
+  final NityaReply? person;
+
+  /// When she looked.
+  final DateTime at;
+
+  static NityaReply replyFrom(Map j) => NityaReply(
+        j['answer'] as String? ?? '',
+        NityaReply.sourcesFrom(j['sources']),
+        searched: NityaReply.searchedFrom(j['searched']),
+      );
+}
+
+/// One step of Nitya's research as it streams in: a part that's ready ("business" or "person"), or the whole of it.
+class NityaStep {
+  NityaStep.part(this.part, NityaReply this.reply) : done = null;
+  NityaStep.done(NityaResearch this.done) : part = null, reply = null;
+  final String? part;
+  final NityaReply? reply;
+  final NityaResearch? done;
+}
+
 /// A message in a saved Ask Nitya chat: the user's question, or Nitya's answer (`reply`).
 class NityaMessage {
   NityaMessage.fromJson(Map json)

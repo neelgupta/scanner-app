@@ -153,7 +153,9 @@ class _CardScannedScreenState extends State<CardScannedScreen> {
     final t = await askText(context, title: 'New tag', hint: 'e.g. Interested in solar');
     if (t == null || t.isEmpty) return;
     await s.addTag(t);
+    if (!mounted) return;
     setState(() => _tags.add(t));
+    snack(context, 'Tag "$t" added.', kind: Toast.success);
   }
 
   @override

@@ -35,7 +35,6 @@ class _PhotoViewer extends StatefulWidget {
 
 class _PhotoViewerState extends State<_PhotoViewer> {
   late final _pages = PageController(initialPage: widget.initial);
-  late int _index = widget.initial;
 
   /// While a photo is zoomed in, a drag moves around it instead of going to the other photo.
   bool _zoomed = false;
@@ -48,22 +47,20 @@ class _PhotoViewerState extends State<_PhotoViewer> {
 
   @override
   Widget build(BuildContext context) {
-    final many = widget.photos.length > 1;
     return Scaffold(
       backgroundColor: Colors.black,
+      // Only the back arrow over the photo, which fills the screen.
+      extendBodyBehindAppBar: true,
       appBar: AppBar(
-        backgroundColor: Colors.black,
+        backgroundColor: Colors.transparent,
         foregroundColor: Colors.white,
-        title: Text('${widget.photos[_index].label} of card${many ? '  (${_index + 1}/${widget.photos.length})' : ''}'),
+        elevation: 0,
       ),
       body: PageView.builder(
         controller: _pages,
         itemCount: widget.photos.length,
         physics: _zoomed ? const NeverScrollableScrollPhysics() : null,
-        onPageChanged: (i) => setState(() {
-          _index = i;
-          _zoomed = false;
-        }),
+        onPageChanged: (_) => setState(() => _zoomed = false),
         itemBuilder: (context, i) => _ZoomablePhoto(
           photo: widget.photos[i],
           onZoomed: (z) {
