@@ -2,16 +2,17 @@ import { z } from "zod";
 import { exchangeGmailCode, revokeGmail } from "@/lib/email";
 import { HttpError, deps, json, readJson, requireUser, route } from "@/lib/http";
 
-const ConnectIn = z.object({ code: z.string().min(10).max(2000) });
+/** web: the code came from the web panel's Google pop-up (My email → Account), not the app. */
+const ConnectIn = z.object({ code: z.string().min(10).max(2000), web: z.boolean().optional() });
 
-/** Connects the user's Gmail for sending template emails: the app's one-time code → a lasting (refresh) token. */
+/** Connects the user's Gmail for sending template emails: a one-time code → a lasting (refresh) token. */
 export const POST = route(async (req) => {
   const user = await requireUser(req);
   const parsed = ConnectIn.safeParse(await readJson(req));
   if (!parsed.success) throw new HttpError(400, "Gmail sign-in failed. Try again.");
   let account;
   try {
-    account = await exchangeGmailCode(parsed.data.code);
+    account = await exchangeGmailCode(parsed.data.code, parsed.data.web ? "postmessage" : "");
   } catch (e) {
     throw new HttpError(400, (e as Error).message);
   }

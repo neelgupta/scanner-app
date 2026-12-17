@@ -8,7 +8,7 @@ import { SearchSelect } from "./SearchSelect";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { Expired, api, timeAgo, useAdmin } from "./client";
+import { Expired, api, timeAgo, useAdmin, can, seesAll } from "./client";
 import { csvTime, downloadCsv } from "./csv";
 import { Pages } from "./Pages";
 import { DEFAULT_RANGE, DateFilter, longDay, rangeFromParams } from "./DateRange";
@@ -226,7 +226,7 @@ export default function AiUsageView() {
       <div className="toolbar ai-toolbar">
         <DateFilter range={range} earliest={data.range.earliest} onChange={setRange} />
         <span className="muted range-text">{rangeText}</span>
-        {me.admin && (
+        {seesAll(me, "ai") && (
           <SearchSelect
             label="User"
             allLabel="All users"
@@ -421,7 +421,7 @@ export default function AiUsageView() {
                 {data.byUser.slice((userPage - 1) * USER_PAGE, userPage * USER_PAGE).map((u) => (
                   <tr key={u.user_id ?? `name:${u.username ?? "-"}`}>
                     <td>
-                      {u.username && me.admin ? (
+                      {u.username && can(me, "users") ? (
                         <Link href={`/admin/users/${encodeURIComponent(u.username)}`} className="user-link" title="Open their details">
                           {u.username}
                         </Link>

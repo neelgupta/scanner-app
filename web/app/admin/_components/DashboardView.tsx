@@ -4,7 +4,7 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Expired, api, fmtDate, timeAgo, useAdmin } from "./client";
+import { Expired, api, fmtDate, timeAgo, useAdmin, can, seesAll } from "./client";
 import { csvTime, downloadCsv } from "./csv";
 import { DEFAULT_RANGE, DateFilter, longDay, rangeFromParams, ymd } from "./DateRange";
 
@@ -40,6 +40,7 @@ const fmt = (n: number) => n.toLocaleString();
 
 export default function DashboardView() {
   const { me, onExpired } = useAdmin();
+  const all = seesAll(me, "dashboard");
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
@@ -109,7 +110,7 @@ export default function DashboardView() {
       {/* While new numbers load, the old ones stay in place, faded (no jump). */}
       <div className={loading ? "dash-body loading" : "dash-body"} aria-busy={loading}>
         <div className="tiles">
-          {me.admin && (
+          {all && (
             <>
               <Tile label="App users" value={t.appUsers} sub="All accounts" />
               <Tile label="Active users" value={t.activeUsers} sub={t.appUsers ? `of ${fmt(t.appUsers)} used the app` : undefined} />
@@ -134,19 +135,19 @@ export default function DashboardView() {
           </Link>
         </div>
 
-        <ScansChart days={stats.days} subtitle={`${range.label}, ${me.admin ? "all users" : "your scans"}`} today={ymd(new Date())} />
+        <ScansChart days={stats.days} subtitle={`${range.label}, ${all ? "all users" : "your scans"}`} today={ymd(new Date())} />
 
         <div className="card list">
           <div className="card-head">
-            <h2>{me.admin ? "User activity" : "Your activity"}</h2>
-            {me.admin && (
+            <h2>{all ? "User activity" : "Your activity"}</h2>
+            {can(me, "users") && (
               <Link href="/admin/users" className="small-link">
                 Manage users →
               </Link>
             )}
           </div>
           {users.length === 0 ? (
-            <p className="muted pad">{me.admin ? "No app users yet. Add one on the Users page." : "No activity yet."}</p>
+            <p className="muted pad">{all ? "No app users yet. Add one on the Users page." : "No activity yet."}</p>
           ) : (
             <table className="activity">
               <thead>

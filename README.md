@@ -554,7 +554,7 @@ flowchart TD
     W --> K[syncApiKeys: reload API keys from DB<br/>at most every 15 s]
     K --> WK[make sure the email workers are running]
     WK --> H[Route handler]
-    H --> AUTH{"requireUser / requireStaff / requireAdmin<br/>(Bearer token)"}
+    H --> AUTH{"requireUser / requirePerm<br/>(Bearer token + role)"}
     AUTH -- invalid / expired / removed --> E401[401 → app logs out]
     AUTH -- ok --> RL{Rate limit}
     RL -- over --> E429[429]
@@ -671,9 +671,29 @@ No published template for a category means nothing is sent. Drafts never send.
 
 ### 4.6 Admin panel
 
-Open `http://localhost:8000/admin` and log in with the admin account (`npm run seed`). **Any app user** (staff
-included) can also log in here, and sees only **their own** Dashboard, Cards and AI usage: the APIs limit the data to
-the caller (`requirePanel` + `mineOnly` in `lib/http.ts`). Only admins see everyone's data and the other pages.
+Open `http://localhost:8000/admin` and log in with the admin account (`npm run seed`). **Any app user** can also log
+in here; what they see depends on their **role**.
+
+**Roles** (the **Roles** page, [web/lib/permissions.ts](web/lib/permissions.ts), [web/lib/roles.ts](web/lib/roles.ts)):
+a role gives, per page, **View / Create / Edit / Delete**, and on the pages with users' data (Dashboard, Cards, AI
+usage, Reports, Email) **Own data** or **All users**. Create/Edit/Delete include View. Every account has a role: the one picked for it
+on the Users page (**Change role**, needs Roles: Edit), or else the default role **User** (own Dashboard, Cards and AI
+usage). The **Staff** role (made from the old staff flag) sees all users' data, adds users and edits their details, and
+gets the app's share link. **Admins** (`users.admin`) can always do everything. Every admin API checks the caller with
+`requirePerm(req, page, action)` in `lib/http.ts`, which also gives `only` (the caller) when their role sees only their
+own data; the panel hides pages and buttons the role doesn't allow. Pages and their actions:
+
+| Page | Actions | Notes |
+|---|---|---|
+| Dashboard, Cards, AI usage | View + Own/All | |
+| Reports | View + Own/All | Own data: only their numbers (no sign-ups, active users, funnel or top users). |
+| Users | View, Create, Edit, Delete | Delete also restores. Only admins can change admins. Giving or ending a plan needs Plans: Edit. |
+| Roles | View, Create, Edit, Delete | Roles: Edit also lets you give users a role (so it can raise its own access: give it only to people you trust). |
+| Reports, Live map | View | |
+| Email | View, Create, Edit, Delete + Own/All | Also gives the person's own email (`/admin/my-email`, `/account`, `/sent`; in the Email menu: Templates, Gmail account, Sent for own data, or "My email" for all users): the person's own follow-up email from §3.7 on the web: connect their Gmail, templates (event, when to send: right away / time of day / by hand), buttons, files, and what was sent. Same `/email/…` APIs as the app (the web connects Gmail with Google's pop-up: `POST /email/gmail` with `web: true`). On the system email pages: sending, testing a mailbox and resending count as Edit; own data shows only Logs (the emails NoKard sent them: resend failed, cancel scheduled); Templates, Mail accounts and Routing need All users. |
+| Plans | View, Create, Edit, Delete | |
+| Settings | View, Edit | API keys, free scans, GST invoice details. |
+| Share the app | View | The app's download link in the mobile app's account menu. |
 
 The login has the same choices as the app: username or email + password (with show/hide), or **Continue with Google** (`POST /auth/google`
 with `panel: true`). From the panel, Google only logs in an existing account, found by its linked Google account or by
@@ -681,17 +701,18 @@ email, and never creates one (people sign up in the app). The button uses the Go
 `GOOGLE_CLIENT_ID`), and needs the panel's address (e.g. `https://scanner.sourcecube.io`, `http://localhost:8000`)
 under **Authorized JavaScript origins** for that client in Google Cloud Console.
 
-| Page | Who | What |
+| Page | Permission | What |
 |---|---|---|
-| **Dashboard** `/admin` | everyone (non-admins: own data) | Users, active users, scans, failed scans, drafts, per-day and per-user activity for a date range; CSV export. |
-| **Users** | admin | Add, rename, reset password, give a plan, make staff, remove (soft) / restore; user detail page. |
-| **Cards** | everyone (non-admins: own cards) | Every user's cards with search, filters, photos (full screen). |
-| **Reports** | admin | Numbers by day/week/month vs the previous period: sign-ups, scans, cards, payments, AI cost, emails. |
-| **AI usage** | everyone (non-admins: own calls) | Every AI call: who, what for, model, tokens, time, estimated cost. |
-| **Live map** | admin | Everyone with My network on. |
-| **Email** → Templates, Mail accounts, Routing, Logs | admin | System email (see §4.5). Templates are built from blocks with `{{variables}}` and a live preview. |
-| **Plans** | admin | Create plans (price, GST, days, scan limit, features), free scans count, seller details for GST invoices. |
-| **Settings** | admin | API keys (OpenAI, Gemini, Azure, Razorpay, Google web client + secret) and other global settings. |
+| **Dashboard** `/admin` | Dashboard: View (own or all) | Users, active users, scans, failed scans, drafts, per-day and per-user activity for a date range; CSV export. |
+| **Users** | Users | Add, rename, reset password, give a plan, change role, remove (soft) / restore; user detail page. |
+| **Roles** | Roles | Create, edit and delete roles with their permission matrix; see how many accounts have each. |
+| **Cards** | Cards: View (own or all) | Every user's cards with search, filters, photos (full screen). |
+| **Reports** | Reports: View (own or all) | Numbers by day/week/month vs the previous period: sign-ups, scans, cards, payments, AI cost, emails. |
+| **AI usage** | AI usage: View (own or all) | Every AI call: who, what for, model, tokens, time, estimated cost. |
+| **Live map** | Live map | Everyone with My network on. |
+| **Email** → Templates, Mail accounts, Routing, Logs | Email (own data: Logs only) | System email (see §4.5). Templates are built from blocks with `{{variables}}` and a live preview. |
+| **Plans** | Plans | Create plans (price, GST, days, scan limit, features), free scans count, seller details for GST invoices. |
+| **Settings** | Settings | API keys (OpenAI, Gemini, Azure, Razorpay, Google web client + secret) and other global settings. |
 
 ### 4.7 Database
 
@@ -721,7 +742,7 @@ erDiagram
 
 | Group | Tables |
 |---|---|
-| Accounts | `users` (scrypt hash, admin/staff flags, Google id, soft delete), `user_photos`, `usage_users`, `usage_days` |
+| Accounts | `users` (scrypt hash, admin flag, role, Google id, soft delete), `roles`, `user_photos`, `usage_users`, `usage_days` |
 | Cards | `cards` (record JSON + photos, `drive` synced/not_synced, `saved_at`, `deleted_at`), `events`, `network`, `nitya_messages` |
 | Billing | `plans`, `accounts`, `payments` (paise, GST, invoice no.), `invoice_counters`, `settings` |
 | User emails | `email_templates`, `email_attachments`, `gmail_accounts`, `email_outbox`, `email_clicks` |
@@ -836,7 +857,7 @@ BACKEND_URL=http://<this-pc-ip>:8000 ./build_release.sh        # test build agai
 ```
 
 This writes `release/card-scanner.apk` with the server address and Google client ID built in (no settings for users
-to enter). The server offers it at `/app.apk`; staff get a share link for it in the app's account menu.
+to enter). The server offers it at `/app.apk`; roles with "Share the app" (and admins) get a share link for it in the app's account menu.
 
 Without `BACKEND_URL` the script uses `PUBLIC_URL` from `web/.env`, then the Cloud Run address.
 

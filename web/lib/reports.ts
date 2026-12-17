@@ -93,7 +93,12 @@ export class ReportStore {
     private readonly usdToInr: number,
   ) {}
 
-  async report(from: string, to: string, group: Group): Promise<Report> {
+  /** With username: only that user's numbers (their sign-up, scans, cards, payments, AI cost and emails). */
+  async report(from: string, to: string, group: Group, username?: string): Promise<Report> {
+    const user = username ?? null;
+    /** "Only this user's rows" for the user's parameter n (no-op without a user). */
+    const mine = (col: string, n: number) => `($${n}::text is null or ${col} = $${n})`;
+    const mineId = (col: string, n: number) => `($${n}::text is null or ${col} = (select id from users where username = $${n}))`;
     const days = daysBetween(from, to);
     const prevTo = addDays(from, -1);
     const prevFrom = addDays(from, -days);
@@ -104,25 +109,25 @@ export class ReportStore {
       `${col} >= ($${a}::date::timestamp at time zone $1::interval) and ${col} < (($${b}::date + 1)::timestamp at time zone $1::interval)`;
     const day = (col: string) => `to_char((${col} at time zone $1::interval)::date, 'YYYY-MM-DD')`;
     const TZ = utcOffset();
-    const p = [TZ, prevFrom, to];
+    const p = [TZ, prevFrom, to, user];
 
     const [signups, usage, cards, paid, ai, mail] = await Promise.all([
-      this.db.query<DayRow>(`select ${day("created")} as d, count(*)::int as n from users where not admin and ${span("created", 2, 3)} group by 1`, p),
+      this.db.query<DayRow>(`select ${day("created")} as d, count(*)::int as n from users where not admin and ${span("created", 2, 3)} and ${mine("username", 4)} group by 1`, p),
       this.db.query<{ username: string; d: string; scans: number; scan_errors: number; drafts: number; requests: number }>(
         `select u.username, to_char(d.day, 'YYYY-MM-DD') as d, d.scans, d.scan_errors, d.drafts, d.requests
            from usage_days d join users u on u.username = d.username and not u.admin
-          where d.day between $1::date and $2::date`,
-        [prevFrom, to],
+          where d.day between $1::date and $2::date and ${mine("u.username", 3)}`,
+        [prevFrom, to, user],
       ),
-      this.db.query<DayRow>(`select ${day("saved_at")} as d, count(*)::int as n from cards where ${span("saved_at", 2, 3)} group by 1`, p),
+      this.db.query<DayRow>(`select ${day("saved_at")} as d, count(*)::int as n from cards where ${span("saved_at", 2, 3)} and ${mineId("user_id", 4)} group by 1`, p),
       this.db.query<DayRow & { gst: number }>(
         `select ${day("paid_at")} as d, count(*)::int as n, coalesce(sum(total), 0)::bigint as x, coalesce(sum(gst), 0)::bigint as gst
-           from payments where status = 'paid' and ${span("paid_at", 2, 3)} group by 1`,
+           from payments where status = 'paid' and ${span("paid_at", 2, 3)} and ${mine("username", 4)} group by 1`,
         p,
       ),
-      this.db.query<DayRow>(`select ${day("at")} as d, coalesce(sum(cost_usd), 0)::float8 as x from ai_usage where ${span("at", 2, 3)} group by 1`, p),
+      this.db.query<DayRow>(`select ${day("at")} as d, coalesce(sum(cost_usd), 0)::float8 as x from ai_usage where ${span("at", 2, 3)} and ${mine("username", 4)} group by 1`, p),
       this.db.query<DayRow & { status: string }>(
-        `select ${day("sent_at")} as d, status, count(*)::int as n from mail_logs where ${span("sent_at", 2, 3)} group by 1, 2`,
+        `select ${day("sent_at")} as d, status, count(*)::int as n from mail_logs where ${span("sent_at", 2, 3)} and ${mine("username", 4)} group by 1, 2`,
         p,
       ),
     ]);
@@ -181,35 +186,37 @@ export class ReportStore {
       d = next;
     }
 
-    const cur = [TZ, from, to];
+    const cur = [TZ, from, to, user];
     const [now, byPlan, topUsage, topCards, topPaid, topAi, funnel, signupKinds] = await Promise.all([
       this.db.query<{ app_users: number; on_plan: number }>(
-        `select (select count(*)::int from users where not admin and removed_at is null) as app_users,
+        `select (select count(*)::int from users where not admin and removed_at is null and ${mine("username", 1)}) as app_users,
                 (select count(*)::int from accounts a join users u on u.username = a.username and u.removed_at is null
-                  where a.plan_id is not null and a.expires_at > now()) as on_plan`,
+                  where a.plan_id is not null and a.expires_at > now() and ${mine("u.username", 1)}) as on_plan`,
+        [user],
       ),
       this.db.query<{ plan: string; n: number; total: number; gst: number }>(
         `select plan_name as plan, count(*)::int as n, sum(total)::bigint as total, sum(gst)::bigint as gst
-           from payments where status = 'paid' and ${span("paid_at", 2, 3)} group by 1 order by 3 desc`,
+           from payments where status = 'paid' and ${span("paid_at", 2, 3)} and ${mine("username", 4)} group by 1 order by 3 desc`,
         cur,
       ),
       this.db.query<{ username: string; name: string | null; removed: boolean; scans: number }>(
         `select u.username, u.name, u.removed_at is not null as removed, sum(d.scans)::int as scans
            from usage_days d join users u on u.username = d.username and not u.admin
-          where d.day between $1::date and $2::date group by 1, 2, 3 having sum(d.scans) > 0 order by 4 desc, 1`,
-        [from, to],
+          where d.day between $1::date and $2::date and ${mine("u.username", 3)}
+          group by 1, 2, 3 having sum(d.scans) > 0 order by 4 desc, 1`,
+        [from, to, user],
       ),
       this.db.query<{ username: string; n: number }>(
         `select u.username, count(*)::int as n from cards c join users u on u.id = c.user_id
-          where ${span("c.saved_at", 2, 3)} group by 1`,
+          where ${span("c.saved_at", 2, 3)} and ${mine("u.username", 4)} group by 1`,
         cur,
       ),
       this.db.query<{ username: string; x: number }>(
-        `select username, sum(total)::bigint as x from payments where status = 'paid' and ${span("paid_at", 2, 3)} group by 1`,
+        `select username, sum(total)::bigint as x from payments where status = 'paid' and ${span("paid_at", 2, 3)} and ${mine("username", 4)} group by 1`,
         cur,
       ),
       this.db.query<{ username: string; x: number }>(
-        `select username, sum(cost_usd)::float8 as x from ai_usage where username is not null and ${span("at", 2, 3)} group by 1`,
+        `select username, sum(cost_usd)::float8 as x from ai_usage where username is not null and ${span("at", 2, 3)} and ${mine("username", 4)} group by 1`,
         cur,
       ),
       // People who signed up in the range: how many went on to scan, save a card and pay (at any time since).
@@ -219,12 +226,12 @@ export class ReportStore {
                 count(*) filter (where exists (select 1 from cards c where c.user_id = u.id and c.saved_at is not null))::int as saved,
                 count(*) filter (where exists (select 1 from payments p where p.user_id = u.id and p.status = 'paid'))::int as paid
            from users u left join usage_users s on s.username = u.username
-          where not u.admin and ${span("u.created", 2, 3)}`,
+          where not u.admin and ${span("u.created", 2, 3)} and ${mine("u.username", 4)}`,
         cur,
       ),
       this.db.query<{ google: number; password: number }>(
         `select count(*) filter (where google_sub is not null)::int as google, count(*) filter (where google_sub is null)::int as password
-           from users where not admin and ${span("created", 2, 3)}`,
+           from users where not admin and ${span("created", 2, 3)} and ${mine("username", 4)}`,
         cur,
       ),
     ]);

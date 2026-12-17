@@ -8,7 +8,7 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Expired, api, rupees, useAdmin } from "./client";
+import { Expired, api, rupees, useAdmin, seesAll } from "./client";
 import { downloadCsv } from "./csv";
 import { DateFilter, type Preset, longDay, rangeFromParams, ymd } from "./DateRange";
 import { Pages } from "./Pages";
@@ -91,7 +91,9 @@ function change(cur: number, prev: number, upIsGood: boolean | null): { text: st
 const USER_PAGE = 10;
 
 export default function ReportsView() {
-  const { onExpired } = useAdmin();
+  const { me, onExpired } = useAdmin();
+  /** A role with own data sees only the signed-in person's numbers: no sign-ups, active users, funnel or top users. */
+  const all = seesAll(me, "reports");
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
@@ -176,7 +178,9 @@ export default function ReportsView() {
         <div>
           <h1>Reports</h1>
           <p className="muted">
-            How NoKard is doing over time, compared with the period before. Right now: {n(data.now.appUsers)} app users, {n(data.now.onPlan)} on a plan.
+            {all
+              ? `How NoKard is doing over time, compared with the period before. Right now: ${n(data.now.appUsers)} app users, ${n(data.now.onPlan)} on a plan.`
+              : "Your own numbers over time, compared with the period before."}
           </p>
         </div>
         <div className="rp-actions">
@@ -215,7 +219,7 @@ export default function ReportsView() {
 
       <div className={loading ? "dash-body loading" : "dash-body"} aria-busy={loading}>
         <div className="tiles tiles-4">
-          {TILES.map((m) => {
+          {TILES.filter((m) => all || (m !== "newUsers" && m !== "activeUsers")).map((m) => {
             const c = change(t[m], p[m], METRIC[m].upIsGood);
             const sub =
               m === "scans" && data.scanErrors.current
@@ -296,67 +300,71 @@ export default function ReportsView() {
             )}
           </div>
 
-          <div className="card">
-            <div className="card-head">
-              <div>
-                <h2>New users: what they did next</h2>
-                <p className="muted">People who signed up in this range, and how many have since scanned, saved and paid.</p>
+          {all && (
+            <div className="card">
+              <div className="card-head">
+                <div>
+                  <h2>New users: what they did next</h2>
+                  <p className="muted">People who signed up in this range, and how many have since scanned, saved and paid.</p>
+                </div>
               </div>
+              <Funnel f={data.funnel} />
             </div>
-            <Funnel f={data.funnel} />
-          </div>
+          )}
         </div>
 
-        <div className="card list">
-          <div className="card-head">
-            <div>
-              <h2>Top users</h2>
-              <p className="muted">Everyone who scanned in this range, most scans first. Click a name to open their details.</p>
+        {all && (
+          <div className="card list">
+            <div className="card-head">
+              <div>
+                <h2>Top users</h2>
+                <p className="muted">Everyone who scanned in this range, most scans first. Click a name to open their details.</p>
+              </div>
             </div>
-          </div>
-          {data.topUsers.length === 0 ? (
-            <p className="muted pad">No scans in this range{usageCut ? " (scans are kept for 120 days)" : ""}.</p>
-          ) : (
-            <table className="compact">
-              <thead>
-                <tr>
-                  <th>User</th>
-                  <th className="num">Scans</th>
-                  <th className="num">Cards saved</th>
-                  <th className="num">Paid</th>
-                  <th className="num">AI cost</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.topUsers.slice((userPage - 1) * USER_PAGE, userPage * USER_PAGE).map((u) => (
-                  <tr key={u.username}>
-                    <td>
-                      <Link href={`/admin/users/${encodeURIComponent(u.username)}`} className="user-link">
-                        {u.name || u.username}
-                      </Link>
-                      {u.removed && <span className="badge off rp-removed">REMOVED</span>}
-                      {u.name && <div className="name">{u.username}</div>}
-                    </td>
-                    <td className="num">
-                      <strong>{n(u.scans)}</strong>
-                    </td>
-                    <td className="num">{n(u.cardsSaved)}</td>
-                    <td className="num">{u.revenue ? rupees(u.revenue) : "—"}</td>
-                    <td className="num">{u.aiCost ? inr(u.aiCost) : "—"}</td>
+            {data.topUsers.length === 0 ? (
+              <p className="muted pad">No scans in this range{usageCut ? " (scans are kept for 120 days)" : ""}.</p>
+            ) : (
+              <table className="compact">
+                <thead>
+                  <tr>
+                    <th>User</th>
+                    <th className="num">Scans</th>
+                    <th className="num">Cards saved</th>
+                    <th className="num">Paid</th>
+                    <th className="num">AI cost</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-          {data.topUsers.length > USER_PAGE && (
-            <div className="pager">
-              <span className="muted">
-                {n((userPage - 1) * USER_PAGE + 1)}–{n(Math.min(userPage * USER_PAGE, data.topUsers.length))} of {n(data.topUsers.length)} users
-              </span>
-              <Pages page={userPage} count={Math.ceil(data.topUsers.length / USER_PAGE)} onPage={setUserPage} />
-            </div>
-          )}
-        </div>
+                </thead>
+                <tbody>
+                  {data.topUsers.slice((userPage - 1) * USER_PAGE, userPage * USER_PAGE).map((u) => (
+                    <tr key={u.username}>
+                      <td>
+                        <Link href={`/admin/users/${encodeURIComponent(u.username)}`} className="user-link">
+                          {u.name || u.username}
+                        </Link>
+                        {u.removed && <span className="badge off rp-removed">REMOVED</span>}
+                        {u.name && <div className="name">{u.username}</div>}
+                      </td>
+                      <td className="num">
+                        <strong>{n(u.scans)}</strong>
+                      </td>
+                      <td className="num">{n(u.cardsSaved)}</td>
+                      <td className="num">{u.revenue ? rupees(u.revenue) : "—"}</td>
+                      <td className="num">{u.aiCost ? inr(u.aiCost) : "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            {data.topUsers.length > USER_PAGE && (
+              <div className="pager">
+                <span className="muted">
+                  {n((userPage - 1) * USER_PAGE + 1)}–{n(Math.min(userPage * USER_PAGE, data.topUsers.length))} of {n(data.topUsers.length)} users
+                </span>
+                <Pages page={userPage} count={Math.ceil(data.topUsers.length / USER_PAGE)} onPage={setUserPage} />
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       <p className="muted small-line">

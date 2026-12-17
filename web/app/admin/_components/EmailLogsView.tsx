@@ -10,7 +10,8 @@ import { CATEGORIES, categoryLabel } from "@/lib/mailShared";
 import { Expired, api, readToken } from "./client";
 import { Dialog, type DialogSpec } from "./Dialog";
 import { Pages } from "./Pages";
-import { EmailFrame, EmailHeader, type MailLog, type Scheduled, fmtDateTime, useFail } from "./emailClient";
+import Link from "next/link";
+import { EmailFrame, EmailHeader, type MailLog, type Scheduled, fmtDateTime, useEmailPerms, useFail } from "./emailClient";
 
 type Page = { logs: MailLog[]; total: number; counts: { sent: number; failed: number } };
 type Filters = { status: "" | "sent" | "failed"; category: string; q: string; from: string; to: string };
@@ -32,6 +33,7 @@ const query = (f: Filters, offset?: number) => {
 
 export default function EmailLogsView() {
   const fail = useFail();
+  const perm = useEmailPerms();
   const [filters, setFilters] = useState<Filters>({ status: "", category: "", q: "", from: "", to: "" });
   const [search, setSearch] = useState("");
   const [offset, setOffset] = useState(0);
@@ -117,7 +119,19 @@ export default function EmailLogsView() {
 
   return (
     <>
-      <EmailHeader title="Email logs" sub="Every email NoKard tried to send: one row per attempt. Failed ones can be sent again." />
+      {perm.all ? (
+        <EmailHeader title="Email logs" sub="Every email NoKard tried to send: one row per attempt. Failed ones can be sent again." />
+      ) : (
+        <>
+          <EmailHeader
+            title="Emails from NoKard"
+            sub="Emails NoKard sent to you: welcome, plan bought or ending, password reset and announcements."
+          />
+          <p className="muted small-line">
+            The follow-up emails you send from your own Gmail are under <Link href="/admin/my-email/sent">Email › Logs</Link>.
+          </p>
+        </>
+      )}
       {error && <p className="error">{error}</p>}
 
       {scheduled && scheduled.length > 0 && (
@@ -145,9 +159,11 @@ export default function EmailLogsView() {
                     <td>{s.subject}</td>
                     <td className="menu-cell">
                       {s.status === "pending" ? (
-                        <button className="danger" onClick={() => cancel(s)}>
-                          Cancel
-                        </button>
+                        perm.del && (
+                          <button className="danger" onClick={() => cancel(s)}>
+                            Cancel
+                          </button>
+                        )
                       ) : (
                         <span className="muted">Sending…</span>
                       )}
@@ -295,6 +311,7 @@ type Preview = { log: MailLog; html: string | null; cc: string | null; bcc: stri
 
 function LogDialog({ log, onClose, onResent }: { log: MailLog; onClose: () => void; onResent: () => void }) {
   const fail = useFail();
+  const perm = useEmailPerms();
   const [p, setP] = useState<Preview | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -360,7 +377,7 @@ function LogDialog({ log, onClose, onResent }: { log: MailLog; onClose: () => vo
           <button onClick={onClose} disabled={busy}>
             Close
           </button>
-          {canResend && (
+          {canResend && perm.edit && (
             <button className="primary" onClick={resend} disabled={busy}>
               {busy ? "Sending…" : "Send again"}
             </button>

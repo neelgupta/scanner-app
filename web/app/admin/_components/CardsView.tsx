@@ -7,7 +7,7 @@
 import { SearchSelect } from "./SearchSelect";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { Expired, adminImage, api, fmtDate, useAdmin } from "./client";
+import { Expired, adminImage, api, fmtDate, useAdmin, seesAll } from "./client";
 import { csvTime, downloadCsv } from "./csv";
 import { Pages } from "./Pages";
 
@@ -271,7 +271,7 @@ export default function CardsView() {
             style={{ minWidth: 280 }}
           />
         </form>
-        {me.admin && (
+        {seesAll(me, "cards") && (
           <SearchSelect
             label="User"
             allLabel="All users"

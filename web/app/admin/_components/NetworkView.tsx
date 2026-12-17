@@ -8,7 +8,7 @@
 import "leaflet/dist/leaflet.css";
 import type * as Leaflet from "leaflet";
 import { useEffect, useRef, useState } from "react";
-import { Expired, api, timeAgo, useAdmin } from "./client";
+import { Expired, api, timeAgo, useAdmin, can } from "./client";
 import { Pages } from "./Pages";
 
 type Member = {
@@ -214,7 +214,7 @@ export default function NetworkView() {
     map.current.fitBounds(L.current.latLngBounds(shown.map((p) => [p.lat, p.lng] as [number, number])).pad(0.3), { maxZoom: 15 });
   };
 
-  if (me && !me.admin) return <p className="center">Only admins can see the Live map.</p>;
+  if (me && !can(me, "network")) return <p className="center">Your role doesn&apos;t include the Live map.</p>;
 
   const live = (members ?? []).filter((m) => !m.stale).length;
   const stale = (members ?? []).length - live;

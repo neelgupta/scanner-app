@@ -1,4 +1,4 @@
-import { deps, json, mineOnly, requirePanel, route } from "@/lib/http";
+import { deps, json, requirePerm, route } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
 
@@ -11,7 +11,7 @@ const KINDS = ["saved", "scanned", "removed"] as const;
  * A non-admin gets only their own cards.
  */
 export const GET = route(async (req) => {
-  const only = mineOnly(await requirePanel(req));
+  const { only } = await requirePerm(req, "cards");
   const p = new URL(req.url).searchParams;
   const all = p.get("all") === "1";
   const page = Math.max(Number(p.get("page")) || 1, 1);

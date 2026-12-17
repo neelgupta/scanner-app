@@ -1,14 +1,20 @@
 import { z } from "zod";
 import { statusOf } from "@/lib/billing";
 import { planView } from "@/lib/checkout";
-import { HttpError, deps, json, publicOrigin, readJson, requireAdmin, route } from "@/lib/http";
+import { HttpError, deps, json, publicOrigin, readJson, requirePerm, requireUser, route } from "@/lib/http";
+import { can } from "@/lib/permissions";
 import { invoiceLink, sellerReady, stateOf } from "@/lib/invoice";
 
 export const dynamic = "force-dynamic";
 
-/** The Plans page: settings, every plan (with how many users are on it), payments and totals. */
+/**
+ * The Plans page: settings, every plan (with how many users are on it), payments and totals. The Settings page reads
+ * it too (free scans, invoice details), so either page's View permission will do.
+ */
 export const GET = route(async (req) => {
-  await requireAdmin(req);
+  const me = await requireUser(req);
+  const perms = await deps.roles.permissionsFor(me);
+  if (!can(perms, "plans") && !can(perms, "settings")) throw new HttpError(403, "Your role doesn't allow this (Plans: view). Ask an admin.");
   const [settings, accounts, users, allPayments, plans, invoice] = await Promise.all([
     deps.billing.settings(),
     deps.billing.accounts(),
@@ -57,7 +63,7 @@ const SettingsIn = z.object({ freeScans: z.number().int().min(0).max(1000) });
 
 /** Changes the number of free scans new and existing users get. */
 export const PATCH = route(async (req) => {
-  const me = await requireAdmin(req);
+  const { me } = await requirePerm(req, "settings", "edit");
   const parsed = SettingsIn.safeParse(await readJson(req));
   if (!parsed.success) throw new HttpError(400, "Free scans must be a whole number from 0 to 1000.");
   const settings = await deps.billing.setSettings(parsed.data);

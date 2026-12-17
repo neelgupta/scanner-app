@@ -7,7 +7,7 @@
  */
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { ApiKeysCard } from "./ApiKeysCard";
-import { type InvoiceSettings, Expired, api, useAdmin } from "./client";
+import { type InvoiceSettings, Expired, api, useAdmin, can } from "./client";
 import { Dialog, type DialogSpec } from "./Dialog";
 
 type Billing = { settings: { freeScans: number }; paymentsEnabled: boolean; invoice: InvoiceSettings };
@@ -19,7 +19,8 @@ const SECTIONS = [
 ];
 
 export default function SettingsView() {
-  const { onExpired } = useAdmin();
+  const { me, onExpired } = useAdmin();
+  const canEdit = can(me, "settings", "edit");
   const [data, setData] = useState<Billing | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editingInvoice, setEditingInvoice] = useState(false);
@@ -95,7 +96,7 @@ export default function SettingsView() {
                 Every user gets <strong>{data.settings.freeScans}</strong> free scans when they sign up. After that, they need a plan.
               </p>
             </div>
-            <button onClick={editFreeScans}>Change</button>
+            {canEdit && <button onClick={editFreeScans}>Change</button>}
           </div>
 
           <div id="invoices" className="settings-section">
@@ -126,9 +127,11 @@ export default function SettingsView() {
                     </p>
                   )}
                 </div>
-                <button className={data.invoice.ready ? "" : "primary"} onClick={() => setEditingInvoice(true)}>
-                  {data.invoice.ready ? "Edit" : "Set up"}
-                </button>
+                {canEdit && (
+                  <button className={data.invoice.ready ? "" : "primary"} onClick={() => setEditingInvoice(true)}>
+                    {data.invoice.ready ? "Edit" : "Set up"}
+                  </button>
+                )}
               </div>
             )}
           </div>

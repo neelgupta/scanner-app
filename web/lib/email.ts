@@ -536,14 +536,16 @@ export class EmailStore {
       [userId],
     );
     const days = await this.db.query(
-      `with d as (select generate_series((now() at time zone $2)::date - 13, (now() at time zone $2)::date, '1 day')::date as day)
+      // Passed as an offset from UTC, not the zone name: phones and browsers may call India "Asia/Calcutta", which
+      // PostgreSQL doesn't know (it uses "Asia/Kolkata").
+      `with d as (select generate_series((now() at time zone $2::interval)::date - 13, (now() at time zone $2::interval)::date, '1 day')::date as day)
        select to_char(d.day, 'YYYY-MM-DD') as day,
          (select count(*)::int from email_outbox o where o.user_id = $1 and o.status = 'sent'
-            and (o.sent_at at time zone $2)::date = d.day) as sent,
+            and (o.sent_at at time zone $2::interval)::date = d.day) as sent,
          (select count(*)::int from email_clicks c join email_outbox o on o.id = c.outbox_id
-            where o.user_id = $1 and (c.clicked_at at time zone $2)::date = d.day) as clicks
+            where o.user_id = $1 and (c.clicked_at at time zone $2::interval)::date = d.day) as clicks
        from d order by d.day`,
-      [userId, tz],
+      [userId, `${tzOffset(tz, new Date())} minutes`],
     );
     const top = await this.db.query(
       `select o.buttons -> c.button ->> 'label' as label, t.title as template, count(*)::int as clicks,
@@ -699,8 +701,11 @@ async function accessToken(userId: string, encryptedRefresh: string): Promise<st
   return body.access_token;
 }
 
-/** A sign-in code from the app (gmail.send) → the refresh token and the Gmail address. */
-export async function exchangeGmailCode(code: string): Promise<{ email: string; refreshToken: string }> {
+/**
+ * A sign-in code (gmail.send) → the refresh token and the Gmail address. From the app the code has no redirect; from
+ * the web panel's Google pop-up (Google Identity Services) it was made for "postmessage".
+ */
+export async function exchangeGmailCode(code: string, redirectUri: "" | "postmessage" = ""): Promise<{ email: string; refreshToken: string }> {
   if (!config.google.webClientId || !config.google.clientSecret)
     throw new Error("Gmail sending isn't set up on the server yet (admin panel → Settings → API keys → Google).");
   const res = await fetch("https://oauth2.googleapis.com/token", {
@@ -711,7 +716,7 @@ export async function exchangeGmailCode(code: string): Promise<{ email: string; 
       client_id: config.google.webClientId,
       client_secret: config.google.clientSecret,
       grant_type: "authorization_code",
-      redirect_uri: "",
+      redirect_uri: redirectUri,
     }),
     signal: AbortSignal.timeout(15_000),
   });

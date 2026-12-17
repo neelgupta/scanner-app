@@ -830,3 +830,34 @@ td.rp-share-col{white-space:nowrap}
 .login-or::before,.login-or::after{content:"";flex:1;height:1px;background:var(--border)}
 .login-google{display:flex;justify-content:center;min-height:44px}
 .login-google-btn{width:100%;display:flex;justify-content:center}
+
+/* Roles page: the role list, and the permission matrix in the role drawer (wider than the usual drawer). */
+.drawer:has(.role-form){width:min(640px,100%)}
+table.roles td{vertical-align:top}
+table.roles .badge{margin-left:8px}
+.role-desc{font-size:13px;margin-top:2px}
+.role-summary{color:#344054;font-size:13px;max-width:520px}
+.perm-head{display:flex;align-items:center;justify-content:space-between;margin:18px 0 8px}
+.perm-head h3{margin:0;font-size:15px}
+.perm-head .link{padding:4px 6px}
+.perm-table-wrap{border:1px solid var(--border);border-radius:10px;overflow-x:auto}
+table.perm-table{width:100%;border-collapse:collapse}
+table.perm-table th,table.perm-table td{padding:8px 10px;border-bottom:1px solid var(--border);text-align:left;font-size:13.5px}
+table.perm-table tr:last-child td{border-bottom:none}
+table.perm-table th{background:var(--bg);font-weight:600;font-size:12.5px;color:#475467}
+table.perm-table .perm-col{text-align:center;width:64px}
+table.perm-table input[type=checkbox]{width:16px;height:16px;margin:0;box-shadow:none;cursor:pointer}
+table.perm-table select{padding:5px 28px 5px 8px;font-size:13px;background-position:right 8px center}
+.perm-hint{font-size:12.5px;color:var(--muted);margin-top:10px}
+
+/* My email: the signed-in person's own follow-up emails. */
+.my-sub{font-size:12.5px;margin-top:2px}
+.my-section{margin:22px 0 10px;font-size:15px}
+.my-vars{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:-6px 0 8px;font-size:12.5px}
+.my-vars .chip{padding:3px 9px;font-size:12px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.my-button-row{display:grid;grid-template-columns:1fr 1.4fr auto;gap:8px;align-items:center;margin-bottom:8px}
+.my-button-row input{margin:0}
+.my-files{list-style:none;padding:0;margin:0 0 10px}
+.my-files li{display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--border)}
+.badge.warn-badge{background:var(--hot-soft);color:var(--hot)}
+.badge.failed-badge{background:#fef3f2;color:var(--red)}

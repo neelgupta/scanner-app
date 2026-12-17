@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { type AdminCard, stateOf } from "./CardsView";
-import { Expired, adminImage, api, timeAgo, useAdmin } from "./client";
+import { Expired, adminImage, api, timeAgo, useAdmin, can } from "./client";
 
 const v = (r: AdminCard["record"], k: string) => r[k]?.trim() || null;
 const when = (iso: string | null) =>
@@ -233,7 +233,7 @@ export default function CardDetailView({ id }: { id: string }) {
               <dl className="cd-kv">
                 <dt>User</dt>
                 <dd>
-                  {me.admin ? (
+                  {can(me, "users") ? (
                     <Link href={`/admin/users/${encodeURIComponent(card.username)}`}>{card.name ?? card.username}</Link>
                   ) : (
                     card.name ?? card.username

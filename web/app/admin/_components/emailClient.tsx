@@ -6,7 +6,7 @@ import type { MailAccount } from "@/lib/mailAccounts";
 import type { MailLog, RoutingRule, Scheduled } from "@/lib/mailSend";
 import { type Block, SAMPLE_VALUES, renderTemplate, wrapLayout } from "@/lib/mailShared";
 import type { MailTemplate } from "@/lib/mailTemplates";
-import { Expired, useAdmin } from "./client";
+import { Expired, can, seesAll, useAdmin } from "./client";
 
 export type { Block, MailAccount, MailLog, MailTemplate, RoutingRule, Scheduled };
 
@@ -34,6 +34,12 @@ export function Toggle({ on, label, disabled, onChange }: { on: boolean; label: 
 }
 
 /** Errors from the API: an expired login goes back to the login screen; anything else is returned to show. */
+/** What the signed-in person's role lets them do on the Email pages. */
+export function useEmailPerms() {
+  const { me } = useAdmin();
+  return { create: can(me, "email", "create"), edit: can(me, "email", "edit"), del: can(me, "email", "delete"), all: seesAll(me, "email") };
+}
+
 export function useFail() {
   const { onExpired } = useAdmin();
   return useCallback(
