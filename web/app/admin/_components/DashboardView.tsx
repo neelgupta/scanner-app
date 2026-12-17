@@ -39,7 +39,7 @@ type Stats = {
 const fmt = (n: number) => n.toLocaleString();
 
 export default function DashboardView() {
-  const { onExpired } = useAdmin();
+  const { me, onExpired } = useAdmin();
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
@@ -109,8 +109,12 @@ export default function DashboardView() {
       {/* While new numbers load, the old ones stay in place, faded (no jump). */}
       <div className={loading ? "dash-body loading" : "dash-body"} aria-busy={loading}>
         <div className="tiles">
-          <Tile label="App users" value={t.appUsers} sub="All accounts" />
-          <Tile label="Active users" value={t.activeUsers} sub={t.appUsers ? `of ${fmt(t.appUsers)} used the app` : undefined} />
+          {me.admin && (
+            <>
+              <Tile label="App users" value={t.appUsers} sub="All accounts" />
+              <Tile label="Active users" value={t.activeUsers} sub={t.appUsers ? `of ${fmt(t.appUsers)} used the app` : undefined} />
+            </>
+          )}
           <Tile label="Scans" value={t.scans} sub={`${perDay < 10 ? perDay.toFixed(1) : Math.round(perDay)} per day on average`} />
           <Tile label="Couldn't be read" value={t.scanErrors} sub={t.scans + t.scanErrors ? `${Math.round((t.scanErrors / (t.scans + t.scanErrors)) * 100)}% of attempts` : undefined} />
           <Tile label="AI drafts" value={t.drafts} sub="Follow-up messages" />
@@ -130,17 +134,19 @@ export default function DashboardView() {
           </Link>
         </div>
 
-        <ScansChart days={stats.days} subtitle={`${range.label}, all users`} today={ymd(new Date())} />
+        <ScansChart days={stats.days} subtitle={`${range.label}, ${me.admin ? "all users" : "your scans"}`} today={ymd(new Date())} />
 
         <div className="card list">
           <div className="card-head">
-            <h2>User activity</h2>
-            <Link href="/admin/users" className="small-link">
-              Manage users →
-            </Link>
+            <h2>{me.admin ? "User activity" : "Your activity"}</h2>
+            {me.admin && (
+              <Link href="/admin/users" className="small-link">
+                Manage users →
+              </Link>
+            )}
           </div>
           {users.length === 0 ? (
-            <p className="muted pad">No app users yet. Add one on the Users page.</p>
+            <p className="muted pad">{me.admin ? "No app users yet. Add one on the Users page." : "No activity yet."}</p>
           ) : (
             <table className="activity">
               <thead>

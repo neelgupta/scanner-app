@@ -17,7 +17,8 @@ const nextConfig: NextConfig = {
         headers: [
           { key: "X-Frame-Options", value: "DENY" },
           { key: "X-Content-Type-Options", value: "nosniff" },
-          { key: "Referrer-Policy", value: "no-referrer" },
+          // Not "no-referrer": Google's sign-in button needs to see which site it's on (the origin only, no path).
+          { key: "Referrer-Policy", value: "strict-origin" },
           { key: "Cache-Control", value: "no-store" },
         ],
       },

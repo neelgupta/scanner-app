@@ -113,7 +113,7 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
   try {
     data = await res.json();
   } catch {}
-  if (res.status === 401 && path !== "/login") throw new Expired("Your login has expired. Please log in again.");
+  if (res.status === 401 && path !== "/login" && path !== "/auth/google") throw new Expired("Your login has expired. Please log in again.");
   if (!res.ok) throw new Error(data.detail || `Something went wrong (${res.status}).`);
   return data as T;
 }

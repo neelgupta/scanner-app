@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { statusOf } from "@/lib/billing";
-import { HttpError, deps, json, publicOrigin, readJson, canManage, requireAdmin, requireStaff, route } from "@/lib/http";
+import { HttpError, canManage, deps, json, publicOrigin, readJson, requireAdmin, route } from "@/lib/http";
 import { invoiceLink, sellerReady } from "@/lib/invoice";
 import { ProfileFields, avatarUrl, firstIssue, toAvatar } from "@/lib/profile";
 import { dayKey } from "@/lib/stats";
@@ -16,7 +16,7 @@ const STATUSES = ["paid", "created", "expired", "failed"];
  * AI usage and payments, and the cards they saved (with whether each is in their Google Sheet yet).
  */
 export const GET = route(async (req, ctx: Ctx) => {
-  await requireStaff(req);
+  await requireAdmin(req);
   const user = await target(ctx);
   const origin = publicOrigin(req);
   // Filters: ?from=&to= (local dates; default the last 14 days), ?provider= and ?purpose= for AI usage,
@@ -127,7 +127,7 @@ const adminCount = async () => (await deps.users.list()).filter((u) => u.admin &
 
 /** Edits a user's details: full name, email, mobile and profile photo. */
 export const PATCH = route(async (req, ctx: Ctx) => {
-  const me = await requireStaff(req);
+  const me = await requireAdmin(req);
   const user = await target(ctx);
   if (!canManage(me, user)) throw new HttpError(403, "Only admins can change admins and staff.");
   const parsed = UpdateUserIn.safeParse(await readJson(req, 5 * 1024 * 1024));

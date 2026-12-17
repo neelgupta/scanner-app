@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { HttpError, deps, json, readJson, canManage, requireStaff, route } from "@/lib/http";
+import { HttpError, canManage, deps, json, readJson, requireAdmin, route } from "@/lib/http";
 
 type Ctx = { params: Promise<{ username: string }> };
 
@@ -7,7 +7,7 @@ const ResetIn = z.object({ password: z.string().min(8).max(200).optional() });
 
 /** New password (generated unless given). Signs the user out of every phone. */
 export const POST = route(async (req, ctx: Ctx) => {
-  const me = await requireStaff(req);
+  const me = await requireAdmin(req);
   const user = await deps.users.find(decodeURIComponent((await ctx.params).username));
   if (!user) throw new HttpError(404, "No such user.");
   if (!canManage(me, user)) throw new HttpError(403, "Only admins can change admins and staff.");

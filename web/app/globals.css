@@ -819,3 +819,14 @@ td.rp-share-col{white-space:nowrap}
   .dash-body.loading{opacity:1}
   a{color:inherit;text-decoration:none}
 }
+
+/* Login: show/hide password, and "or" + Continue with Google under the form. */
+.pw-field{position:relative;display:block}
+.pw-field input{padding-right:42px}
+.pw-eye{position:absolute;right:4px;top:50%;transform:translateY(-50%);margin-top:3px;width:34px;height:34px;padding:0;display:grid;place-items:center;border:none;background:none;box-shadow:none;color:var(--muted)}
+.pw-eye:hover{background:none;color:var(--text)}
+.login-submit{width:100%;margin-top:4px}
+.login-or{display:flex;align-items:center;gap:12px;margin:18px 0;color:var(--muted);font-size:12px}
+.login-or::before,.login-or::after{content:"";flex:1;height:1px;background:var(--border)}
+.login-google{display:flex;justify-content:center;min-height:44px}
+.login-google-btn{width:100%;display:flex;justify-content:center}

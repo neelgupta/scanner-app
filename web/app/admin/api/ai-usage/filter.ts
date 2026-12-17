@@ -7,9 +7,9 @@ const MAX_DAYS = 366;
 
 /**
  * The AI usage page's range and filters from its query: ?from=YYYY-MM-DD&to=YYYY-MM-DD (default the last 14 days)
- * and optionally ?user= (id), ?provider=, ?purpose=.
+ * and optionally ?user= (id), ?provider=, ?purpose=. `onlyUserId` (a non-admin's own id) overrides ?user=.
  */
-export function usageFilter(q: URLSearchParams): UsageFilter & { earliest: string } {
+export function usageFilter(q: URLSearchParams, onlyUserId?: string): UsageFilter & { earliest: string } {
   const today = dayKey();
   let to = q.get("to") ?? "";
   let from = q.get("from") ?? "";
@@ -22,7 +22,7 @@ export function usageFilter(q: URLSearchParams): UsageFilter & { earliest: strin
     from,
     to,
     earliest,
-    userId: q.get("user") || undefined,
+    userId: onlyUserId ?? (q.get("user") || undefined),
     provider: q.get("provider") || undefined,
     purpose: q.get("purpose") || undefined,
   };

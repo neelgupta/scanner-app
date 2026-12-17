@@ -185,20 +185,22 @@ export class AiUsageStore {
   }
 
   /** Estimated cost and number of calls for local dates from..to (inclusive), for the Dashboard. */
-  async total(from: string, to: string): Promise<{ cost: number; calls: number }> {
-    const { w, params } = this.where({ from, to });
+  async total(from: string, to: string, userId?: string): Promise<{ cost: number; calls: number }> {
+    const { w, params } = this.where({ from, to, userId });
     const [r] = await this.db.query(`select coalesce(sum(cost_usd), 0)::float as cost, count(*)::int as calls from ai_usage ${w}`, params);
     return { cost: r.cost as number, calls: r.calls as number };
   }
 
-  /** Users and services that appear in the log (for the page's filters). */
-  async options() {
+  /** Users and services that appear in the log (for the page's filters); with userId, only that user's. */
+  async options(userId?: string) {
+    const mine = userId ? " and a.user_id = $1" : "";
     const [users, providers] = await Promise.all([
       this.db.query(
         `select distinct a.user_id, a.username, (u.id is null or u.removed_at is not null) as removed
-         from ai_usage a left join users u on u.id = a.user_id where a.user_id is not null order by a.username`,
+         from ai_usage a left join users u on u.id = a.user_id where a.user_id is not null${mine} order by a.username`,
+        userId ? [userId] : [],
       ),
-      this.db.query("select distinct provider from ai_usage order by 1"),
+      this.db.query(`select distinct provider from ai_usage a ${userId ? "where a.user_id = $1" : ""} order by 1`, userId ? [userId] : []),
     ]);
     return {
       users: users.map((r) => ({ id: r.user_id as string, username: r.username as string, removed: !!r.removed })),

@@ -98,7 +98,7 @@ export function stateOf(c: AdminCard): {
 }
 
 export default function CardsView() {
-  const { onExpired } = useAdmin();
+  const { me, onExpired } = useAdmin();
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
@@ -271,14 +271,16 @@ export default function CardsView() {
             style={{ minWidth: 280 }}
           />
         </form>
-        <SearchSelect
-          label="User"
-          allLabel="All users"
-          placeholder="Search name or username…"
-          value={user}
-          options={data.users.map((u) => ({ value: u.username, label: u.name || u.username, sub: u.name ? u.username : undefined }))}
-          onChange={(v) => setParams({ user: v || null })}
-        />
+        {me.admin && (
+          <SearchSelect
+            label="User"
+            allLabel="All users"
+            placeholder="Search name or username…"
+            value={user}
+            options={data.users.map((u) => ({ value: u.username, label: u.name || u.username, sub: u.name ? u.username : undefined }))}
+            onChange={(v) => setParams({ user: v || null })}
+          />
+        )}
         <SearchSelect
           label="State"
           allLabel="All cards"
