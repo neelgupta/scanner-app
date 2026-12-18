@@ -126,7 +126,11 @@ class ContactsTabState extends State<ContactsTab> {
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Expanded(child: Text('Contacts', style: theme.textTheme.headlineMedium)),
-              Text('${s.contacts.length} total', style: theme.textTheme.bodySmall?.copyWith(fontSize: 13)),
+              // Searching or filtering: how many of them are shown.
+              Text(
+                list.length == s.contacts.length ? '${s.contacts.length} total' : '${list.length} of ${s.contacts.length}',
+                style: theme.textTheme.bodySmall?.copyWith(fontSize: 13),
+              ),
             ],
           ),
           const SizedBox(height: 14),

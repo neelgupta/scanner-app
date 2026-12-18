@@ -13,11 +13,9 @@ import 'chat_tab.dart';
 import 'contacts_tab.dart';
 import 'followups_tab.dart';
 import 'home_tab.dart';
-// Insights tab hidden for now (not removed): uncomment this, the tab below and its bottom-bar item to bring it back.
-// import 'insights_tab.dart';
-import 'plans_screen.dart';
+import 'profile_tab.dart';
 
-/// The logged-in app: opens on Chat; four tabs and the scan button (camera in the Chat) in the bottom bar.
+/// The logged-in app: opens on Chat. Bottom bar: Home, Contacts, Chat (raised, in the middle), Follow-ups, Profile.
 class ShellScreen extends StatefulWidget {
   const ShellScreen({super.key, required this.session, this.state, this.initialTab = 4});
   final Session session;
@@ -36,28 +34,6 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
   late int _tab = widget.initialTab;
   final _contactsKey = GlobalKey<ContactsTabState>();
 
-  /// Every scan button: the camera straight away. The Chat is opened behind the camera while it's open (unseen), so
-  /// confirming a photo lands in the Chat at once: preparing the photo takes a few seconds after the camera closes.
-  /// Closing the camera without a photo goes back to where you were.
-  Future<void> _scan(BuildContext context) async {
-    if (!await ensureCanScan(context) || !mounted) return;
-    final from = _tab;
-    var closed = false;
-    final photo = takeCardPhoto();
-    // The camera is on screen now: switch underneath it (not if it was already closed).
-    Future.delayed(const Duration(milliseconds: 400), () {
-      if (mounted && !closed) _go(4);
-    });
-    final taken = await photo;
-    closed = true;
-    if (!mounted) return;
-    if (taken == null) {
-      _go(from);
-      return;
-    }
-    if (_tab != 4) _go(4);
-    await _state.queue.add([taken.path]);
-  }
   StreamSubscription<void>? _reminders;
 
   @override
@@ -155,11 +131,10 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
               child: IndexedStack(
                 index: _tab,
                 children: [
-                  HomeTab(onGo: _go, onScan: () => _scan(context)),
+                  HomeTab(onGo: _go),
                   ContactsTab(key: _contactsKey),
                   const FollowUpsTab(),
-                  // InsightsTab(onGo: _go),
-                  const SizedBox.shrink(), // 3: Insights, hidden for now. Keeps Chat at 4.
+                  const ProfileTab(), // 3
                   ChatTab(onBack: () => _go(0)), // 4
                 ],
               ),
@@ -170,7 +145,6 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
                 : _BottomBar(
                     current: _tab,
                     onTab: (i) => _go(i),
-                    onScan: () => _scan(context),
                   ),
           ),
         ),
@@ -179,14 +153,10 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
   }
 }
 
-/// The raised scan button in the middle of the bottom bar: opens the Chat with the camera.
-const _showScan = true;
-
 class _BottomBar extends StatelessWidget {
-  const _BottomBar({required this.current, required this.onTab, required this.onScan});
+  const _BottomBar({required this.current, required this.onTab});
   final int current;
   final ValueChanged<int> onTab;
-  final VoidCallback onScan;
 
   @override
   Widget build(BuildContext context) {
@@ -223,7 +193,7 @@ class _BottomBar extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
         child: SizedBox(
-          height: _showScan ? 84 : 70,
+          height: 84,
           child: Stack(
             clipBehavior: Clip.none,
             alignment: Alignment.bottomCenter,
@@ -239,9 +209,8 @@ class _BottomBar extends StatelessWidget {
                 child: Row(
                   children: [
                     item(0, Icons.home_outlined, Icons.home_rounded, 'Home'),
-                    item(4, Icons.forum_outlined, Icons.forum_rounded, 'Chat'),
-                    // The scan button (raised above the bar): the Chat with the camera. _showScan false hides it.
-                    if (_showScan)
+                    item(1, Icons.people_outline, Icons.people_rounded, 'Contacts'),
+                    // Chat, raised above the bar in the middle (scan cards from its camera button).
                     SizedBox(
                       width: 66,
                       child: Center(
@@ -249,9 +218,9 @@ class _BottomBar extends StatelessWidget {
                           offset: const Offset(0, -16),
                           child: Semantics(
                             button: true,
-                            label: 'Scan a card',
+                            label: 'Chat',
                             child: GestureDetector(
-                              onTap: onScan,
+                              onTap: () => onTab(4),
                               child: Container(
                                 width: 62,
                                 height: 62,
@@ -263,16 +232,15 @@ class _BottomBar extends StatelessWidget {
                                     BoxShadow(color: Color(0x553459E6), blurRadius: 18, offset: Offset(0, 6)),
                                   ],
                                 ),
-                                child: const Icon(Icons.crop_free_rounded, color: Colors.white, size: 28),
+                                child: const Icon(Icons.forum_rounded, color: Colors.white, size: 28),
                               ),
                             ),
                           ),
                         ),
                       ),
                     ),
-                    item(1, Icons.people_outline, Icons.people_rounded, 'Contacts'),
                     item(2, Icons.schedule_send_outlined, Icons.schedule_send_rounded, 'Follow-ups'),
-                    // item(3, Icons.bar_chart_outlined, Icons.bar_chart_rounded, 'Insights'), // hidden for now
+                    item(3, Icons.person_outline_rounded, Icons.person_rounded, 'Profile'),
                   ],
                 ),
               ),

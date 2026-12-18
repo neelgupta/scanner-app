@@ -181,7 +181,9 @@ class _ScheduledRow extends StatelessWidget {
           PopupMenuButton<String>(
             tooltip: 'More',
             onSelected: (v) async {
-              if (v == 'cancel') await AppScope.read(context).cancelScheduled(item);
+              if (v != 'cancel') return;
+              await AppScope.read(context).cancelScheduled(item);
+              if (context.mounted) snack(context, 'Schedule cancelled.', kind: Toast.success);
             },
             itemBuilder: (_) => const [PopupMenuItem(value: 'cancel', child: Text('Cancel schedule'))],
           ),

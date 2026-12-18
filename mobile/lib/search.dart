@@ -87,30 +87,47 @@ const _countries = [
   ['new zealand', '+64'],
 ];
 
-/// Whether [term] (folded) is on the card text [hay] (folded). Phone codes match at the start of a number; short
-/// words only as whole words ("uk" isn't found inside "ukraine").
-bool _has(String hay, String term) {
+/// Whether [term] (folded) is on the card text [hay] (folded). Phone codes match at the start of a number. Short
+/// words (3 letters or fewer) match at the start of a word, so typing "rey" finds Reyhanli while "ey" doesn't find
+/// every "they"; with [whole] (a country's short name), only the whole word ("uk" isn't found inside "ukraine").
+bool _has(String hay, String term, {bool whole = false}) {
   // "+90" finds "+90 532…" and "+90532…", not "+1 290…".
   if (term.startsWith('+')) return RegExp('(^|[^0-9+])${RegExp.escape(term)}').hasMatch(hay);
-  if (term.length <= 3) return RegExp('(^|[^a-z0-9])${RegExp.escape(term)}(\$|[^a-z0-9])').hasMatch(hay);
+  if (term.length <= 3) {
+    final end = whole ? '(\$|[^a-z0-9])' : '';
+    return RegExp('(^|[^a-z0-9])${RegExp.escape(term)}$end').hasMatch(hay);
+  }
   return hay.contains(term);
 }
 
-/// The card's text for searching: every column, folded.
-String _text(Contact c, [Iterable<String>? fields]) =>
-    fold((fields == null ? c.record.values : fields.map((f) => c.record[f])).whereType<String>().join('\n'));
+/// Columns that are the app's own bookkeeping, not what's on the card: never searched (a photo link is a Google
+/// Drive address, so "drive" or "google" would find every card with a photo; Source "Chat" every card sent there).
+const _notSearched = {'Card', 'Card Back', cardIdColumn, 'Source'};
+
+/// The card's text for searching: every column but [_notSearched], folded.
+String _text(Contact c, [Iterable<String>? fields]) => fold(
+      (fields ?? c.record.keys)
+          .where((f) => !_notSearched.contains(f))
+          .map((f) => c.record[f])
+          .whereType<String>()
+          .join('\n'),
+    );
 
 /// Instant search: every word (or country) typed must be on the card.
 bool smartMatch(Contact c, String query) {
   var q = fold(query.trim());
   if (q.isEmpty) return true;
   final groups = <List<String>>[];
+  // Countries' names: whole words only (typed words can be the start of one).
+  final countryGroups = <List<String>>{};
   // Countries first (some are two words): "saudi arabia" → its names and +966.
   for (final names in _countries) {
     for (final n in names.where((n) => !n.startsWith('+'))) {
       if (RegExp('(^|[^a-z])${RegExp.escape(n)}(\$|[^a-z])').hasMatch(q)) {
         // Both +1 countries: the name only (the code would find the other one too).
-        groups.add(names.contains('+1') ? names.where((x) => x != '+1').toList() : names);
+        final g = names.contains('+1') ? names.where((x) => x != '+1').toList() : names;
+        groups.add(g);
+        countryGroups.add(g);
         q = q.replaceAll(RegExp('(^|[^a-z])${RegExp.escape(n)}(?=\$|[^a-z])'), ' ');
         break;
       }
@@ -123,7 +140,7 @@ bool smartMatch(Contact c, String query) {
   }
   if (groups.isEmpty) return true;
   final hay = _text(c);
-  return groups.every((g) => g.any((t) => _has(hay, t)));
+  return groups.every((g) => g.any((t) => _has(hay, t, whole: countryGroups.contains(g))));
 }
 
 /// What the AI made of a sentence: the phone runs it over the contacts.

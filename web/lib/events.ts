@@ -46,4 +46,29 @@ export class EventStore {
       );
     });
   }
+
+  /**
+   * Renames an event. If the new name is already one of the user's events, the two become one. The current choice
+   * follows the event. Cards keep the name they were saved with: the app renames them itself (Sheet and server).
+   */
+  async rename(userId: string, from: string, to: string): Promise<void> {
+    if (from === to) return;
+    await this.db.tx(async (q) => {
+      const old = await q.query<{ current: boolean }>(
+        "delete from events where user_id = $1 and name = $2 returning current",
+        [userId, from],
+      );
+      if (!old.length) return;
+      await q.query(
+        `insert into events (user_id, name, current) values ($1, $2, $3)
+         on conflict (user_id, name) do update set last_used = now(), current = events.current or excluded.current`,
+        [userId, to, old[0].current],
+      );
+    });
+  }
+
+  /** Takes an event out of the list (if it was the current one, new cards get "No event"). Cards keep their event. */
+  async remove(userId: string, name: string): Promise<void> {
+    await this.db.query("delete from events where user_id = $1 and name = $2", [userId, name]);
+  }
 }

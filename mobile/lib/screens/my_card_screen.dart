@@ -52,9 +52,12 @@ class _MyCardScreenState extends State<MyCardScreen> {
       isScrollControlled: true,
       showDragHandle: true,
       // SafeArea: Save stays above the phone's navigation bar.
-      builder: (_) => SafeArea(child: _EditMyCard(initial: _withAccount(s))),
+      // The sheet is its own layer: give it the app state, which the photo (MyAvatar) reads.
+      builder: (_) => AppScope(state: s, child: SafeArea(child: _EditMyCard(initial: _withAccount(s)))),
     );
-    if (card != null) await s.setMyCard(card);
+    if (card == null) return;
+    await s.setMyCard(card);
+    if (mounted) snack(context, 'My card saved.', kind: Toast.success);
   }
 
   @override
@@ -393,6 +396,8 @@ class _EditMyCardState extends State<_EditMyCard> {
               const SizedBox(height: 4),
               const Text('This is what people see when they scan your QR.', style: TextStyle(color: AppColors.muted)),
               const SizedBox(height: 16),
+              const _PhotoField(),
+              const SizedBox(height: 14),
               _field(_name, 'Full name *', max: 60, check: _checkName, icon: Icons.person_outline),
               _field(_title, 'Job title', max: 60, icon: Icons.work_outline),
               _field(_company, 'Company', max: 80, icon: Icons.business_outlined),
@@ -430,6 +435,48 @@ class _EditMyCardState extends State<_EditMyCard> {
               FilledButton(onPressed: _valid ? _save : null, child: const Text('Save')),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The photo on your card, first in the form: tap to take one, pick one from the gallery, or remove it. It's saved
+/// straight away (it's your profile photo, shown in the app too), not with the form's Save.
+class _PhotoField extends StatelessWidget {
+  const _PhotoField();
+
+  @override
+  Widget build(BuildContext context) {
+    final has = AppScope.of(context).session.photoUrl != null;
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: () => changeMyPhoto(context),
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          border: Border.all(color: AppColors.border),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Row(
+          children: [
+            const MyAvatar(size: 56, showEditBadge: true),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Photo', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                  const SizedBox(height: 2),
+                  Text(
+                    has ? 'Tap to change or remove it' : 'Tap to take or choose a photo',
+                    style: const TextStyle(color: AppColors.muted, fontSize: 13),
+                  ),
+                ],
+              ),
+            ),
+            Icon(has ? Icons.edit_outlined : Icons.add_a_photo_outlined, color: AppColors.primary),
+          ],
         ),
       ),
     );

@@ -8,9 +8,14 @@ import 'app_state.dart';
 import 'theme.dart';
 
 /// Opens a full screen that can still reach the AppState.
-Future<T?> openPage<T>(BuildContext context, Widget page) {
+/// The keyboard is closed first, and stays closed on coming back: Flutter would otherwise put the focus back in the
+/// text box that had it (the Chat's note box), which opens the keyboard again.
+Future<T?> openPage<T>(BuildContext context, Widget page) async {
   final state = AppScope.read(context);
-  return Navigator.of(context).push<T>(MaterialPageRoute(builder: (_) => AppScope(state: state, child: page)));
+  FocusManager.instance.primaryFocus?.unfocus();
+  final result = await Navigator.of(context).push<T>(MaterialPageRoute(builder: (_) => AppScope(state: state, child: page)));
+  FocusManager.instance.primaryFocus?.unfocus();
+  return result;
 }
 
 /// A page's scroll padding plus the phone's navigation bar (gesture bar or ◀ ● ■ buttons) at the bottom. A list with
@@ -115,6 +120,17 @@ Uri emailUri(String to, {String? subject, String? body}) => Uri(
         if (body != null) 'body=${Uri.encodeComponent(body)}',
       ].join('&'),
     );
+
+/// A web address as typed on a card ("www.x.com", "x.com/in/y") → https link; null if it isn't one.
+Uri? webUri(String v) {
+  final t = v.trim();
+  if (t.contains('@') || t.contains(' ') || !t.contains('.')) return null;
+  final uri = Uri.tryParse(RegExp(r'^https?://', caseSensitive: false).hasMatch(t) ? t : 'https://$t');
+  return uri != null && uri.host.contains('.') ? uri : null;
+}
+
+/// An address on Google Maps.
+Uri mapsUri(String where) => Uri.parse('https://www.google.com/maps/search/?api=1&query=${Uri.encodeQueryComponent(where)}');
 
 Uri phoneUri(String phone) => Uri(scheme: 'tel', path: phone.replaceAll(RegExp(r'[^0-9+]'), ''));
 

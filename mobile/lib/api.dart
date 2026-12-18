@@ -412,6 +412,24 @@ class Api {
     return EventList.fromJson(await _send(req, const Duration(seconds: 30)) as Map);
   }
 
+  /// Renames an event (merged with [to] if the user already has one by that name).
+  static Future<EventList> renameEvent(Session session, String name, String to) async {
+    final req = http.Request('PATCH', await _uri('/events'))
+      ..headers['Authorization'] = 'Bearer ${session.token}'
+      ..headers['Content-Type'] = 'application/json'
+      ..body = jsonEncode({'name': name, 'to': to});
+    return EventList.fromJson(await _send(req, const Duration(seconds: 30)) as Map);
+  }
+
+  /// Takes an event out of the user's list (cards saved under it keep it).
+  static Future<EventList> deleteEvent(Session session, String name) async {
+    final req = http.Request('DELETE', await _uri('/events'))
+      ..headers['Authorization'] = 'Bearer ${session.token}'
+      ..headers['Content-Type'] = 'application/json'
+      ..body = jsonEncode({'name': name});
+    return EventList.fromJson(await _send(req, const Duration(seconds: 30)) as Map);
+  }
+
   /// Sets the event new cards are saved under (added if new), or none ("No event").
   static Future<EventList> setCurrentEvent(Session session, String? name) async {
     final req = http.Request('PUT', await _uri('/events/current'))
@@ -570,6 +588,77 @@ class Api {
       searched: NityaReply.searchedFrom(json['searched']),
       offTopic: json['offTopic'] == true,
     );
+  }
+
+  /// What Nitya found about a card before, or null if she hasn't researched it yet.
+  static Future<NityaResearch?> nityaResearch(Session session, String cardKey) async {
+    final req = http.Request('GET', (await _uri('/ask/research')).replace(queryParameters: {'card': cardKey}))
+      ..headers['Authorization'] = 'Bearer ${session.token}';
+    final json = await _send(req, const Duration(seconds: 20)) as Map;
+    return json['research'] is Map ? NityaResearch.fromJson(json['research'] as Map) : null;
+  }
+
+  /// Ask Nitya: researches the card on the web (the business and the person) and keeps it. Takes a minute or two.
+  static Future<NityaResearch> researchCard(Session session, {required String cardKey, required Map<String, Object?> card}) async {
+    final req = http.Request('POST', await _uri('/ask/research'))
+      ..headers['Authorization'] = 'Bearer ${session.token}'
+      ..headers['Content-Type'] = 'application/json'
+      ..body = jsonEncode({'cardKey': cardKey, 'card': card});
+    final json = await _send(req, const Duration(seconds: 200)) as Map;
+    return NityaResearch.fromJson(json['research'] as Map);
+  }
+
+  /// Ask Nitya's research, streamed: each part as soon as it's ready, then the whole of it. Throws like the other
+  /// calls (ApiException, SessionExpired) when it can't be done.
+  static Stream<NityaStep> researchCardStream(Session session, {required String cardKey, required Map<String, Object?> card}) async* {
+    final req = http.Request('POST', await _uri('/ask/research'))
+      ..headers['Authorization'] = 'Bearer ${session.token}'
+      ..headers['Content-Type'] = 'application/json'
+      ..headers['Accept'] = 'application/x-ndjson'
+      ..body = jsonEncode({'cardKey': cardKey, 'card': card});
+    http.StreamedResponse res;
+    try {
+      res = await client.send(req).timeout(const Duration(seconds: 30));
+    } on TimeoutException {
+      throw ApiException('The server took too long to answer. Try again.');
+    } on Exception {
+      throw ApiException(ServerConfig.isBuiltIn
+          ? "Can't reach the server. Check the phone's internet connection and try again."
+          : "Can't reach the server at ${req.url.origin}. Check the address in Settings.");
+    }
+    if (res.statusCode >= 400) {
+      var detail = 'Server error (${res.statusCode}).';
+      try {
+        detail = (jsonDecode(await res.stream.bytesToString()) as Map)['detail'] as String? ?? detail;
+      } catch (_) {}
+      if (res.statusCode == 401) throw SessionExpired(detail);
+      throw ApiException(detail);
+    }
+    final lines = res.stream
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        // The server sends a line at least every 10 s while it works.
+        .timeout(const Duration(seconds: 60), onTimeout: (sink) => sink.addError(ApiException('Nitya stopped answering. Try again.')));
+    try {
+      await for (final line in lines) {
+        if (line.trim().isEmpty) continue;
+        final o = jsonDecode(line);
+        if (o is! Map) continue;
+        if (o['error'] is String) throw ApiException(o['error'] as String);
+        if (o['part'] is String && o['reply'] is Map) {
+          yield NityaStep.part(o['part'] as String, NityaResearch.replyFrom(o['reply'] as Map));
+        } else if (o['research'] is Map) {
+          // {"done": true, "research": …}, or an older server's single answer.
+          yield NityaStep.done(NityaResearch.fromJson(o['research'] as Map));
+          return;
+        }
+      }
+    } on ApiException {
+      rethrow;
+    } on Exception {
+      throw ApiException('The connection was lost. Try again.');
+    }
+    throw ApiException('The connection was lost. Try again.');
   }
 
   /// The saved Ask Nitya chat about a card, oldest first.

@@ -8,6 +8,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api.dart';
 import '../app_state.dart';
@@ -178,7 +179,9 @@ class _NetworkScreenState extends State<NetworkScreen> with WidgetsBindingObserv
       if (!ok || !mounted) return;
       await _guard(() async {
         _show(await Network.stop(_session, _km));
-        if (mounted) setState(() => _problem = null);
+        if (!mounted) return;
+        setState(() => _problem = null);
+        snack(context, "You're inactive: people near you can't see you now.", kind: Toast.success);
       });
       return;
     }
@@ -427,7 +430,15 @@ class _NetworkScreenState extends State<NetworkScreen> with WidgetsBindingObserv
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
-      builder: (_) => _PersonSheet(person: p),
+      builder: (_) {
+        final s = AppScope.read(context);
+        final card = s.myCard;
+        return _PersonSheet(
+          person: p,
+          me: (name: card?.name ?? s.session.displayName, title: card?.title, company: card?.company),
+          user: s.user,
+        );
+      },
     );
   }
 }
@@ -501,8 +512,14 @@ class _Inactive extends StatelessWidget {
 
 /// Someone on the map: name, how far, and a note plus files to send them on WhatsApp.
 class _PersonSheet extends StatefulWidget {
-  const _PersonSheet({required this.person});
+  const _PersonSheet({required this.person, required this.me, required this.user});
   final NearbyPerson person;
+
+  /// You, for the ready-made messages (from My card, else the account's name).
+  final ({String name, String? title, String? company}) me;
+
+  /// Whose saved message to use (kept on this phone, per user).
+  final String user;
 
   @override
   State<_PersonSheet> createState() => _PersonSheetState();
@@ -514,6 +531,65 @@ class _PersonSheetState extends State<_PersonSheet> {
   bool _sending = false;
 
   static const _maxFiles = 10;
+
+  /// Your own message, saved with "Save as my message" (null: none yet). {name} in it becomes their first name.
+  String? _saved;
+
+  String get _key => 'network.message|${widget.user}';
+
+  String get _their => widget.person.name.trim().split(RegExp(r'\s+')).first;
+
+  /// "Neel, Founder at NoKard" (or as much as My card has).
+  String get _whoIAm {
+    final m = widget.me;
+    final role = [m.title, m.company].whereType<String>().where((x) => x.trim().isNotEmpty).join(' at ');
+    return role.isEmpty ? m.name : '${m.name}, $role';
+  }
+
+  /// The ready-made messages: a label for the chip, and the text.
+  List<(String, String)> get _presets => [
+        ('Say hello', "Hi $_their, I'm $_whoIAm. I saw on NoKard that we're close by. Would be great to connect!"),
+        ('Meet up', "Hi $_their, I'm $_whoIAm. Looks like we're nearby. Free for a quick coffee or a chat?"),
+        ('Share my details', "Hi $_their, sharing my details so we stay in touch. $_whoIAm. Let me know if I can help with anything."),
+      ];
+
+  /// A saved message with their name put in.
+  String _fill(String text) => text.replaceAll('{name}', _their);
+
+  @override
+  void initState() {
+    super.initState();
+    // Opens with your saved message, or the first ready-made one.
+    _note.text = _presets.first.$2;
+    SharedPreferences.getInstance().then((p) {
+      final saved = p.getString(_key);
+      if (!mounted || saved == null) return;
+      setState(() {
+        _saved = saved;
+        // Not typed over yet: use your own message.
+        if (_note.text == _presets.first.$2) _note.text = _fill(saved);
+      });
+    });
+  }
+
+  /// Keeps the message as yours for next time; their first name becomes {name}, so it fits anyone.
+  Future<void> _saveMine() async {
+    final text = _note.text.trim();
+    if (text.isEmpty) return;
+    final template = _their.isEmpty ? text : text.replaceAll(_their, '{name}');
+    final p = await SharedPreferences.getInstance();
+    await p.setString(_key, template);
+    if (!mounted) return;
+    setState(() => _saved = template);
+    snack(context, 'Saved. Your message is filled in each time you open someone.', kind: Toast.success);
+  }
+
+  void _use(String text) {
+    _note
+      ..text = text
+      ..selection = TextSelection.collapsed(offset: text.length);
+    setState(() {});
+  }
 
   @override
   void dispose() {
@@ -604,14 +680,35 @@ class _PersonSheetState extends State<_PersonSheet> {
                   child: Text("This person hasn't added a mobile number, so they can't be messaged on WhatsApp."),
                 )
               else ...[
+                // Ready-made messages (and yours, once saved): tap one to put it in the box, then change it if you like.
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      if (_saved != null) _MessageChip('My message', icon: Icons.star_rounded, on: _note.text == _fill(_saved!), onTap: () => _use(_fill(_saved!))),
+                      for (final (label, text) in _presets) _MessageChip(label, on: _note.text == text, onTap: () => _use(text)),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
                 TextField(
                   controller: _note,
                   minLines: 3,
                   maxLines: 6,
                   textCapitalization: TextCapitalization.sentences,
                   onChanged: (_) => setState(() {}),
-                  decoration: const InputDecoration(labelText: 'Note', hintText: 'Hi! We met nearby. Here are my details…'),
+                  decoration: const InputDecoration(labelText: 'Message', hintText: 'Hi! We met nearby. Here are my details…'),
                 ),
+                // Changed from what's saved: keep it as yours for next time.
+                if (_note.text.trim().isNotEmpty && (_saved == null || _note.text.trim() != _fill(_saved!)))
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton.icon(
+                      onPressed: _saveMine,
+                      icon: const Icon(Icons.bookmark_add_outlined, size: 18),
+                      label: Text(_saved == null ? 'Save as my message' : 'Save as my message (replace)'),
+                    ),
+                  ),
                 const SizedBox(height: 10),
                 for (final (i, f) in _files.indexed)
                   ListTile(
@@ -651,6 +748,47 @@ class _PersonSheetState extends State<_PersonSheet> {
                 ),
               ],
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A ready-made message to pick, above the message box.
+class _MessageChip extends StatelessWidget {
+  const _MessageChip(this.label, {required this.on, required this.onTap, this.icon});
+  final String label;
+  final bool on;
+  final VoidCallback onTap;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: Material(
+        color: on ? whatsappTone.soft : AppColors.surface,
+        shape: StadiumBorder(side: BorderSide(color: on ? whatsappTone.strong : AppColors.border)),
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (icon != null) ...[Icon(icon, size: 16, color: on ? const Color(0xFF128C4A) : AppColors.hot), const SizedBox(width: 6)],
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13.5,
+                    color: on ? const Color(0xFF128C4A) : AppColors.text,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

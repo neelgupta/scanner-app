@@ -348,20 +348,29 @@ class _ContactScreenState extends State<ContactScreen> {
                     ),
                     const SizedBox(height: 14),
                     _AskNityaButton(onTap: () => openPage(context, NityaScreen(contact: _c))),
-                    const SizedBox(height: 8),
-                    OutlinedButton.icon(
-                      onPressed: _saveToPhone,
-                      icon: const Icon(Icons.person_add_alt_1_outlined),
-                      label: const Text('Save to phone contacts'),
+                    const SizedBox(height: 10),
+                    // Under Ask Nitya: the two smaller actions side by side, same height and corners as it.
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _SmallAction(
+                            icon: Icons.person_add_alt_1_outlined,
+                            label: 'Save contact',
+                            onTap: _saveToPhone,
+                          ),
+                        ),
+                        if (_c.email != null && _c.cardId != null) ...[
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: _SmallAction(
+                              icon: Icons.forward_to_inbox_rounded,
+                              label: 'Template email',
+                              onTap: _sendTemplate,
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
-                    if (_c.email != null && _c.cardId != null) ...[
-                      const SizedBox(height: 8),
-                      OutlinedButton.icon(
-                        onPressed: _sendTemplate,
-                        icon: const Icon(Icons.forward_to_inbox_rounded),
-                        label: const Text('Send a template email'),
-                      ),
-                    ],
                   ],
                 ),
               ),
@@ -633,13 +642,7 @@ class _DetailRow extends StatelessWidget {
   final String value;
   final Contact contact;
 
-  /// A web address as typed on a card ("www.x.com", "x.com/in/y") → https link; null if it isn't one.
-  static Uri? _web(String v) {
-    final t = v.trim();
-    if (t.contains('@') || t.contains(' ') || !t.contains('.')) return null;
-    final uri = Uri.tryParse(RegExp(r'^https?://', caseSensitive: false).hasMatch(t) ? t : 'https://$t');
-    return uri != null && uri.host.contains('.') ? uri : null;
-  }
+  static Uri? _web(String v) => webUri(v);
 
   /// What tapping it opens (null: plain text), with an icon.
   (Uri, IconData)? _link() {
@@ -732,6 +735,47 @@ class _DetailRow extends StatelessWidget {
               icon: const FaIcon(FontAwesomeIcons.whatsapp, size: 20, color: Color(0xFF25D366)),
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// A light button under Ask Nitya ("Save contact", "Template email"): 48 high with 14 corners, like Ask Nitya.
+class _SmallAction extends StatelessWidget {
+  const _SmallAction({required this.icon, required this.label, required this.onTap});
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: AppColors.primarySoft,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: SizedBox(
+          height: 48,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(icon, size: 19, color: AppColors.primary),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: AppColors.primary, fontWeight: FontWeight.w700, fontSize: 14),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

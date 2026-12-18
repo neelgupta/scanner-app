@@ -554,6 +554,18 @@ export const MIGRATIONS: string[] = [
   update users set role_id = (select id from roles where lower(name) = 'staff')
     where staff and role_id is null and not admin;
   `,
+  // 24: Ask Nitya's research about a card (it opens with it; no chat): the business and the person, as found on the
+  // web, one per user and card, replaced on "Research again". "if not exists": safe on a shared database.
+  `
+  create table if not exists nitya_research (
+    user_id uuid not null,
+    card_key text not null,
+    business jsonb not null,
+    person jsonb,
+    created timestamptz not null default now(),
+    primary key (user_id, card_key)
+  );
+  `,
 ];
 
 /** Applies the migrations that haven't run yet. Safe if two servers start at once (advisory lock). */
