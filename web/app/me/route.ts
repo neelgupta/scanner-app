@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { HttpError, appLinkFor, deps, json, publicOrigin, readJson, requireUser, route } from "@/lib/http";
+import { revokeGmail } from "@/lib/email";
 import { ProfileFields, avatarUrl, firstIssue, toAvatar } from "@/lib/profile";
 
 export const dynamic = "force-dynamic";
@@ -48,4 +49,21 @@ export const PATCH = route(async (req) => {
   }
   const v = await deps.users.setPhoto(user.username, jpeg);
   return json({ photoUrl: avatarUrl(publicOrigin(req), user.username, v, deps.sessionSecret) });
+});
+
+/**
+ * The user deletes their own account (Profile → Delete account in the app). They type DELETE to confirm. Their
+ * personal data is erased for good (see UserStore.eraseOwnAccount); payments and invoices are kept, as tax law needs.
+ * Admins can't do this from the app: another admin removes them.
+ */
+export const DELETE = route(async (req) => {
+  const user = await requireUser(req);
+  const body = (await readJson(req)) as { confirm?: unknown };
+  if (body.confirm !== "DELETE") throw new HttpError(400, "Type DELETE to confirm.");
+  if (user.admin) throw new HttpError(400, "Admin accounts can't be deleted from the app. Ask another admin to remove it.");
+  const erased = await deps.users.eraseOwnAccount(user.username);
+  if (!erased) throw new HttpError(404, "This account was already removed.");
+  if (erased.gmailToken) await revokeGmail(erased.gmailToken).catch(() => {});
+  console.log(`${user.username} deleted their account (${erased.cards} cards erased)`);
+  return json({ ok: true });
 });

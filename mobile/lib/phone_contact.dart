@@ -5,6 +5,7 @@ library;
 import 'package:flutter_contacts/flutter_contacts.dart' as fc;
 
 import 'records.dart';
+import 'activity.dart';
 
 /// Splits "Amit Kumar Sharma" into first "Amit Kumar" and last "Sharma".
 fc.Name? _name(String? full) {
@@ -60,5 +61,6 @@ fc.Contact toPhoneContact(Contact c) {
 /// Opens the phone's New contact screen. Returns true if the user saved it.
 Future<bool> saveToPhoneContacts(Contact c) async {
   final id = await fc.FlutterContacts.native.showCreator(contact: toPhoneContact(c));
+  if (id != null) Activity.action('saved_to_phone');
   return id != null;
 }

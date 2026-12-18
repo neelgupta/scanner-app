@@ -76,6 +76,7 @@ export const GET = route(async (req, ctx: Ctx) => {
       passwordChanged: user.passwordChanged ?? null,
       google: !!user.googleSub,
       removedAt: user.removedAt ?? null,
+      deletedByUser: !!user.deletedByUser,
       photoUrl: photo ? avatarUrl(origin, user.username, photo.v, deps.sessionSecret) : null,
     },
     activity: {
@@ -166,6 +167,7 @@ export const POST = route(async (req, ctx: Ctx) => {
   const { me } = await requirePerm(req, "users", "delete");
   const user = await target(ctx);
   if (!user.removedAt) throw new HttpError(400, "This user isn't removed.");
+  if (user.deletedByUser) throw new HttpError(400, "This user deleted their own account, so their data is gone and it can't be restored.");
   await deps.users.restore(user.username);
   console.log(`admin ${me.username} restored ${user.username}`);
   return json({ ok: true });

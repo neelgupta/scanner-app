@@ -2,10 +2,12 @@ import 'package:google_sign_in/google_sign_in.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../activity.dart';
 import '../api.dart';
 import '../app_state.dart';
 import '../event_picker.dart';
 import '../google_account.dart';
+import '../legal_links.dart';
 import '../main.dart';
 import '../records.dart';
 import '../theme.dart';
@@ -13,6 +15,7 @@ import 'auth_layout.dart';
 import '../ui.dart';
 import '../user_sheet.dart';
 import 'contact_screen.dart';
+import 'delete_account_screen.dart';
 import 'email_templates_screen.dart';
 import 'follow_up_screen.dart';
 import 'my_card_screen.dart';
@@ -70,7 +73,7 @@ class HomeTab extends StatelessWidget {
           _SearchBar(onTap: () => onGo(1, focusSearch: true)),
           const SizedBox(height: 16),
           _EventHero(onQr: () => openPage(context, const MyCardScreen())),
-          if (s.plan != null) _PlanStrip(plan: s.plan!),
+          if (s.plan != null && !s.unlimited) _PlanStrip(plan: s.plan!),
           if (s.restoring)
             const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()))
           else ...[
@@ -171,7 +174,7 @@ class HomeTab extends StatelessWidget {
                   tone: emailTone,
                   onTap: () => openPage(context, const EmailTemplatesScreen()),
                 ),
-                s.connected
+                s.connected || s.unlimited
                     ? _QuickAction(
                         icon: Icons.table_chart_outlined,
                         label: 'Google Sheet',
@@ -952,7 +955,7 @@ String _planLine(PlanStatus p) {
 }
 
 /// The Profile tab's options: plan, purchases, card, network, email templates, sheet, Google connection, share the
-/// app (staff), log out.
+/// app (staff), log out, delete account.
 class AccountMenu extends StatelessWidget {
   const AccountMenu({super.key});
 
@@ -962,21 +965,23 @@ class AccountMenu extends StatelessWidget {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        ListTile(
-          leading: const Icon(Icons.workspace_premium_outlined),
-          title: const Text('My plan'),
-          subtitle: s.plan == null ? null : Text(_planLine(s.plan!)),
-          onTap: () {
-            openPage<void>(context, const PlansScreen());
-          },
-        ),
-        ListTile(
-          leading: const Icon(Icons.receipt_long_outlined),
-          title: const Text('Purchase history'),
-          onTap: () {
-            openPage<void>(context, const PurchaseHistoryScreen());
-          },
-        ),
+        if (!s.unlimited) ...[
+          ListTile(
+            leading: const Icon(Icons.workspace_premium_outlined),
+            title: const Text('My plan'),
+            subtitle: s.plan == null ? null : Text(_planLine(s.plan!)),
+            onTap: () {
+              openPage<void>(context, const PlansScreen());
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.receipt_long_outlined),
+            title: const Text('Purchase history'),
+            onTap: () {
+              openPage<void>(context, const PurchaseHistoryScreen());
+            },
+          ),
+        ],
         ListTile(
           leading: const Icon(Icons.qr_code_2),
           title: const Text('My card'),
@@ -1038,6 +1043,16 @@ class AccountMenu extends StatelessWidget {
             },
           ),
         ListTile(
+          leading: const Icon(Icons.gavel_outlined),
+          title: const Text('Terms & Conditions'),
+          onTap: () => openLegalPage(context, LegalPage.terms),
+        ),
+        ListTile(
+          leading: const Icon(Icons.privacy_tip_outlined),
+          title: const Text('Privacy Policy'),
+          onTap: () => openLegalPage(context, LegalPage.privacy),
+        ),
+        ListTile(
           leading: const Icon(Icons.logout),
           title: const Text('Log out'),
           onTap: () async {
@@ -1051,8 +1066,15 @@ class AccountMenu extends StatelessWidget {
             );
             if (!ok || !context.mounted) return;
             s.forgetGoogle();
-            goToLogin(context);
+            Activity.action('logged_out');
+            goToLogin(context); // sends it before the login is cleared
           },
+        ),
+        ListTile(
+          leading: const Icon(Icons.delete_forever_outlined, color: Color(0xFFDC2626)),
+          title: const Text('Delete account', style: TextStyle(color: Color(0xFFDC2626))),
+          subtitle: const Text('Erase your account and its data'),
+          onTap: () => openPage<void>(context, const DeleteAccountScreen()),
         ),
       ],
     );

@@ -566,6 +566,35 @@ export const MIGRATIONS: string[] = [
     primary key (user_id, card_key)
   );
   `,
+  // 25: a user who deleted their own account from the app: their personal data is erased and the account can't be
+  // restored (an admin's removal, removed_at alone, can be).
+  `
+  alter table users add column if not exists self_deleted_at timestamptz;
+  `,
+  // 26: user activity (admin panel → User activity): each step a user takes, for support to see where people stop.
+  // kind: screen (a page opened in the app or web panel), action (something done), note (support's note about the
+  // user). No card contents: names and screens only, and small details (e.g. how they logged in).
+  `
+  create table if not exists user_activity (
+    id bigserial primary key,
+    user_id uuid not null,
+    username text not null,
+    at timestamptz not null default now(),
+    kind text not null check (kind in ('screen', 'action', 'note')),
+    name text not null,
+    screen text,
+    channel text not null default 'app' check (channel in ('app', 'web', 'support')),
+    app_version text,
+    detail jsonb
+  );
+  create index if not exists user_activity_user on user_activity (user_id, at desc);
+  create index if not exists user_activity_at on user_activity (at desc);
+  `,
+  // 27: unlimited accounts (set by an admin): scanning never runs out, and the app and legal pages show nothing about
+  // plans or payments to them.
+  `
+  alter table accounts add column if not exists unlimited boolean not null default false;
+  `,
 ];
 
 /** Applies the migrations that haven't run yet. Safe if two servers start at once (advisory lock). */

@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { GoogleAuthError, googleClientIds, verifyGoogleIdToken } from "@/lib/googleAuth";
 import { config } from "@/lib/config";
-import { HttpError, clientIp, deps, json, limits, publicOrigin, readJson, route } from "@/lib/http";
+import { HttpError, clientIp, clientOf, deps, json, limits, publicOrigin, readJson, route } from "@/lib/http";
 import { avatarUrl, toAvatar } from "@/lib/profile";
 import { createSession } from "@/lib/session";
 import type { UserRecord } from "@/lib/users";
@@ -90,7 +90,11 @@ export const POST = route(async (req) => {
     if (jpeg) photo = { image: jpeg, v: await deps.users.setPhoto(user.username, jpeg) };
   }
 
-  if (!user.admin) await deps.stats.record(user.username, "login");
+  if (!user.admin) {
+    await deps.stats.record(user.username, "login");
+    const from = parsed.data.panel ? { channel: "web" as const, appVersion: null } : clientOf(req);
+    await deps.activity.log(user, { kind: "action", name: created ? "signed_up" : "logged_in", detail: { method: "google" }, ...from });
+  }
   return json(
     {
       token: createSession(user.username, deps.sessionSecret),

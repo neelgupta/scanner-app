@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'models.dart';
+import 'activity.dart';
 
 /// A card as saved on the server.
 class ServerCard {
@@ -52,6 +53,7 @@ class PlanStatus {
     this.expiresAt,
     required this.freeScans,
     this.limitReached = false,
+    this.unlimited = false,
   });
 
   /// "free", "active" or "none".
@@ -72,6 +74,9 @@ class PlanStatus {
   /// On a plan and past its fair-use limit (still scanning; only the admin is shown this).
   final bool limitReached;
 
+  /// An unlimited account (set in the admin panel): no plans, limits or payments are shown anywhere.
+  final bool unlimited;
+
   bool get onPlan => state == 'active';
   bool get onFree => state == 'free';
 
@@ -88,6 +93,7 @@ class PlanStatus {
       expiresAt: DateTime.tryParse(j['expiresAt'] as String? ?? '')?.toLocal(),
       freeScans: (j['freeScans'] as num?)?.toInt() ?? 0,
       limitReached: j['limitReached'] as bool? ?? false,
+      unlimited: j['unlimited'] as bool? ?? false,
     );
   }
 
@@ -275,6 +281,8 @@ class Api {
   static http.Client client = http.Client();
 
   static Future<dynamic> _send(http.BaseRequest req, Duration timeout) async {
+    // Which app and version this is, for the admin panel's User activity.
+    req.headers['X-Client'] = Activity.client;
     http.Response res;
     try {
       res = await http.Response.fromStream(await client.send(req).timeout(timeout));
@@ -351,6 +359,24 @@ class Api {
       needsPhone: json['needsPhone'] as bool? ?? false,
       created: json['created'] as bool? ?? false,
     );
+  }
+
+  /// Screens opened and things done on the phone (lib/activity.dart).
+  static Future<void> sendActivity(Session session, List<Map<String, Object?>> events) async {
+    final req = http.Request('POST', await _uri('/activity'))
+      ..headers['Authorization'] = 'Bearer ${session.token}'
+      ..headers['Content-Type'] = 'application/json'
+      ..body = jsonEncode({'events': events});
+    await _send(req, const Duration(seconds: 20));
+  }
+
+  /// Deletes the user's account and erases their data on the server, for good (they typed DELETE to confirm).
+  static Future<void> deleteAccount(Session session) async {
+    final req = http.Request('DELETE', await _uri('/me'))
+      ..headers['Authorization'] = 'Bearer ${session.token}'
+      ..headers['Content-Type'] = 'application/json'
+      ..body = jsonEncode({'confirm': 'DELETE'});
+    await _send(req, const Duration(seconds: 60));
   }
 
   /// Saves the user's own mobile number (normalized, e.g. +919876543210).

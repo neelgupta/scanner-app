@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { HttpError, appLinkFor, deps, json, limits, publicOrigin, readJson, route } from "@/lib/http";
+import { HttpError, appLinkFor, clientOf, deps, json, limits, publicOrigin, readJson, route } from "@/lib/http";
 import { avatarUrl } from "@/lib/profile";
 import { createSession } from "@/lib/session";
 
@@ -16,7 +16,10 @@ export const POST = route(async (req) => {
   const user = await deps.users.verify(username, password);
   if (!user) throw new HttpError(401, "Wrong username, email or password.");
   const photo = await deps.users.photo(user.username);
-  if (!user.admin) await deps.stats.record(user.username, "login");
+  if (!user.admin) {
+    await deps.stats.record(user.username, "login");
+    await deps.activity.log(user, { kind: "action", name: "logged_in", detail: { method: "password" }, ...clientOf(req) });
+  }
   return json({
     token: createSession(user.username, deps.sessionSecret),
     user: {

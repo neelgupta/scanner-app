@@ -279,6 +279,21 @@ export default function UsersView() {
     });
   };
 
+  const setUnlimited = (u: User, unlimited: boolean) =>
+    setDialog({
+      title: unlimited ? `Make ${u.username} an unlimited account?` : `Make ${u.username} a normal account?`,
+      message: unlimited
+        ? "They can scan without limits, and the app shows them nothing about plans, scan limits or payments (the Terms and Privacy Policy too). Any plan or free scans they have are kept for if you change this back."
+        : "They go back to their free scans or plan, as before, and see plans and payments in the app again.",
+      confirmLabel: unlimited ? "Make unlimited" : "Make normal",
+      onConfirm: async () => {
+        await act(async () => {
+          await api("PATCH", `${path(u)}/plan`, { unlimited });
+          await load();
+        });
+      },
+    });
+
   const endPlan = (u: User) =>
     setDialog({
       title: `End ${u.username}'s plan?`,
@@ -448,8 +463,11 @@ export default function UsersView() {
                   </td>
                   <td>
                     {u.removedAt ? (
-                      <span className="badge off" title={`Removed ${new Date(u.removedAt).toLocaleString()}`}>
-                        REMOVED
+                      <span
+                        className="badge off"
+                        title={`${u.deletedByUser ? "Deleted by the user" : "Removed"} ${new Date(u.removedAt).toLocaleString()}`}
+                      >
+                        {u.deletedByUser ? "DELETED BY USER" : "REMOVED"}
                       </span>
                     ) : (
                       <span className={u.admin ? "badge admin" : roleOf(u)?.isDefault === false ? "badge staff" : "badge"}>
@@ -465,11 +483,18 @@ export default function UsersView() {
                       label={`Actions for ${u.username}`}
                       items={u.removedAt ? [
                         { label: "View details", onSelect: () => router.push(`/admin/users/${encodeURIComponent(u.username)}`) },
-                        ...(can(me, "users", "delete") ? [{ label: "Restore user", onSelect: () => restore(u) }] : []),
+                        ...(can(me, "users", "delete") && !u.deletedByUser ? [{ label: "Restore user", onSelect: () => restore(u) }] : []),
                       ] : [
                         { label: "View details", onSelect: () => router.push(`/admin/users/${encodeURIComponent(u.username)}`) },
-                        ...(can(me, "plans", "edit") && !u.admin ? [{ label: "Give plan", onSelect: () => givePlan(u) }] : []),
-                        ...(can(me, "plans", "edit") && u.plan?.planName && u.plan.expiresAt && Date.parse(u.plan.expiresAt) > now
+                        ...(can(me, "plans", "edit") && !u.admin && !u.plan?.unlimited ? [{ label: "Give plan", onSelect: () => givePlan(u) }] : []),
+                        ...(can(me, "plans", "edit") && !u.admin
+                          ? [
+                              u.plan?.unlimited
+                                ? { label: "Make normal account", onSelect: () => setUnlimited(u, false) }
+                                : { label: "Make unlimited account", onSelect: () => setUnlimited(u, true) },
+                            ]
+                          : []),
+                        ...(can(me, "plans", "edit") && !u.plan?.unlimited && u.plan?.planName && u.plan.expiresAt && Date.parse(u.plan.expiresAt) > now
                           ? [{ label: "End plan", onSelect: () => endPlan(u) }]
                           : []),
                         ...(canEdit ? [{ label: "Reset password", onSelect: () => resetPassword(u) }] : []),
@@ -506,6 +531,13 @@ export default function UsersView() {
 function PlanCell({ plan }: { plan: PlanStatus }) {
   const left = plan.scansLeft;
   const n = (x: number) => x.toLocaleString("en-IN");
+  if (plan.unlimited)
+    return (
+      <div className="plan-cell">
+        <strong>Unlimited account</strong>
+        <div className="sub">No plans or limits · sees nothing about payments</div>
+      </div>
+    );
   if (plan.state === "active") {
     const limit = plan.scanLimit;
     const pct = limit ? Math.min(100, Math.round((plan.scansUsed / limit) * 100)) : 0;

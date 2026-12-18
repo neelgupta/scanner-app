@@ -150,14 +150,14 @@ export class MailTriggers {
     if (expiring) {
       const rows = await this.db.query(
         `select a.username, a.expires_at from accounts a join users u on u.username = a.username
-         where u.removed_at is null and a.plan_id is not null and a.expires_at > now() and a.expires_at <= now() + interval '7 days'`,
+         where u.removed_at is null and not a.unlimited and a.plan_id is not null and a.expires_at > now() and a.expires_at <= now() + interval '7 days'`,
       );
       for (const r of rows) await this.once(`plan_expiring:${r.username}:${new Date(r.expires_at).toISOString()}`, expiring, r.username, r.expires_at);
     }
     if (expired) {
       const rows = await this.db.query(
         `select a.username, a.expires_at from accounts a join users u on u.username = a.username
-         where u.removed_at is null and a.plan_id is not null and a.expires_at <= now() and a.expires_at > now() - interval '3 days'`,
+         where u.removed_at is null and not a.unlimited and a.plan_id is not null and a.expires_at <= now() and a.expires_at > now() - interval '3 days'`,
       );
       for (const r of rows) await this.once(`plan_expired:${r.username}:${new Date(r.expires_at).toISOString()}`, expired, r.username, r.expires_at);
     }

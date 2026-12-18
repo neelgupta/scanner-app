@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
+import '../legal_links.dart';
 import '../profile_photo.dart';
 import '../theme.dart';
 import '../validators.dart';
@@ -223,7 +224,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
           ),
         ),
         if (_error != null) AuthError(_error!),
-        const SizedBox(height: 22),
+        const SizedBox(height: 18),
+        const LegalLinks(lead: 'By creating an account, you agree to our'),
+        const SizedBox(height: 14),
         FilledButton(
           style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(54)),
           onPressed: _busy || _google ? null : _register,

@@ -10,6 +10,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
+import 'activity.dart';
 
 const minKm = 1;
 const maxKm = 30;
@@ -86,8 +87,11 @@ class Network {
   static Future<void> saveKm(int km) async => (await SharedPreferences.getInstance()).setInt(_kmKey, km);
 
   /// Remembered so the app knows, when it opens, whether to send the location (the server has the real answer).
-  static Future<void> _remember(NetworkStatus s) async =>
-      (await SharedPreferences.getInstance()).setBool(_activeKey, s.active);
+  static Future<void> _remember(NetworkStatus s) async {
+    final p = await SharedPreferences.getInstance();
+    if (s.active && p.getBool(_activeKey) != true) Activity.action('network_on');
+    await p.setBool(_activeKey, s.active);
+  }
 
   static Future<NetworkStatus> _call(Session session, String method, int km, [Map<String, Object?>? body]) async {
     final req = http.Request(method, await Api.uri('/network?km=$km'))..headers['Authorization'] = 'Bearer ${session.token}';

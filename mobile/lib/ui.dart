@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'app_state.dart';
 import 'theme.dart';
+import 'activity.dart';
 
 /// Opens a full screen that can still reach the AppState.
 /// The keyboard is closed first, and stays closed on coming back: Flutter would otherwise put the focus back in the
@@ -13,8 +14,10 @@ import 'theme.dart';
 Future<T?> openPage<T>(BuildContext context, Widget page) async {
   final state = AppScope.read(context);
   FocusManager.instance.primaryFocus?.unfocus();
+  Activity.screen(Activity.nameOf(page));
   final result = await Navigator.of(context).push<T>(MaterialPageRoute(builder: (_) => AppScope(state: state, child: page)));
   FocusManager.instance.primaryFocus?.unfocus();
+  Activity.back();
   return result;
 }
 
@@ -105,6 +108,9 @@ String whatsappNumber(String phone) => phone.replaceAll(RegExp(r'[^0-9]'), '');
 
 Future<bool> openLink(BuildContext context, Uri uri) async {
   final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+  // For User activity: following up with a contact (WhatsApp to a number, or a call).
+  if (ok && uri.host == 'wa.me' && uri.path.length > 1) Activity.action('whatsapp_opened');
+  if (ok && uri.scheme == 'tel') Activity.action('called');
   if (!ok && context.mounted) snack(context, "Couldn't open ${uri.scheme == 'https' ? 'the link' : uri.scheme}.");
   return ok;
 }

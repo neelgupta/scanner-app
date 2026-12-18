@@ -36,6 +36,7 @@ export async function syncPayment(p: Payment, now = new Date()): Promise<void> {
     if (link.status === "paid" && link.amountPaid >= p.total) {
       if (await deps.billing.markPaid(p.id, link.paymentId, now)) {
         console.log(`payment ${p.id}: ${p.username} bought ${p.planName}`);
+        void deps.activity.logFor(p.username, { kind: "action", name: "plan_bought", detail: { plan: p.planName } });
         void deps.mailTriggers.planPurchased(p.id).catch(() => {});
       }
     } else if (link.status === "expired" || link.status === "cancelled") {
@@ -79,7 +80,7 @@ export async function pendingPayments(userId: string): Promise<Payment[]> {
 }
 
 /** Takes a scan from the allowance, or answers 402 Payment Required (the app then shows the plans). */
-export async function chargeScan(username: string): Promise<"free" | "plan"> {
+export async function chargeScan(username: string): Promise<"free" | "plan" | "unlimited"> {
   try {
     return await deps.billing.useScan(username);
   } catch (e) {

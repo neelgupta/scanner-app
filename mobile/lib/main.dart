@@ -4,9 +4,11 @@ import 'api.dart';
 import 'screens/login_screen.dart';
 import 'screens/shell_screen.dart';
 import 'theme.dart';
+import 'activity.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await Activity.init();
   final session = await Session.load();
   runApp(CardScannerApp(session: session));
 }
@@ -28,6 +30,7 @@ class CardScannerApp extends StatelessWidget {
 
 /// Clears the login and returns to the login screen (used on logout and when a session expires).
 Future<void> goToLogin(BuildContext context, {String? message}) async {
+  await Activity.stop();
   await Session.clear();
   if (!context.mounted) return;
   Navigator.of(context).pushAndRemoveUntil(

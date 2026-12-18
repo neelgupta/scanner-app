@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { HttpError, clientIp, deps, json, limits, publicOrigin, readJson, route } from "@/lib/http";
+import { HttpError, clientIp, clientOf, deps, json, limits, publicOrigin, readJson, route } from "@/lib/http";
 import { ProfileFields, avatarUrl, firstIssue, toAvatar } from "@/lib/profile";
 import { createSession } from "@/lib/session";
 
@@ -35,6 +35,8 @@ export const POST = route(async (req) => {
   }
   const photoV = jpeg ? await deps.users.setPhoto(username, jpeg) : null;
   await deps.stats.record(username, "login");
+  const created = await deps.users.find(username);
+  if (created) await deps.activity.log(created, { kind: "action", name: "signed_up", detail: { method: "password" }, ...clientOf(req) });
   console.log(`new sign-up: ${username}`);
   deps.mailTriggers.fire("user_registered", username);
   return json(

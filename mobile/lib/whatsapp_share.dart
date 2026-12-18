@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'ui.dart';
+import 'activity.dart';
 
 const _channel = MethodChannel('nokard/whatsapp');
 
@@ -17,6 +18,7 @@ bool get canAttachToWhatsApp => Platform.isAndroid;
 
 /// Opens WhatsApp. Returns false when it isn't installed (with files) or couldn't be opened.
 Future<bool> sendOnWhatsApp({required String phone, String? note, List<String> files = const []}) async {
+  Activity.action('whatsapp_opened');
   final text = (note?.trim().isEmpty ?? true) ? null : note!.trim();
   if (files.isNotEmpty && canAttachToWhatsApp) {
     return await _channel.invokeMethod<bool>('send', {'phone': whatsappNumber(phone), 'text': text, 'files': files}) ??

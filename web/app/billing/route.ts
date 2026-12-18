@@ -9,6 +9,9 @@ export const dynamic = "force-dynamic";
  */
 export const GET = route(async (req) => {
   const user = await requireUser(req);
+  const status = await deps.billing.status(user.username);
+  // Unlimited accounts see no plans (the app doesn't open this screen for them).
+  if (status.unlimited) return json({ plan: status, plans: [], paymentsEnabled: false, pending: null });
   await syncPending(user.id);
   const now = Date.now();
   // A link still open from earlier, made with the current Razorpay key (older keys' links aren't offered).
@@ -16,7 +19,7 @@ export const GET = route(async (req) => {
     (p) => p.linkUrl && p.providerKey === deps.payments.keyId && now - Date.parse(p.created) < LINK_MINUTES * 60_000,
   );
   return json({
-    plan: await deps.billing.status(user.username),
+    plan: status,
     plans: (await deps.billing.plans()).filter((p) => p.active).map(planView),
     paymentsEnabled: deps.payments.configured(),
     pending: open ? { id: open.id, planId: open.planId, url: open.linkUrl } : null,

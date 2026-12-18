@@ -27,14 +27,21 @@ export type UserRecord = {
   passwordChanged?: string;
   /** The linked Google account ("Continue with Google"). */
   googleSub?: string;
-  /** Set when the admin removed the user (soft delete). */
+  /** Set when the admin removed the user (soft delete), or the user deleted their account. */
   removedAt?: string;
+  /** The user deleted their own account from the app (their data is erased; it can't be restored). */
+  deletedByUser?: boolean;
 };
+
+/** What deleting one's own account erased and kept, for the log. */
+export type ErasedAccount = { cards: number; gmailToken: string | null };
 export type PublicUser = Pick<UserRecord, "username" | "name" | "created" | "admin" | "roleId" | "email" | "phone"> & {
   /** When the profile photo last changed (ms), or null without one. */
   photoV: number | null;
   /** When the user was removed, or null for an active user. */
   removedAt: string | null;
+  /** The user deleted their own account (from the app): their data is gone and they can't be restored. */
+  deletedByUser: boolean;
 };
 
 export const normalizeUsername = (u: string) => u.trim().toLowerCase();
@@ -78,6 +85,7 @@ function toUser(r: Row): UserRecord {
     ...(r.password_changed != null ? { passwordChanged: isoOrUndef(r.password_changed) } : {}),
     ...(r.google_sub != null ? { googleSub: r.google_sub } : {}),
     ...(r.removed_at != null ? { removedAt: iso(r.removed_at) } : {}),
+    ...(r.self_deleted_at != null ? { deletedByUser: true } : {}),
   };
 }
 
@@ -87,13 +95,24 @@ export class UserStore {
   async list(): Promise<PublicUser[]> {
     const rows = await this.db.query(
       `select u.username, u.name, u.created, u.admin, u.role_id, coalesce(u.email, u.removed_email) as email, u.phone, u.removed_at,
-         p.updated as photo_updated
+         u.self_deleted_at, p.updated as photo_updated
        from users u left join user_photos p using (username) order by u.created, u.username`,
     );
     return rows.map((r) => {
       const { username, name, created, admin, roleId, email, phone } = toUser({ ...r, salt: "", hash: "" });
       const photoV = r.photo_updated ? new Date(r.photo_updated).getTime() : null;
-      return { username, name, created, admin: !!admin, roleId, email, phone, photoV, removedAt: r.removed_at ? iso(r.removed_at) : null };
+      return {
+        username,
+        name,
+        created,
+        admin: !!admin,
+        roleId,
+        email,
+        phone,
+        photoV,
+        removedAt: r.removed_at ? iso(r.removed_at) : null,
+        deletedByUser: r.self_deleted_at != null,
+      };
     });
   }
 
@@ -252,13 +271,49 @@ export class UserStore {
     return rows.length > 0;
   }
 
+  /**
+   * The user deletes their own account (from the app). Everything personal is erased: cards and their photos, email
+   * templates and files, the Gmail connection, emails waiting to send, events, Ask Nitya chats and research, their
+   * location and profile photo, and their name, email, phone and password. Kept, as the law needs (tax) or with
+   * nothing personal in it: payments and their GST invoices, plan, usage counts and AI cost records. The username
+   * stays reserved and the account can't be restored. Returns the Gmail token to revoke at Google, or null if the
+   * account doesn't exist (or is already removed).
+   */
+  async eraseOwnAccount(username: string): Promise<ErasedAccount | null> {
+    return this.db.tx(async (q) => {
+      const [u] = await q.query("select id, username from users where username = $1 and removed_at is null for update", [normalizeUsername(username)]);
+      if (!u) return null;
+      const [gmail] = await q.query("delete from gmail_accounts where user_id = $1 returning refresh_token", [u.id]);
+      const cards = await q.query("delete from cards where user_id = $1 returning id", [u.id]);
+      await q.query("delete from email_outbox where user_id = $1", [u.id]); // clicks go with them
+      await q.query("delete from email_templates where user_id = $1", [u.id]); // attachments go with them
+      await q.query("delete from events where user_id = $1", [u.id]);
+      await q.query("delete from network where user_id = $1", [u.id]);
+      await q.query("delete from nitya_messages where user_id = $1", [u.id]);
+      await q.query("delete from nitya_research where user_id = $1", [u.id]);
+      await q.query("delete from user_photos where username = $1", [u.username]);
+      // System emails: nothing more goes to them; the log keeps that an email was sent, not to whom or what.
+      await q.query("delete from mail_scheduled where username = $1 and status = 'pending'", [u.username]);
+      await q.query("update mail_logs set to_email = 'deleted account', resend_payload = null, has_resend_payload = false where username = $1", [
+        u.username,
+      ]);
+      await q.query(
+        `update users set name = null, email = null, phone = null, removed_email = null, google_sub = null, role_id = null,
+           salt = $2, hash = $3, password_changed = now(), removed_at = now(), self_deleted_at = now()
+         where id = $1`,
+        [u.id, randomBytes(16).toString("hex"), randomBytes(32).toString("hex")],
+      );
+      return { cards: cards.length, gmailToken: gmail?.refresh_token ?? null };
+    });
+  }
+
   /** Brings a removed user back (their old email too, unless someone else uses it now). */
   async restore(username: string): Promise<boolean> {
     const rows = await this.db.query(
       `update users u set removed_at = null,
          email = case when exists (select 1 from users o where lower(o.email) = lower(u.removed_email) and o.username <> u.username)
                       then null else u.removed_email end
-       where username = $1 and removed_at is not null returning username`,
+       where username = $1 and removed_at is not null and self_deleted_at is null returning username`,
       [normalizeUsername(username)],
     );
     return rows.length > 0;
