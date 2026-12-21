@@ -595,6 +595,26 @@ export const MIGRATIONS: string[] = [
   `
   alter table accounts add column if not exists unlimited boolean not null default false;
   `,
+  // 28: push notifications (Firebase Cloud Messaging). push_tokens: the phones to notify, per user. network.km: the
+  // distance each user chose, so the server knows who to tell when someone new becomes active nearby. push_log: who
+  // was told about whom, so nobody is told about the same person twice in a day or flooded.
+  `
+  alter table network add column if not exists km integer not null default 5;
+  create table if not exists push_tokens (
+    token text primary key,
+    user_id uuid not null,
+    platform text,
+    updated timestamptz not null default now()
+  );
+  create index if not exists push_tokens_user on push_tokens (user_id);
+  create table if not exists push_log (
+    id bigserial primary key,
+    recipient_id uuid not null,
+    newcomer_id uuid not null,
+    at timestamptz not null default now()
+  );
+  create index if not exists push_log_recipient on push_log (recipient_id, at desc);
+  `,
 ];
 
 /** Applies the migrations that haven't run yet. Safe if two servers start at once (advisory lock). */

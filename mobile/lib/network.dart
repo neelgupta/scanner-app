@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'activity.dart';
+import 'push.dart';
 
 const minKm = 1;
 const maxKm = 30;
@@ -87,9 +88,12 @@ class Network {
   static Future<void> saveKm(int km) async => (await SharedPreferences.getInstance()).setInt(_kmKey, km);
 
   /// Remembered so the app knows, when it opens, whether to send the location (the server has the real answer).
-  static Future<void> _remember(NetworkStatus s) async {
+  static Future<void> _remember(Session session, NetworkStatus s) async {
     final p = await SharedPreferences.getInstance();
-    if (s.active && p.getBool(_activeKey) != true) Activity.action('network_on');
+    final was = p.getBool(_activeKey) == true;
+    if (s.active && !was) Activity.action('network_on');
+    if (s.active && !was) Push.enable(session);
+    if (!s.active && was) Push.disable();
     await p.setBool(_activeKey, s.active);
   }
 
@@ -100,7 +104,7 @@ class Network {
       req.body = jsonEncode(body);
     }
     final status = NetworkStatus.fromJson(await Api.send(req, const Duration(seconds: 30)) as Map);
-    await _remember(status);
+    await _remember(session, status);
     return status;
   }
 

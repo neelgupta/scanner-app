@@ -7,6 +7,7 @@ import 'dart:async';
 import '../app_state.dart';
 import '../main.dart';
 import '../network.dart';
+import '../push.dart';
 import '../scheduler.dart';
 import '../theme.dart';
 import 'chat_tab.dart';
@@ -14,6 +15,8 @@ import 'contacts_tab.dart';
 import 'followups_tab.dart';
 import 'home_tab.dart';
 import 'profile_tab.dart';
+import '../ui.dart';
+import 'network_screen.dart';
 import '../activity.dart';
 
 /// The logged-in app: opens on Chat. Bottom bar: Home, Contacts, Chat (raised, in the middle), Follow-ups, Profile.
@@ -36,6 +39,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
   final _contactsKey = GlobalKey<ContactsTabState>();
 
   StreamSubscription<void>? _reminders;
+  StreamSubscription<void>? _nearby;
 
   @override
   void initState() {
@@ -48,12 +52,17 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
       WidgetsBinding.instance.addObserver(this);
       _checkLogin();
       _shareLocation();
+      Push.start(widget.session);
     }
     // Cards not in the Sheet yet (Drive just connected, or saved while it wasn't): ask before syncing them.
     _state.addListener(_maybeAskToSync);
     // Tapping a "follow-ups ready to send" reminder opens the Follow-ups tab.
     _reminders = FollowUpScheduler.instance.opened.stream.listen((_) {
       if (mounted) _go(2);
+    });
+    // Tapping a "someone is active nearby" notification opens My network.
+    _nearby = Push.opened.stream.listen((_) {
+      if (mounted) openPage<void>(context, const NetworkScreen());
     });
   }
 
@@ -76,6 +85,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
     _state.removeListener(_maybeAskToSync);
     WidgetsBinding.instance.removeObserver(this);
     _reminders?.cancel();
+    _nearby?.cancel();
     if (widget.state == null) _state.dispose();
     super.dispose();
   }

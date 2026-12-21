@@ -21,6 +21,7 @@ import { NityaResearchStore } from "./nityaResearch";
 import { MailTemplateStore } from "./mailTemplates";
 import { MailTriggers, rememberOrigin } from "./mailTriggers";
 import { NetworkStore } from "./network";
+import { PushStore } from "./push";
 import { ExtractionError, extractCard } from "./extract";
 import { type PaymentProvider, razorpay } from "./razorpay";
 import { SecretStore, applySecrets } from "./secrets";
@@ -62,6 +63,7 @@ export const deps = {
   nityaChats: new NityaChatStore(db),
   nityaResearch: new NityaResearchStore(db),
   network: new NetworkStore(db),
+  push: new PushStore(db),
   reports: new ReportStore(db, Number(process.env.USD_TO_INR) || 88),
   mailAccounts,
   mail,

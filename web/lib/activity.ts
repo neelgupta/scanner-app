@@ -153,6 +153,7 @@ export class ActivityStore {
          ls.name as last_screen,
          (select array_agg(distinct a.channel) from user_activity a where a.user_id = u.id and a.channel <> 'support') as channels,
          (select a.app_version from user_activity a where a.user_id = u.id and a.app_version is not null order by a.at desc limit 1) as app_version,
+         (select count(*)::int from user_activity a where a.user_id = u.id and a.name = 'app_crashed') as crashes,
          ln.at as note_at, ln.detail->>'by' as note_by, ln.detail->>'note' as note, ln.detail->>'outcome' as note_outcome
        from users u
        left join usage_users uu on uu.username = u.username
@@ -211,6 +212,7 @@ export class ActivityStore {
         lastScreen: r.last_screen ?? null,
         channels: (r.channels ?? []).filter(Boolean),
         appVersion: r.app_version ?? null,
+        crashes: r.crashes ?? 0,
         lastNote: r.note_at ? { at: iso(r.note_at)!, by: r.note_by ?? "", note: r.note ?? "", outcome: r.note_outcome ?? null } : null,
       } satisfies ActivityUser;
     });

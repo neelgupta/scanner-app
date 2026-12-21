@@ -295,6 +295,7 @@ export default function ActivityUserView({ username }: { username: string }) {
                               {e.detail?.plan ? ` · ${String(e.detail.plan)}` : ""}
                               {e.appVersion ? ` · v${e.appVersion}` : ""}
                             </small>
+                            {e.detail?.error ? <small className="act-crash-error">{String(e.detail.error)}</small> : null}
                           </>
                         )}
                       </div>

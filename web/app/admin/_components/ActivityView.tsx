@@ -50,6 +50,7 @@ export default function ActivityView() {
   const [plan, setPlan] = useState("");
   const [signedUp, setSignedUp] = useState("");
   const [contacted, setContacted] = useState("");
+  const [crashedOnly, setCrashedOnly] = useState(false);
   const [showRemoved, setShowRemoved] = useState(false);
   const [sort, setSort] = useState<(typeof SORTS)[number]["key"]>("inactive");
   const [page, setPage] = useState(1);
@@ -80,9 +81,10 @@ export default function ActivityView() {
         (!channel || (channel === "both" ? u.channels.length > 1 : u.channels.includes(channel))) &&
         (!plan || u.plan === plan) &&
         (!since || Date.parse(u.created) >= since) &&
-        (!contacted || (contacted === "yes" ? !!u.lastNote : !u.lastNote)),
+        (!contacted || (contacted === "yes" ? !!u.lastNote : !u.lastNote)) &&
+        (!crashedOnly || u.crashes > 0),
     );
-  }, [base, search, stopped, screen, channel, plan, signedUp, contacted]);
+  }, [base, search, stopped, screen, channel, plan, signedUp, contacted, crashedOnly]);
 
   const filtered = useMemo(() => {
     const list = filteredBase.filter((u) => !inactive || inactivityOf(u) === inactive);
@@ -163,7 +165,7 @@ export default function ActivityView() {
 
   function exportCsv() {
     downloadCsv(`user-activity-${new Date().toISOString().slice(0, 10)}.csv`, [
-      ["Username", "Name", "Email", "Phone", "Signed up", "Sign-up method", "Stopped at", "Next step", "Scans", "Contacts", "Plan", "Last active", "Days inactive", "Last activity", "Last screen", "Channels", "App version", "Last support note", "Note by", "Note date"],
+      ["Username", "Name", "Email", "Phone", "Signed up", "Sign-up method", "Stopped at", "Next step", "Scans", "Contacts", "Plan", "Last active", "Days inactive", "Last activity", "Last screen", "Channels", "App version", "App crashes", "Last support note", "Note by", "Note date"],
       ...filtered.map((u) => [
         u.username,
         u.name,
@@ -182,6 +184,7 @@ export default function ActivityView() {
         screenLabel(u.lastScreen),
         u.channels.join(" + "),
         u.appVersion,
+        u.crashes,
         u.lastNote?.note,
         u.lastNote?.by,
         csvTime(u.lastNote?.at),
@@ -246,6 +249,13 @@ export default function ActivityView() {
         ))}
       </div>
 
+      <div className="chips" role="group" aria-label="Crashes">
+        <button className={crashedOnly ? "chip on" : "chip"} onClick={() => setCrashedOnly(!crashedOnly)} aria-pressed={crashedOnly}>
+          App crashed
+          <span className="chip-count">{filteredBase.filter((u) => u.crashes > 0).length}</span>
+        </button>
+      </div>
+
       <div className="toolbar act-toolbar">
         <label className="search">
           <span className="sr-only">Search users</span>
@@ -306,7 +316,7 @@ export default function ActivityView() {
       </div>
 
       <div className="card list">
-        <p className="result-line">
+        <p className="result-line act-result">
           Showing {filtered.length} of {base.length}
           {anyFilter && (
             <button className="link" onClick={clear}>
@@ -348,6 +358,7 @@ export default function ActivityView() {
                   <td>
                     <div className="act-user">
                       <strong>{u.name || u.username}</strong>
+                      {u.crashes > 0 && <span className="badge off">{u.crashes === 1 ? "CRASHED" : `CRASHED ×${u.crashes}`}</span>}
                       <span>
                         {u.username} · joined {fmtDate(u.created)}
                         {u.signupMethod === "google" ? " via Google" : ""}

@@ -6,6 +6,12 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// Crashlytics: only when Firebase is set up (google-services.json from the Firebase console), so builds work without it.
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+    apply(plugin = "com.google.firebase.crashlytics")
+}
+
 android {
     namespace = "com.cardscanner.card_scanner"
     // 37: required by flutter_local_notifications and androidx.core 1.19 (follow-up reminders).

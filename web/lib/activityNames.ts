@@ -5,7 +5,7 @@
  */
 
 /** Groups, for the timeline's icons and colours. */
-export type ActivityGroup = "account" | "scan" | "contacts" | "followup" | "email" | "nitya" | "plan" | "screen" | "support";
+export type ActivityGroup = "account" | "scan" | "contacts" | "followup" | "email" | "nitya" | "plan" | "screen" | "crash" | "support";
 
 /** The kinds of activity, for the timeline's filter (in this order). */
 export const GROUPS: { key: ActivityGroup; label: string }[] = [
@@ -17,6 +17,7 @@ export const GROUPS: { key: ActivityGroup; label: string }[] = [
   { key: "email", label: "Email" },
   { key: "nitya", label: "Ask Nitya" },
   { key: "plan", label: "Plans" },
+  { key: "crash", label: "Crashes" },
   { key: "support", label: "Support notes" },
 ];
 
@@ -57,6 +58,7 @@ export const ACTIONS: Record<string, { label: string; group: ActivityGroup }> = 
   checkout_started: { label: "Started buying a plan", group: "plan" },
   payment_failed: { label: "Payment didn't go through", group: "plan" },
   plan_bought: { label: "Bought a plan", group: "plan" },
+  app_crashed: { label: "App crashed", group: "crash" },
   support_note: { label: "Support note", group: "support" },
 };
 
@@ -71,6 +73,7 @@ export const CLIENT_ACTIONS = [
   "followup_scheduled",
   "saved_to_phone",
   "network_on",
+  "app_crashed",
 ] as const;
 
 /** Screen names: what the app sends (snake_case) → what the panel shows. Unknown ones are shown tidied up. */
@@ -158,6 +161,8 @@ export type ActivityUser = {
   /** Channels they've used: app, web. */
   channels: string[];
   appVersion: string | null;
+  /** How many times the app crashed on their phone. */
+  crashes: number;
   lastNote: { at: string; by: string; note: string; outcome: string | null } | null;
 };
 

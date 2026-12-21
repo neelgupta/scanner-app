@@ -12,6 +12,9 @@ export const DEFAULT_KM = 5;
 /** A location this old isn't shown to anyone: that person hasn't opened the app here since. */
 export const SEEN_WITHIN_HOURS = 24;
 
+/** Back on the map after this long away counts as "becoming active" again (others nearby are told). */
+export const IDLE_HOURS = 3;
+
 /** The most people one answer lists (the nearest). */
 export const MAX_PEOPLE = 300;
 
@@ -59,11 +62,11 @@ export class NetworkStore {
   }
 
   /** Turns My network on (or keeps it on) at this place. `phone` null: use the account's mobile number. */
-  async share(userId: string, lat: number, lng: number, phone: string | null): Promise<void> {
+  async share(userId: string, lat: number, lng: number, phone: string | null, km: number): Promise<void> {
     await this.db.query(
-      `insert into network (user_id, lat, lng, phone) values ($1, $2, $3, $4)
-       on conflict (user_id) do update set lat = $2, lng = $3, phone = $4, updated = now()`,
-      [userId, lat, lng, phone],
+      `insert into network (user_id, lat, lng, phone, km) values ($1, $2, $3, $4, $5)
+       on conflict (user_id) do update set lat = $2, lng = $3, phone = $4, km = $5, updated = now()`,
+      [userId, lat, lng, phone, km],
     );
   }
 

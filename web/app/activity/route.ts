@@ -10,6 +10,8 @@ const Item = z.object({
   screen: z.string().regex(/^[a-z][a-z0-9_]{1,59}$/).nullish(),
   /** When it happened on the phone (sent in batches); clamped to the last day. */
   at: z.string().datetime().optional(),
+  /** Only for crashes: the error text (short). */
+  error: z.string().max(300).optional(),
 });
 const ActivityIn = z.object({ events: z.array(Item).min(1).max(100) });
 
@@ -33,6 +35,7 @@ export const POST = route(async (req) => {
         name: e.name,
         screen: e.screen ?? null,
         at: new Date(Math.min(now, Math.max(now - 86_400_000, t))),
+        detail: e.name === "app_crashed" && e.error ? { error: e.error } : null,
         ...from,
       };
     });

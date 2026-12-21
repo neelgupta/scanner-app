@@ -6,6 +6,7 @@ library;
 
 import 'dart:async';
 
+import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import 'api.dart';
@@ -35,6 +36,10 @@ class Activity {
   /// Starts recording for this login (the shell calls it when it opens).
   static void start(Session session) {
     _session = session;
+    // Crashlytics reports carry the username, so a crash can be looked up for a user.
+    try {
+      FirebaseCrashlytics.instance.setUserIdentifier(session.username);
+    } catch (_) {}
     _timer ??= Timer.periodic(const Duration(seconds: 20), (_) => flush());
   }
 
@@ -65,7 +70,8 @@ class Activity {
   static void back() => _lastSent = null;
 
   /// Something done on the phone (see CLIENT_ACTIONS on the server), on the screen last opened.
-  static void action(String name) => _add({'kind': 'action', 'name': name, 'screen': _lastScreen});
+  static void action(String name, {String? error}) =>
+      _add({'kind': 'action', 'name': name, 'screen': _lastScreen, if (error != null) 'error': error.length > 300 ? error.substring(0, 300) : error});
 
   /// The screen name of a page widget: PlansScreen → plans, MyCardScreen → my_card.
   static String nameOf(Object page) => page.runtimeType

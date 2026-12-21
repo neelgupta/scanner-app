@@ -946,7 +946,8 @@ table.perm-table select{padding:5px 28px 5px 8px;font-size:13px;background-posit
 .act-step-stop{font-size:12px;color:var(--hot)}
 .act-step:last-child .act-step-stop{color:#15803d}
 .act-toolbar .search{flex:1 1 260px}
-.act-removed{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--muted);font-weight:500;margin-left:auto;float:right}
+.act-removed{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--muted);font-weight:500;margin-left:auto}
+.act-result{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .act-removed input{margin:0;width:auto}
 .table-scroll{overflow-x:auto}
 .act-table td{vertical-align:top}
@@ -1002,6 +1003,7 @@ table.perm-table select{padding:5px 28px 5px 8px;font-size:13px;background-posit
 .act-ev-time{font-size:12px;color:var(--muted);padding-top:1px;white-space:nowrap}
 .act-ev-body{display:flex;flex-direction:column;gap:1px;font-size:14px}
 .act-ev-body small{font-size:12px;color:var(--muted)}
+.act-ev-body .act-crash-error{display:block;color:#b42318;word-break:break-word}
 .act-ev.g-screen .act-ev-body>span{color:var(--muted)}
 .act-ev.g-screen .act-ev-dot{background:#fff;border:2px solid #d0d5dd;width:10px;height:10px;margin-left:1px}
 .act-ev.g-account .act-ev-dot{background:#667085}
@@ -1010,6 +1012,7 @@ table.perm-table select{padding:5px 28px 5px 8px;font-size:13px;background-posit
 .act-ev.g-followup .act-ev-dot{background:#16a34a}
 .act-ev.g-email .act-ev-dot{background:#7a5af8}
 .act-ev.g-nitya .act-ev-dot{background:#dd2590}
+.act-ev.g-crash .act-ev-dot{background:#d92d20}
 .act-ev.g-plan .act-ev-dot{background:var(--hot)}
 .act-ev.note .act-ev-dot{background:#f79009}
 .act-ev.note .act-ev-body{background:#fffaeb;border:1px solid #fedf89;border-radius:10px;padding:8px 10px}
@@ -1052,6 +1055,7 @@ table.perm-table select{padding:5px 28px 5px 8px;font-size:13px;background-posit
 .act-chip-dot.g-followup{background:#16a34a}
 .act-chip-dot.g-email{background:#7a5af8}
 .act-chip-dot.g-nitya{background:#dd2590}
+.act-chip-dot.g-crash{background:#d92d20}
 .act-chip-dot.g-plan{background:var(--hot)}
 .act-chip-dot.g-support{background:#f79009}
 .act-ev.g-support .act-ev-dot{background:#f79009}
