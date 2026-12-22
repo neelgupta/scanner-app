@@ -2,6 +2,7 @@
  * Shared pieces for the API route handlers in app/: dependencies, errors, auth and rate limits.
  * Errors always come back as JSON { detail: "…" }, which is what the mobile app shows to the user.
  */
+import { ActivityStore, type Channel } from "./activity";
 import { AiUsageStore, setAiUsageSink } from "./aiUsage";
 import { BillingStore } from "./billing";
 import { CardStore } from "./cards";
@@ -11,6 +12,7 @@ import { draftFollowUp } from "./draft";
 import { planSearch } from "./search";
 import { EmailStore, ensureEmailWorker } from "./email";
 import { EventStore } from "./events";
+import { LegalStore } from "./legal";
 import { MailAccountStore } from "./mailAccounts";
 import { MailError, MailService, ensureMailWorker } from "./mailSend";
 import { askAboutCard, researchCard } from "./askCard";
@@ -19,6 +21,7 @@ import { NityaResearchStore } from "./nityaResearch";
 import { MailTemplateStore } from "./mailTemplates";
 import { MailTriggers, rememberOrigin } from "./mailTriggers";
 import { NetworkStore } from "./network";
+import { PushStore } from "./push";
 import { ExtractionError, extractCard } from "./extract";
 import { type PaymentProvider, razorpay } from "./razorpay";
 import { SecretStore, applySecrets } from "./secrets";
@@ -55,9 +58,12 @@ export const deps = {
   secrets: new SecretStore(db),
   email: new EmailStore(db),
   events: new EventStore(db),
+  legal: new LegalStore(db),
+  activity: new ActivityStore(db),
   nityaChats: new NityaChatStore(db),
   nityaResearch: new NityaResearchStore(db),
   network: new NetworkStore(db),
+  push: new PushStore(db),
   reports: new ReportStore(db, Number(process.env.USD_TO_INR) || 88),
   mailAccounts,
   mail,
@@ -114,6 +120,55 @@ export async function workerExtras() {
 
 export const json = (data: unknown, status = 200, headers?: HeadersInit) => Response.json(data, { status, headers });
 
+/**
+ * What the server records in User activity: method, address and the action's name (lib/activityNames.ts). Only for
+ * signed-in app users, after the request worked ("fail": also when it didn't). Screens come from the app itself.
+ */
+const ROUTE_ACTIONS: { method: string; path: RegExp; name: string; fail?: string }[] = [
+  { method: "POST", path: /^\/scan$/, name: "scan", fail: "scan_failed" },
+  { method: "POST", path: /^\/cards$/, name: "card_saved" },
+  { method: "PATCH", path: /^\/cards\/[^/]+$/, name: "card_edited" },
+  { method: "DELETE", path: /^\/cards\/[^/]+$/, name: "card_deleted" },
+  { method: "POST", path: /^\/draft$/, name: "message_drafted" },
+  { method: "POST", path: /^\/search$/, name: "searched" },
+  { method: "POST", path: /^\/ask$/, name: "asked_nitya" },
+  { method: "POST", path: /^\/ask\/research$/, name: "researched" },
+  { method: "POST", path: /^\/email\/templates$/, name: "email_template_created" },
+  { method: "PUT", path: /^\/email\/templates\/[^/]+$/, name: "email_template_edited" },
+  { method: "DELETE", path: /^\/email\/templates\/[^/]+$/, name: "email_template_deleted" },
+  { method: "POST", path: /^\/email\/gmail$/, name: "gmail_connected" },
+  { method: "DELETE", path: /^\/email\/gmail$/, name: "gmail_disconnected" },
+  { method: "POST", path: /^\/email\/send$/, name: "email_sent" },
+  { method: "POST", path: /^\/events$/, name: "event_created" },
+  { method: "PUT", path: /^\/events\/current$/, name: "event_selected" },
+  { method: "DELETE", path: /^\/network$/, name: "network_off" },
+  { method: "POST", path: /^\/billing\/checkout$/, name: "checkout_started" },
+  { method: "PATCH", path: /^\/me$/, name: "profile_updated" },
+  { method: "DELETE", path: /^\/me$/, name: "account_deleted" },
+];
+
+/** Who made each request (set by requireUser), for recording the action once the route has answered. */
+const requestUser = new WeakMap<Request, UserRecord>();
+
+/** Where a request came from: the web panel says so (X-Client: web); the app sends X-Client: app/<version>. */
+export function clientOf(req: Request): { channel: Channel; appVersion: string | null } {
+  const c = req.headers.get("x-client") ?? "";
+  if (c === "web") return { channel: "web", appVersion: null };
+  const v = /^app\/([\w.+-]{1,30})$/.exec(c)?.[1] ?? null;
+  return { channel: "app", appVersion: v };
+}
+
+function recordAction(req: Request, res: Response) {
+  const user = requestUser.get(req);
+  if (!user || user.admin) return;
+  const path = new URL(req.url).pathname;
+  const a = ROUTE_ACTIONS.find((r) => r.method === req.method && r.path.test(path));
+  // 402: out of scans (the paywall), worth seeing on its own.
+  const name = a && (res.ok ? a.name : res.status === 402 ? "out_of_scans" : res.status >= 400 && res.status !== 401 ? a.fail : undefined);
+  if (!name) return;
+  void deps.activity.log(user, { kind: "action", name, ...clientOf(req) });
+}
+
 /** Wraps a route handler so thrown errors become { detail } JSON responses. */
 export function route<A extends unknown[]>(fn: (req: Request, ...rest: A) => Promise<Response> | Response) {
   return async (req: Request, ...rest: A): Promise<Response> => {
@@ -125,11 +180,16 @@ export function route<A extends unknown[]>(fn: (req: Request, ...rest: A) => Pro
       // System email: scheduled sends and the date-based automatic emails (see lib/mailSend.ts).
       ensureMailWorker(deps.mail, () => syncApiKeys(), workerExtras);
       rememberOrigin(publicOrigin(req));
-      return await fn(req, ...rest);
+      const res = await fn(req, ...rest);
+      recordAction(req, res);
+      return res;
     } catch (e) {
-      if (e instanceof HttpError || e instanceof ExtractionError || e instanceof MailError) return json({ detail: e.message }, e.status);
-      console.error(e);
-      return json({ detail: "Something went wrong on the server." }, 500);
+      const res =
+        e instanceof HttpError || e instanceof ExtractionError || e instanceof MailError
+          ? json({ detail: e.message }, e.status)
+          : (console.error(e), json({ detail: "Something went wrong on the server." }, 500));
+      recordAction(req, res);
+      return res;
     }
   };
 }
@@ -191,6 +251,7 @@ export async function requireUser(req: Request): Promise<UserRecord> {
     (session.issuedAt < Date.parse(user.created) - 1000 || (!!user.passwordChanged && session.issuedAt < Date.parse(user.passwordChanged)));
   if (!session || !user || stale) throw new HttpError(401, "Your login has expired or the account was removed. Please log in again.");
   if (!user.admin) await deps.stats.record(user.username, "seen");
+  requestUser.set(req, user);
   return user;
 }
 

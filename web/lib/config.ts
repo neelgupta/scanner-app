@@ -30,6 +30,8 @@ export const config = {
     keySecret: process.env.RAZORPAY_KEY_SECRET?.trim() ?? "",
   },
   /** The server's public address (Razorpay sends buyers back to it). Taken from the request when empty. */
+  /** Firebase Cloud Messaging (push notifications): a Firebase service account key, as a file path or the JSON itself. */
+  fcmServiceAccount: process.env.FCM_SERVICE_ACCOUNT?.trim() ?? "",
   publicUrl: process.env.PUBLIC_URL?.trim().replace(/\/+$/, "") ?? "",
   /** Scans allowed per user per hour (protects the AI quota). */
   scansPerHour: Number(process.env.SCANS_PER_HOUR ?? 60),

@@ -11,6 +11,7 @@ import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
+import 'activity.dart';
 
 class ScheduledFollowUp {
   ScheduledFollowUp({
@@ -180,6 +181,15 @@ class FollowUpScheduler {
 
   String _key(String user) => 'scheduled|$user';
 
+  /// Forgets the user's scheduled follow-ups and their reminders (their account was deleted).
+  Future<void> forgetAll(String user) async {
+    final p = await SharedPreferences.getInstance();
+    await p.remove(_key(user));
+    try {
+      await _plugin.cancelAll();
+    } catch (_) {}
+  }
+
   Future<List<ScheduledFollowUp>> load(String user) async {
     final p = await SharedPreferences.getInstance();
     final raw = p.getString(_key(user));
@@ -228,6 +238,7 @@ class FollowUpScheduler {
   }
 
   Future<List<ScheduledFollowUp>> add(String user, ScheduledFollowUp item) async {
+    Activity.action('followup_scheduled');
     await _askPermission();
     final all = [...await load(user), item]..sort((a, b) => a.at.compareTo(b.at));
     await _save(user, all);

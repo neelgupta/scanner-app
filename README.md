@@ -819,7 +819,7 @@ Project `saas-workshop-493407`:
    `mobile/google-web-client-id.txt` and `GOOGLE_CLIENT_ID` in `web/.env`. Put the ID and its secret in admin
    **Settings → API keys** (needed for Gmail). Add `<PUBLIC_URL>/admin/api/mail-accounts/oauth/google/callback` to
    its Authorized redirect URIs (for admin mail accounts).
-4. **Clients → Create → Android:** package `com.cardscanner.card_scanner`, SHA-1 of the release key
+4. **Clients → Create → Android:** package `com.nokard`, SHA-1 of the release key
    `30:60:26:D5:FC:38:77:2F:29:A6:79:A7:F0:49:F1:A5:94:CF:42:67`.
 5. **Audience:** while in *Testing* only listed test users (max 100) can connect. **Publish app** to allow anyone.
 

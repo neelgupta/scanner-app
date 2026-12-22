@@ -11,6 +11,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import { type Block, type BlockType, CATEGORIES, type MailButton, VARIABLES, categoryOf, isAuto, newBlock, newButton } from "@/lib/mailShared";
 import { api } from "./client";
 import { Dialog, type DialogSpec } from "./Dialog";
+import { RichText } from "./RichText";
 import { PreviewDialog, SendDialog } from "./EmailTemplatesView";
 import { InboxPreview, type MailTemplate, Toggle, fileToBase64, kb, previewImageUrl, previewOf, useEmailPerms, useFail } from "./emailClient";
 
@@ -170,130 +171,9 @@ function VarInput({ value, onChange, ...rest }: { value: string; onChange: (v: s
   );
 }
 
-/** A small rich-text editor (bold, italic, underline, lists, links, variables). Its HTML is the block's content. */
-function RichText({ html, onChange, label, minHeight }: { html: string; onChange: (html: string) => void; label: string; minHeight?: number }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [linking, setLinking] = useState<string | null>(null);
-  const saved = useRef<Range | null>(null);
-
-  // Set once; after that the editor owns its content (re-setting it would move the cursor).
-  useEffect(() => {
-    if (ref.current && ref.current.innerHTML !== html) ref.current.innerHTML = html;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const emit = () => onChange(ref.current?.innerHTML ?? "");
-  /** Focus the editor; if the cursor isn't in it, put it at the end. */
-  const focusIn = () => {
-    const el = ref.current;
-    if (!el) return;
-    el.focus();
-    const sel = window.getSelection();
-    if (sel && (!sel.rangeCount || !el.contains(sel.anchorNode))) {
-      const r = document.createRange();
-      r.selectNodeContents(el);
-      r.collapse(false);
-      sel.removeAllRanges();
-      sel.addRange(r);
-    }
-  };
-  const run = (cmd: string, arg?: string) => {
-    focusIn();
-    document.execCommand("defaultParagraphSeparator", false, "p");
-    document.execCommand(cmd, false, arg);
-    emit();
-  };
-
-  function startLink() {
-    const sel = window.getSelection();
-    saved.current = sel && sel.rangeCount && ref.current?.contains(sel.anchorNode) ? sel.getRangeAt(0).cloneRange() : null;
-    setLinking("https://");
-  }
-  function applyLink() {
-    const url = (linking ?? "").trim();
-    setLinking(null);
-    if (!url) return;
-    focusIn();
-    if (saved.current) {
-      const sel = window.getSelection();
-      sel?.removeAllRanges();
-      sel?.addRange(saved.current);
-    }
-    if (!saved.current || saved.current.collapsed)
-      document.execCommand("insertHTML", false, `<a href="${url.replace(/"/g, "&quot;")}">${url.replace(/</g, "&lt;")}</a>`);
-    else document.execCommand("createLink", false, url);
-    emit();
-  }
-
-  const tool = (content: ReactNode, title: string, fn: () => void, cls?: string) => (
-    <button type="button" className={cls} title={title} aria-label={title} onMouseDown={(e) => e.preventDefault()} onClick={fn}>
-      {content}
-    </button>
-  );
-
-  return (
-    <div className="rte-wrap">
-      <div className="rte-tools">
-        {tool(<b>B</b>, "Bold", () => run("bold"))}
-        {tool(<i>I</i>, "Italic", () => run("italic"))}
-        {tool(<u>U</u>, "Underline", () => run("underline"))}
-        <span className="rte-sep" />
-        {tool("• List", "Bulleted list", () => run("insertUnorderedList"))}
-        {tool("1. List", "Numbered list", () => run("insertOrderedList"))}
-        {tool("Link", "Add a link", startLink)}
-        {tool("Clear", "Clear formatting", () => run("removeFormat"))}
-        <span style={{ flex: 1 }} />
-        <VarMenu
-          wide
-          onPick={(t) => {
-            focusIn();
-            document.execCommand("insertText", false, t);
-            emit();
-          }}
-        />
-      </div>
-      {linking !== null && (
-        <div className="rte-link">
-          <input
-            autoFocus
-            value={linking}
-            aria-label="Link address"
-            onChange={(e) => setLinking(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                applyLink();
-              } else if (e.key === "Escape") setLinking(null);
-            }}
-          />
-          <button type="button" onClick={applyLink}>
-            Add link
-          </button>
-          <button type="button" className="link" onClick={() => setLinking(null)}>
-            Cancel
-          </button>
-        </div>
-      )}
-      <div
-        ref={ref}
-        className="rte"
-        role="textbox"
-        aria-multiline="true"
-        aria-label={label}
-        contentEditable
-        suppressContentEditableWarning
-        style={minHeight ? { minHeight } : undefined}
-        onInput={emit}
-        onBlur={emit}
-        onPaste={(e) => {
-          // Pasted text comes in plain: formatting from Word or web pages breaks emails.
-          e.preventDefault();
-          document.execCommand("insertText", false, e.clipboardData.getData("text/plain"));
-          emit();
-        }}
-      />
-    </div>
-  );
+/** The text block's editor: the shared rich-text editor, with the { } button for variables. */
+function TextBlockEditor({ html, onChange, label, minHeight }: { html: string; onChange: (html: string) => void; label: string; minHeight?: number }) {
+  return <RichText html={html} onChange={onChange} label={label} minHeight={minHeight} plainPaste extraTools={(insert) => <VarMenu wide onPick={insert} />} />;
 }
 
 // ---------- Block editors ----------
@@ -396,7 +276,7 @@ function BlockEditor({ b, templateId, onChange }: { b: Block; templateId: string
 
   switch (b.type) {
     case "text":
-      return <RichText html={b.content ?? ""} onChange={(v) => set("content", v)} label="Text" />;
+      return <TextBlockEditor html={b.content ?? ""} onChange={(v) => set("content", v)} label="Text" />;
     case "image": {
       const src = previewImageUrl(b);
       return (
@@ -785,7 +665,7 @@ export default function TemplateBuilder({ id, initialCategory }: { id: string; i
               <span className="muted-inline">small grey text under the email: a signature, address or legal line</span>
             </div>
             <div className="blk-body">
-              <RichText html={draft.footer} onChange={(v) => update((d) => ({ ...d, footer: v }))} label="Footer" minHeight={56} />
+              <TextBlockEditor html={draft.footer} onChange={(v) => update((d) => ({ ...d, footer: v }))} label="Footer" minHeight={56} />
             </div>
           </section>
         </div>

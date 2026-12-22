@@ -10,6 +10,8 @@ export type PlanStatus = {
   canScan: boolean;
   /** On a plan and past its fair-use (soft) scan limit. They can still scan. */
   limitReached: boolean;
+  /** An unlimited account: no plans, no limits, and nothing about payments in the app. */
+  unlimited?: boolean;
   scansLeft: number | null;
   scansUsed: number;
   scanLimit: number | null;
@@ -26,6 +28,8 @@ export type User = {
   photoUrl?: string | null;
   /** Set when the user was removed (soft delete: their data is kept and they can be restored). */
   removedAt?: string | null;
+  /** They deleted their own account from the app: their data is erased and it can't be restored. */
+  deletedByUser?: boolean;
   created: string;
   admin: boolean;
   /** The web panel role an admin picked; null: the default role. */
@@ -117,7 +121,8 @@ export function saveToken(t: string | null) {
 export class Expired extends Error {}
 
 export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  // X-Client: web, so User activity shows this came from the web panel (not the app).
+  const headers: Record<string, string> = { "Content-Type": "application/json", "X-Client": "web" };
   const t = readToken();
   if (t) headers.Authorization = `Bearer ${t}`;
   const res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });

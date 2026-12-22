@@ -43,6 +43,7 @@ type Detail = {
     google: boolean;
     photoUrl: string | null;
     removedAt: string | null;
+    deletedByUser?: boolean;
   };
   activity: {
     lastSeen: string | null;
@@ -156,7 +157,15 @@ export default function UserDetailView({ username }: { username: string }) {
         ← Users
       </Link>
 
-      {u.removedAt && (
+      {u.removedAt && u.deletedByUser && (
+        <div className="card notice removed-notice">
+          <div>
+            <strong>Deleted by the user on {fmtDate(u.removedAt)}.</strong> Their cards, emails, chats and personal details
+            were erased and the account can&apos;t be restored. Payments and invoices are kept.
+          </div>
+        </div>
+      )}
+      {u.removedAt && !u.deletedByUser && (
         <div className="card notice removed-notice">
           <div>
             <strong>Removed on {fmtDate(u.removedAt)}.</strong> They can't log in. Everything below is kept, and counts in the
@@ -284,6 +293,13 @@ export default function UserDetailView({ username }: { username: string }) {
           <h2>Plan</h2>
           {!plan ? (
             <p className="muted">Admins don't need a plan.</p>
+          ) : plan.status.unlimited ? (
+            <>
+              <p className="plan-name">
+                <strong>Unlimited account</strong>
+              </p>
+              <p className="muted">Scans without limits. The app shows them nothing about plans, scan limits or payments. Change it from the Users list.</p>
+            </>
           ) : plan.status.state === "active" && plan.subscription ? (
             <>
               <p className="plan-name">

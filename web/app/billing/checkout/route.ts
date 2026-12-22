@@ -9,6 +9,7 @@ const CheckoutIn = z.object({ planId: z.string().min(1).max(64) });
 export const POST = route(async (req) => {
   const user = await requireUser(req);
   if (user.admin) throw new HttpError(400, "Admins don't need a plan.");
+  if ((await deps.billing.status(user.username)).unlimited) throw new HttpError(400, "This account doesn't need a plan.");
   const parsed = CheckoutIn.safeParse(await readJson(req));
   if (!parsed.success) throw new HttpError(400, "Choose a plan.");
   const plan = await deps.billing.plan(parsed.data.planId);

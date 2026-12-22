@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
+import '../legal_links.dart';
 import 'auth_layout.dart';
 import 'google_login.dart';
 import 'register_screen.dart';
@@ -144,6 +145,8 @@ class _LoginScreenState extends State<LoginScreen> {
           icon: const Icon(Icons.person_add_alt_1_outlined),
           label: const Text('Create a free account'),
         ),
+        const SizedBox(height: 18),
+        const LegalLinks(),
       ],
     );
   }

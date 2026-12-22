@@ -13,12 +13,15 @@ export const MODULES = [
   { key: "users", label: "Users", actions: ["view", "create", "edit", "delete"], scoped: false },
   { key: "roles", label: "Roles", actions: ["view", "create", "edit", "delete"], scoped: false },
   { key: "reports", label: "Reports", actions: ["view"], scoped: true },
+  // Create: add support notes (who called the user and what they said).
+  { key: "activity", label: "User activity", actions: ["view", "create"], scoped: false },
   { key: "network", label: "Live map", actions: ["view"], scoped: false },
   // Email with own data: only the Logs page, with the emails sent to them (Edit: resend a failed one; Delete: cancel a
   // scheduled one). Templates, Mail accounts and Routing are shared settings: they need All users.
   { key: "email", label: "Email", actions: ["view", "create", "edit", "delete"], scoped: true },
   { key: "plans", label: "Plans", actions: ["view", "create", "edit", "delete"], scoped: false },
   { key: "settings", label: "Settings", actions: ["view", "edit"], scoped: false },
+  { key: "legal", label: "Legal pages (Terms & Privacy)", actions: ["view", "edit"], scoped: false },
   { key: "shareApp", label: "Share the app (in the mobile app)", actions: ["view"], scoped: false },
 ] as const satisfies readonly { key: string; label: string; actions: readonly Action[]; scoped: boolean }[];
 

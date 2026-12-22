@@ -44,7 +44,8 @@ export type Subscription = {
   source: "payment" | "admin";
 };
 
-export type Account = { freeUsed: number; subscription?: Subscription };
+/** unlimited: an admin made this an unlimited account (no plans, no limits, nothing about payments). */
+export type Account = { freeUsed: number; subscription?: Subscription; unlimited?: boolean };
 
 export type PaymentStatus = "created" | "paid" | "expired" | "failed";
 export type Payment = {
@@ -91,6 +92,8 @@ export type PlanStatus = {
   planName: string | null;
   expiresAt: string | null;
   freeScans: number;
+  /** An unlimited account: scanning never runs out, and the app hides everything about plans and payments. */
+  unlimited?: boolean;
 };
 
 export const DEFAULT_SETTINGS: Settings = { freeScans: 10 };
@@ -143,6 +146,7 @@ function toAccount(r: Row | undefined): Account {
   if (!r) return { freeUsed: 0 };
   return {
     freeUsed: r.free_used,
+    ...(r.unlimited ? { unlimited: true } : {}),
     ...(r.plan_id
       ? {
           subscription: {
@@ -316,9 +320,10 @@ export class BillingStore {
    * Takes one scan from the user's allowance before the card is read. Returns what was charged, so
    * `refundScan` can give it back if reading fails; throws BillingError when there's nothing left.
    */
-  async useScan(username: string, now = new Date()): Promise<"free" | "plan"> {
+  async useScan(username: string, now = new Date()): Promise<"free" | "plan" | "unlimited"> {
     return this.db.tx(async (q) => {
       const acct = await lockAccount(q, username);
+      if (acct.unlimited) return "unlimited"; // nothing to count
       const s = statusOf(acct, await readSettings(q), now);
       if (!s.canScan) throw new BillingError(noScansMessage(s));
       if (s.state === "active") {
@@ -330,7 +335,8 @@ export class BillingStore {
     });
   }
 
-  async refundScan(username: string, charged: "free" | "plan") {
+  async refundScan(username: string, charged: "free" | "plan" | "unlimited") {
+    if (charged === "unlimited") return;
     const col = charged === "plan" ? "scans_used" : "free_used";
     await this.db.query(`update accounts set ${col} = greatest(0, ${col} - 1) where username = $1`, [username]);
   }
@@ -341,6 +347,14 @@ export class BillingStore {
    */
   async activate(username: string, planId: string, source: Subscription["source"], now = new Date()): Promise<Subscription> {
     return this.db.tx((q) => activateIn(q, username, planId, source, now));
+  }
+
+  /** Makes the user an unlimited account, or a normal one again (their free scans and plan are as they were). */
+  async setUnlimited(username: string, unlimited: boolean): Promise<void> {
+    await this.db.query(
+      `insert into accounts (username, unlimited) values ($1, $2) on conflict (username) do update set unlimited = excluded.unlimited`,
+      [username, unlimited],
+    );
   }
 
   /** Ends the user's plan now (admin). They're left with whatever free scans they hadn't used. */
@@ -513,6 +527,19 @@ function nextSubscription(
 
 export function statusOf(acct: Account, settings: Settings, now = new Date()): PlanStatus {
   const sub = acct.subscription;
+  if (acct.unlimited)
+    return {
+      state: "active",
+      unlimited: true,
+      canScan: true,
+      limitReached: false,
+      scansLeft: null,
+      scansUsed: 0,
+      scanLimit: null,
+      planName: null,
+      expiresAt: null,
+      freeScans: settings.freeScans,
+    };
   const base = { freeScans: settings.freeScans, planName: sub?.planName ?? null, expiresAt: sub?.expiresAt ?? null };
   if (sub && Date.parse(sub.expiresAt) > now.getTime()) {
     // The limit is soft: past it the plan keeps working, and the user is only flagged.

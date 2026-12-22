@@ -26,6 +26,22 @@ export const POST = route(async (req, ctx: Ctx) => {
   return json({ plan: status });
 });
 
+const UnlimitedIn = z.object({ unlimited: z.boolean() });
+
+/**
+ * Makes the user an unlimited account (scanning never runs out; the app and the legal pages show them nothing about
+ * plans or payments), or a normal account again.
+ */
+export const PATCH = route(async (req, ctx: Ctx) => {
+  const { me } = await requirePerm(req, "plans", "edit");
+  const user = await target(ctx);
+  const parsed = UnlimitedIn.safeParse(await readJson(req));
+  if (!parsed.success) throw new HttpError(400, "Invalid request.");
+  await deps.billing.setUnlimited(user.username, parsed.data.unlimited);
+  console.log(`admin ${me.username} made ${user.username} ${parsed.data.unlimited ? "an unlimited" : "a normal"} account`);
+  return json({ plan: await deps.billing.status(user.username) });
+});
+
 /** Ends the user's plan now. Payments already made aren't refunded here (do that in Razorpay). */
 export const DELETE = route(async (req, ctx: Ctx) => {
   const { me } = await requirePerm(req, "plans", "edit");

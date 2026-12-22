@@ -7,6 +7,7 @@ import 'dart:async';
 import '../app_state.dart';
 import '../main.dart';
 import '../network.dart';
+import '../push.dart';
 import '../scheduler.dart';
 import '../theme.dart';
 import 'chat_tab.dart';
@@ -14,6 +15,9 @@ import 'contacts_tab.dart';
 import 'followups_tab.dart';
 import 'home_tab.dart';
 import 'profile_tab.dart';
+import '../ui.dart';
+import 'network_screen.dart';
+import '../activity.dart';
 
 /// The logged-in app: opens on Chat. Bottom bar: Home, Contacts, Chat (raised, in the middle), Follow-ups, Profile.
 class ShellScreen extends StatefulWidget {
@@ -35,21 +39,30 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
   final _contactsKey = GlobalKey<ContactsTabState>();
 
   StreamSubscription<void>? _reminders;
+  StreamSubscription<void>? _nearby;
 
   @override
   void initState() {
     super.initState();
     if (widget.state == null) {
       _state.start();
+      Activity.start(widget.session);
+      Activity.action('app_opened');
+      Activity.screen(_tabNames[_tab]);
       WidgetsBinding.instance.addObserver(this);
       _checkLogin();
       _shareLocation();
+      Push.start(widget.session);
     }
     // Cards not in the Sheet yet (Drive just connected, or saved while it wasn't): ask before syncing them.
     _state.addListener(_maybeAskToSync);
     // Tapping a "follow-ups ready to send" reminder opens the Follow-ups tab.
     _reminders = FollowUpScheduler.instance.opened.stream.listen((_) {
       if (mounted) _go(2);
+    });
+    // Tapping a "someone is active nearby" notification opens My network.
+    _nearby = Push.opened.stream.listen((_) {
+      if (mounted) openPage<void>(context, const NetworkScreen());
     });
   }
 
@@ -72,6 +85,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
     _state.removeListener(_maybeAskToSync);
     WidgetsBinding.instance.removeObserver(this);
     _reminders?.cancel();
+    _nearby?.cancel();
     if (widget.state == null) _state.dispose();
     super.dispose();
   }
@@ -79,7 +93,15 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
   /// Coming back to the app: make sure the login is still valid, and pick up events chosen on another phone.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Going to the background: send what's waiting (the app may be closed there).
+    if (state == AppLifecycleState.paused) {
+      _pausedAt = DateTime.now();
+      Activity.flush();
+    }
     if (state != AppLifecycleState.resumed) return;
+    // Back after a while counts as opening the app (not a quick trip to WhatsApp and back).
+    if (_pausedAt != null && DateTime.now().difference(_pausedAt!) > const Duration(minutes: 5)) Activity.action('app_opened');
+    _pausedAt = null;
     _checkLogin();
     _state.syncEvents();
     _shareLocation();
@@ -89,6 +111,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
   void _shareLocation() => Network.refreshIfActive(widget.session, phone: _state.myCard?.phone);
 
   bool _checking = false;
+  DateTime? _pausedAt;
 
   /// If an admin removed this account or reset its password, go back to the login screen.
   /// Offline or server problems are ignored: the app keeps working with Google Sheets.
@@ -108,8 +131,12 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
     }
   }
 
+  /// The tabs' names in User activity (by index).
+  static const _tabNames = ['home', 'contacts', 'follow_ups', 'profile', 'chat'];
+
   void _go(int tab, {String? filter, bool focusSearch = false}) {
     setState(() => _tab = tab);
+    Activity.screen(_tabNames[tab]);
     if (tab == 1) _contactsKey.currentState?.show(filter: filter, focusSearch: focusSearch);
   }
 

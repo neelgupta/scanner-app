@@ -1,5 +1,5 @@
 import { HttpError, deps, json, limits, publicOrigin, readJson, requireUser, route } from "@/lib/http";
-import type { NearbyPerson } from "@/lib/network";
+import { IDLE_HOURS, SEEN_WITHIN_HOURS, type NearbyPerson } from "@/lib/network";
 import { radiusKm, shareInput } from "@/lib/networkInput";
 import { avatarUrl } from "@/lib/profile";
 
@@ -48,7 +48,11 @@ export const PUT = route(async (req) => {
   const user = await requireUser(req);
   limit(user.id);
   const { lat, lng, km, phone } = shareInput(await readJson(req, 4 * 1024));
-  await deps.network.share(user.id, lat, lng, phone);
+  const before = await deps.network.mine(user.id);
+  await deps.network.share(user.id, lat, lng, phone, km);
+  // Turned on, or back after a while away: tell the others who are active nearby (in the background).
+  const idle = !before || Date.now() - Date.parse(before.updated) > IDLE_HOURS * 3_600_000;
+  if (idle && !user.admin) void deps.push.nearbyAlert({ id: user.id, name: user.name?.trim() || user.username }, lat, lng, SEEN_WITHIN_HOURS);
   return answer(req, user.id, km);
 });
 

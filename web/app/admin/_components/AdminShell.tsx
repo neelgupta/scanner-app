@@ -2,7 +2,7 @@
 
 /**
  * The panel frame: login screen until someone is signed in, then a sidebar (Dashboard, Users,
- * Cards, AI usage, Live map, Email, Plans, Settings) beside the current page. Each person sees the pages their role
+ * Cards, Reports, User activity, AI usage, Live map, Email, Plans, Legal pages, Settings) beside the current page. Each person sees the pages their role
  * allows (lib/permissions.ts); admins see all.
  */
 import Link from "next/link";
@@ -37,6 +37,8 @@ const ICONS = {
   route: "M6 21a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM18 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM6 17V9a4 4 0 0 1 4-4h6M18 7v8a4 4 0 0 1-4 4H8",
   logs: "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01",
   plans: "M2 5h20v14H2zM2 10h20M6 15h4",
+  activity: "M22 12h-4l-3 9L9 3l-3 9H2",
+  legal: "M14 3H6v18h12V7zM14 3v4h4M9 12h6M9 16h6M9 8h2",
   settings:
     "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z",
 };
@@ -64,6 +66,7 @@ const NAV: (NavLink | NavGroup)[] = [
   { href: "/admin/roles", label: "Roles", icon: ICONS.roles, perm: "roles" },
   { href: "/admin/cards", label: "Cards", icon: ICONS.cards, perm: "cards" },
   { href: "/admin/reports", label: "Reports", icon: ICONS.reports, perm: "reports" },
+  { href: "/admin/activity", label: "User activity", icon: ICONS.activity, perm: "activity" },
   { href: "/admin/ai", label: "AI usage", icon: ICONS.ai, perm: "ai" },
   { href: "/admin/network", label: "Live map", icon: ICONS.map, perm: "network" },
   {
@@ -85,6 +88,7 @@ const NAV: (NavLink | NavGroup)[] = [
     ],
   },
   { href: "/admin/plans", label: "Plans", icon: ICONS.plans, perm: "plans" },
+  { href: "/admin/legal", label: "Legal pages", icon: ICONS.legal, perm: "legal" },
   { href: "/admin/settings", label: "Settings", icon: ICONS.settings, perm: "settings" },
 ];
 
@@ -102,6 +106,13 @@ function Icon({ d, size = 20 }: { d: string; size?: number }) {
 /** The sidebar's links; a group (Email) opens to show its pages, and is open while one of them is shown. */
 function SideNav({ me }: { me: Me }) {
   const pathname = usePathname();
+  // Pages a (non-admin) user opens in the web panel show in User activity, as "Web panel: cards" etc.
+  useEffect(() => {
+    if (me.admin) return;
+    const name = `panel_${pathname.replace(/^\/admin\/?/, "").split("/")[0].replace(/-/g, "_") || "dashboard"}`;
+    if (!/^[a-z][a-z0-9_]{1,59}$/.test(name)) return;
+    api("POST", "/activity", { events: [{ kind: "screen", name }] }).catch(() => {});
+  }, [me.admin, pathname]);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   return (
     <nav aria-label="Admin">
@@ -288,7 +299,13 @@ export default function AdminShell({ children }: { children: ReactNode }) {
               {me.name || me.username}
               <span className={me.admin ? "badge admin" : "badge staff"}>{me.admin ? "ADMIN" : (me.role?.name ?? "User").toUpperCase()}</span>
             </span>
-            <button className="link" onClick={() => logout()}>
+            <button
+              className="link"
+              onClick={async () => {
+                if (!me.admin) await api("POST", "/activity", { events: [{ kind: "action", name: "logged_out" }] }).catch(() => {});
+                logout();
+              }}
+            >
               Log out
             </button>
           </div>
@@ -487,6 +504,18 @@ function Login({ error, onLogin, onError }: { error: string | null; onLogin: (m:
           </div>
         </>
       )}
+
+      <p className="login-legal">
+        By continuing, you agree to our{" "}
+        <a href="/terms" target="_blank" rel="noopener">
+          Terms &amp; Conditions
+        </a>{" "}
+        and{" "}
+        <a href="/privacy" target="_blank" rel="noopener">
+          Privacy Policy
+        </a>
+        .
+      </p>
     </section>
   );
 }

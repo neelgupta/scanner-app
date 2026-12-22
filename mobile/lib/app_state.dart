@@ -19,6 +19,7 @@ import 'records.dart';
 import 'scan_queue.dart';
 import 'scheduler.dart';
 import 'user_sheet.dart';
+import 'activity.dart';
 
 class AppState extends ChangeNotifier {
   AppState(this.session);
@@ -32,6 +33,9 @@ class AppState extends ChangeNotifier {
 
   /// Null until the server has answered (or when offline): scanning is then allowed and the server decides.
   PlanStatus? plan;
+
+  /// An unlimited account: the app shows nothing about plans, scan limits or payments.
+  bool get unlimited => plan?.unlimited == true;
 
   void setPlan(PlanStatus? p) {
     if (p == null) return;
@@ -101,6 +105,7 @@ class AppState extends ChangeNotifier {
   Future<String> connectGoogle() async {
     // One Google screen for Drive and Gmail (template emails), unless a sending address is already chosen.
     final email = await google.connect(user, withGmail: await gmailWithDrive(session));
+    Activity.action('google_connected');
     googleEmail = email;
     driveNotice = null;
     // Shown as loading straight away: finding (or creating) the Sheet takes a few seconds.
@@ -117,6 +122,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> disconnectGoogle() async {
     final drive = googleEmail;
+    Activity.action('google_disconnected');
     await google.disconnect(user);
     // Disconnecting removes all of NoKard's access to that Google account, Gmail sending included: tell the server,
     // so template emails wait instead of failing. A different sending account stays connected.
@@ -134,6 +140,33 @@ class AppState extends ChangeNotifier {
 
   /// App logout: keeps the Google connection saved for this user's next login.
   void forgetGoogle() => google.forget();
+
+  /// Deletes the account on the server (erasing its data there), then everything NoKard kept for it on this phone:
+  /// scheduled follow-ups and their reminders, the scan queue and chat, cached card photos, saved settings, and
+  /// NoKard's access to the Google account. The Google Sheet and Drive photos stay in the user's own Google account.
+  /// Throws (and changes nothing on the phone) if the server couldn't delete it.
+  Future<void> deleteAccount() async {
+    await Api.deleteAccount(session);
+    try {
+      await google.disconnect(user);
+    } catch (_) {}
+    await FollowUpScheduler.instance.forgetAll(user);
+    final safe = user.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+    for (final dir in [
+      () async => Directory('${(await getApplicationDocumentsDirectory()).path}/scan_queue/$safe'),
+      () async => Directory('${(await getApplicationSupportDirectory()).path}/photo_cache/$safe'),
+    ]) {
+      try {
+        final d = await dir();
+        if (await d.exists()) await d.delete(recursive: true);
+      } catch (_) {}
+    }
+    // Every saved setting except the server address (the login goes with them).
+    final p = await SharedPreferences.getInstance();
+    for (final k in p.getKeys().where((k) => k != 'backendUrl')) {
+      await p.remove(k);
+    }
+  }
 
   // ---------- Contacts ----------
   //
@@ -820,4 +853,7 @@ class AppScope extends InheritedNotifier<AppState> {
 
   /// Without rebuilding when it changes (for button handlers).
   static AppState read(BuildContext context) => context.getInheritedWidgetOfExactType<AppScope>()!.notifier!;
+
+  /// Like [read], or null where there is no AppScope (the login screens).
+  static AppState? maybeRead(BuildContext context) => context.getInheritedWidgetOfExactType<AppScope>()?.notifier;
 }

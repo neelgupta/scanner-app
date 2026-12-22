@@ -1,4 +1,4 @@
-package com.cardscanner.card_scanner
+package com.nokard
 
 import android.content.ClipData
 import android.content.Intent

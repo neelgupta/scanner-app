@@ -3,6 +3,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../api.dart';
 import '../app_state.dart';
+import '../legal_links.dart';
 import '../main.dart';
 import '../theme.dart';
 import '../ui.dart';
@@ -189,7 +190,11 @@ class _PlansScreenState extends State<PlansScreen> with WidgetsBindingObserver {
                   children: [
                     const Icon(Icons.lock_outline, size: 14, color: AppColors.muted),
                     const SizedBox(width: 6),
-                    Text('Secure payment by Razorpay: UPI, cards, net banking', style: theme.textTheme.bodySmall),
+                    // Flexible: wraps on narrow phones instead of running off the edge.
+                    Flexible(
+                      child: Text('Secure payment by Razorpay: UPI, cards, net banking',
+                          textAlign: TextAlign.center, style: theme.textTheme.bodySmall),
+                    ),
                   ],
                 ),
               ],
@@ -202,6 +207,8 @@ class _PlansScreenState extends State<PlansScreen> with WidgetsBindingObserver {
                 ),
               ),
             ],
+            const SizedBox(height: 12),
+            LegalLinks(lead: _info?.plans.isNotEmpty == true ? 'By buying a plan, you agree to our' : 'See our'),
           ],
         ),
       ),
