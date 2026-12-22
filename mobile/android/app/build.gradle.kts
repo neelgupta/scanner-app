@@ -13,7 +13,7 @@ if (file("google-services.json").exists()) {
 }
 
 android {
-    namespace = "com.cardscanner.card_scanner"
+    namespace = "com.nokard"
     // 37: required by flutter_local_notifications and androidx.core 1.19 (follow-up reminders).
     compileSdk = 37
     ndkVersion = flutter.ndkVersion
@@ -27,7 +27,7 @@ android {
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.cardscanner.card_scanner"
+        applicationId = "com.nokard"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion

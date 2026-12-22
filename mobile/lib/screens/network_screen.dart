@@ -383,7 +383,7 @@ class _NetworkScreenState extends State<NetworkScreen> with WidgetsBindingObserv
       children: [
         TileLayer(
           urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-          userAgentPackageName: 'com.cardscanner.card_scanner',
+          userAgentPackageName: 'com.nokard',
         ),
         CircleLayer(circles: [
           CircleMarker(
