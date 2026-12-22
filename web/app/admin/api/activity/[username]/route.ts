@@ -14,7 +14,7 @@ async function target(ctx: Ctx) {
 const Filters = z.object({
   page: z.coerce.number().int().min(1).default(1),
   size: z.coerce.number().int().refine((n) => [25, 50, 100].includes(n)).default(50),
-  group: z.enum(["screen", "account", "scan", "contacts", "followup", "email", "nitya", "plan", "support"]).optional(),
+  group: z.enum(["screen", "account", "scan", "contacts", "followup", "email", "nitya", "plan", "crash", "support"]).optional(),
   channel: z.enum(["app", "web", "support"]).optional(),
   from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
