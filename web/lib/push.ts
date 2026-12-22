@@ -70,8 +70,10 @@ async function sendOne(a: Account, token: string, m: PushMessage): Promise<Resul
     });
     if (res.ok) return "ok";
     const text = await res.text();
+    console.warn(`Push not sent (Firebase answered ${res.status}): ${text.replace(/\s+/g, " ").slice(0, 300)}`);
     return res.status === 404 || text.includes("UNREGISTERED") || text.includes("INVALID_ARGUMENT") ? "gone" : "failed";
-  } catch {
+  } catch (e) {
+    console.warn(`Push not sent (couldn't reach Firebase): ${(e as Error).message}`);
     return "failed";
   }
 }
@@ -121,7 +123,10 @@ export class PushStore {
    * already got MAX_PER_HOUR alerts this hour. Never throws.
    */
   async nearbyAlert(newcomer: { id: string; name: string }, lat: number, lng: number, seenHours: number): Promise<void> {
-    if (!this.enabled) return;
+    if (!this.enabled) {
+      console.warn("Nearby alert skipped: push is off (FCM_SERVICE_ACCOUNT is not set or couldn't be read).");
+      return;
+    }
     try {
       const rows = await this.db.query<{ id: string; km: number }>(
         `with q as (select $2::float8 as lat, $3::float8 as lng)
@@ -143,6 +148,7 @@ export class PushStore {
          ) t where km <= reach order by km limit 500`,
         [newcomer.id, lat, lng, seenHours, SAME_PERSON_HOURS, MAX_PER_HOUR],
       );
+      console.info(`Nearby alert for ${newcomer.name}: ${rows.length} user(s) in range with a registered phone.`);
       for (const r of rows) {
         const km = Math.max(0.1, Math.round(r.km * 10) / 10);
         const sent = await this.sendTo([r.id], {
