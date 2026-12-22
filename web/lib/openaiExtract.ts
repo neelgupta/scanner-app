@@ -27,8 +27,8 @@ export async function openaiJson(system: string, user: Content, schemaName: stri
   const started = Date.now();
   const images = typeof user === "string" ? 0 : user.filter((p) => p.type === "image_url").length;
   try {
-    const { text, model, inputTokens, outputTokens } = await openaiCall(system, user, schemaName, schema);
-    recordAi({ provider: "openai", model, images, inputTokens, outputTokens, durationMs: Date.now() - started, ok: true });
+    const { text, model, inputTokens, cachedTokens, outputTokens } = await openaiCall(system, user, schemaName, schema);
+    recordAi({ provider: "openai", model, images, inputTokens, cachedTokens, outputTokens, durationMs: Date.now() - started, ok: true });
     return text;
   } catch (e) {
     recordAi({ provider: "openai", model: config.openai.model, images, durationMs: Date.now() - started, ok: false, error: (e as Error).message });
@@ -41,7 +41,7 @@ async function openaiCall(
   user: Content,
   schemaName: string,
   schema: unknown,
-): Promise<{ text: string | undefined; model: string; inputTokens: number; outputTokens: number }> {
+): Promise<{ text: string | undefined; model: string; inputTokens: number; cachedTokens: number; outputTokens: number }> {
   let res: Response;
   try {
     res = await fetch("https://api.openai.com/v1/chat/completions", {
@@ -75,7 +75,7 @@ async function openaiCall(
   }
   const body = (await res.json()) as {
     model?: string;
-    usage?: { prompt_tokens?: number; completion_tokens?: number };
+    usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } };
     choices?: { message?: { content?: string | null; refusal?: string | null } }[];
   };
   const message = body.choices?.[0]?.message;
@@ -84,6 +84,7 @@ async function openaiCall(
     text: message?.content ?? undefined,
     model: body.model ?? config.openai.model,
     inputTokens: body.usage?.prompt_tokens ?? 0,
+    cachedTokens: body.usage?.prompt_tokens_details?.cached_tokens ?? 0,
     outputTokens: body.usage?.completion_tokens ?? 0,
   };
 }

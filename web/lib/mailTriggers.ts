@@ -13,10 +13,13 @@ import type { Attachment } from "./mailProvider";
 import type { Category, Values } from "./mailShared";
 import type { MailService, RouteResult } from "./mailSend";
 import { type MailTemplate, type MailTemplateStore, renderFor } from "./mailTemplates";
+import type { PushStore } from "./push";
+import { DEFAULT_REMINDER_DAYS, type ReminderSettings } from "./reminderSettings";
 import type { UserRecord, UserStore } from "./users";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const TZ = "Asia/Kolkata";
+const DAY_MS = 24 * 3600_000;
 
 /** This server's public address, for links and pictures in emails (PUBLIC_URL, else the last one requests came to). */
 const origin = globalThis as { __nokardOrigin?: string };
@@ -48,6 +51,8 @@ export class MailTriggers {
     private readonly templates: MailTemplateStore,
     private readonly users: UserStore,
     private readonly billing: BillingStore,
+    private readonly push?: PushStore,
+    private readonly reminders?: ReminderSettings,
   ) {}
 
   /** The values every email can use, for this user. */
@@ -65,6 +70,7 @@ export class MailTriggers {
       app_link: config.appDownloadUrl || `${base}/app.apk`,
       plan_name: status?.planName ?? "",
       plan_expires: day(status?.expiresAt),
+      days_left: status?.expiresAt ? String(Math.max(1, Math.ceil((new Date(status.expiresAt).getTime() - Date.now()) / DAY_MS))) : "",
       scans_left: status?.scansLeft == null ? "" : String(status.scansLeft),
       free_scans: status ? String(status.freeScans) : "",
       support_email: seller?.email ?? "",
@@ -140,19 +146,45 @@ export class MailTriggers {
   private lastDateCheck = 0;
 
   /**
-   * "Plan ending soon" (7 days before the end, once per plan) and "Plan ended" (within 3 days after, once per plan).
+   * "Plan ending soon" (7, 5, 3 and 1 days before the end, each once per plan) and "Plan ended" (within 3 days after, once per plan).
    * Runs from the mail worker, at most every 10 minutes; only for categories with a published template.
    */
   async checkDates(now = Date.now()) {
     if (now - this.lastDateCheck < 10 * 60_000) return;
     this.lastDateCheck = now;
+    await this.checkInactive(now).catch((e) => console.warn(`Come-back reminders: ${(e as Error).message}`));
     const [expiring, expired] = await Promise.all([this.templates.publishedFor("plan_expiring"), this.templates.publishedFor("plan_expired")]);
-    if (expiring) {
+    const days = (await this.reminders?.get().catch(() => undefined)) ?? DEFAULT_REMINDER_DAYS;
+    const reminderDays = [...days.expiring].sort((a, b) => a - b);
+    if (expiring || this.push?.enabled) {
       const rows = await this.db.query(
-        `select a.username, a.expires_at from accounts a join users u on u.username = a.username
-         where u.removed_at is null and not a.unlimited and a.plan_id is not null and a.expires_at > now() and a.expires_at <= now() + interval '7 days'`,
+        `select a.username, a.expires_at, u.id from accounts a join users u on u.username = a.username
+         where u.removed_at is null and not a.unlimited and a.plan_id is not null and a.expires_at > now() and a.expires_at <= now() + make_interval(days => $1::int)`,
+        [Math.max(...reminderDays)],
       );
-      for (const r of rows) await this.once(`plan_expiring:${r.username}:${new Date(r.expires_at).toISOString()}`, expiring, r.username, r.expires_at);
+      for (const r of rows) {
+        // The reminder stage now: the smallest of 7, 5, 3, 1 days that the time left is within (each sent once per plan).
+        const left = new Date(r.expires_at).getTime() - now;
+        const stage = reminderDays.find((d) => left <= d * DAY_MS);
+        if (!stage) continue;
+        const base = `plan_expiring:${r.username}:${new Date(r.expires_at).toISOString()}`;
+        // Push first (the main channel), then the email if a template is published. The 7-day email keeps its original
+        // key, so plans already reminded at 7 days aren't reminded again by email.
+        if (this.push?.enabled && (await this.mail.claimTrigger(`${base}:push:${stage}`))) {
+          const days = Math.max(1, Math.ceil(left / DAY_MS));
+          await this.push
+            .sendTo([r.id], {
+              title: stage === 1 ? "Your plan ends today" : "Your plan is ending soon",
+              body:
+                stage === 1
+                  ? `Your plan expires within a day (${day(r.expires_at)}). Renew now to keep scanning.`
+                  : `Your plan ends in ${days} days (${day(r.expires_at)}). Renew to keep scanning without a break.`,
+              data: { type: "plan_expiring" },
+            })
+            .catch((e) => console.warn(`plan reminder push to ${r.username} failed: ${(e as Error).message}`));
+        }
+        if (expiring) await this.once(stage === 7 ? base : `${base}:${stage}`, expiring, r.username, r.expires_at);
+      }
     }
     if (expired) {
       const rows = await this.db.query(
@@ -163,11 +195,54 @@ export class MailTriggers {
     }
   }
 
+  /**
+   * Come-back reminders: someone who signed up or scanned and then hasn't opened the app is nudged after 1, 3 and 7
+   * days away (a push to their phone, and the "Come back" email if a template is published). Only the current stage is
+   * sent, each once per time away (coming back and going quiet again starts over), and nothing after day 7.
+   */
+  private async checkInactive(now: number) {
+    const template = await this.templates.publishedFor("come_back");
+    if (!template && !this.push?.enabled) return;
+    const awayDays = [...((await this.reminders?.get().catch(() => undefined)) ?? DEFAULT_REMINDER_DAYS).away].sort((a, b) => b - a);
+    const rows = await this.db.query(
+      `select u.id, u.username, coalesce(uu.last_seen, u.created) as seen, coalesce(uu.total_scans, 0)::int as scans
+       from users u left join usage_users uu on uu.username = u.username
+       where u.removed_at is null and not u.admin
+         and coalesce(uu.last_seen, u.created) <= now() - make_interval(days => $1::int)
+         and coalesce(uu.last_seen, u.created) > now() - make_interval(days => $2::int)`,
+      [Math.min(...awayDays), Math.max(...awayDays) + 1],
+    );
+    for (const r of rows) {
+      const away = now - new Date(r.seen).getTime();
+      const stage = awayDays.find((d) => away >= d * DAY_MS);
+      if (!stage) continue;
+      const key = `come_back:${r.username}:${new Date(r.seen).toISOString()}:${stage}`;
+      if (!(await this.mail.claimTrigger(key))) continue;
+      const scanned = r.scans > 0;
+      await this.push
+        ?.sendTo([r.id], {
+          title: scanned ? "Your cards are waiting" : "Scan your first card",
+          body: scanned
+            ? `You haven't opened the app for ${stage} day${stage > 1 ? "s" : ""}. Scan your next card or follow up with your contacts.`
+            : `You signed up ${stage} day${stage > 1 ? "s" : ""} ago but haven't scanned a card yet. It takes a few seconds.`,
+          data: { type: "come_back" },
+        })
+        .catch((e) => console.warn(`come-back push to ${r.username} failed: ${(e as Error).message}`));
+      if (!template) continue;
+      try {
+        const u = await this.users.find(r.username);
+        if (u) await this.sendTemplate(template, u, { extra: { days_away: String(stage) } });
+      } catch (e) {
+        console.warn(`email come_back to ${r.username} failed: ${(e as Error).message}`);
+      }
+    }
+  }
+
   private async once(key: string, t: MailTemplate, username: string, referenceDate: Date) {
     if (!(await this.mail.claimTrigger(key))) return;
     try {
       const u = await this.users.find(username);
-      if (u) await this.sendTemplate(t, u, { referenceDate, extra: { plan_expires: day(referenceDate) } });
+      if (u) await this.sendTemplate(t, u, { referenceDate, extra: { plan_expires: day(referenceDate), days_left: String(Math.max(1, Math.ceil((new Date(referenceDate).getTime() - Date.now()) / DAY_MS))) } });
     } catch (e) {
       // It's in the logs (failed), where the admin can send it again; it isn't tried again on its own.
       console.warn(`email ${t.category} to ${username} failed: ${(e as Error).message}`);

@@ -14,9 +14,21 @@ export { ExtractionError } from "./extractCommon";
 /** `back` is the optional photo of the card's other side. */
 export async function extractCard(front: Buffer, back?: Buffer): Promise<CardData> {
   const reader = requireReader();
-  if (reader === "azure") return extractWithAzure(front, back);
-  if (reader === "openai") return extractWithOpenAI(front, back);
-  return extractWithGemini(front, back);
+  if (reader === "gemini") return extractWithGemini(front, back);
+  try {
+    return reader === "azure" ? await extractWithAzure(front, back) : await extractWithOpenAI(front, back);
+  } catch (e) {
+    // The primary reader is down, out of credit or misconfigured (not "this photo is unreadable"): try Gemini.
+    if (!config.geminiApiKey || !(e instanceof ExtractionError) || e.status < 500) throw e;
+    console.warn(`Card reader "${reader}" failed (${e.message}); falling back to Gemini`);
+    try {
+      return await extractWithGemini(front, back);
+    } catch (g) {
+      console.warn(`Gemini fallback failed too: ${(g as Error).message}`);
+      // Both readers are down: the user can't fix billing or keys, so say it's temporary (the details are in the log above).
+      throw new ExtractionError("Card reading isn't available right now. Please try again in a little while.", 503);
+    }
+  }
 }
 
 /** The configured reader, or a clear error when none is set up. */

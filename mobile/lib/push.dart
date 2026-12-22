@@ -12,7 +12,6 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:http/http.dart' as http;
-import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 
@@ -20,7 +19,8 @@ class Push {
   Push._();
 
   /// A "nearby" notification was tapped: the app opens My network.
-  static final opened = StreamController<void>.broadcast();
+  /// A notification was tapped: its type (the push's data "type"), so each kind can open its own screen.
+  static final opened = StreamController<String?>.broadcast();
 
   static const _channel = AndroidNotificationChannel(
     'nearby',
@@ -35,13 +35,15 @@ class Push {
 
   static bool get _firebaseReady => Firebase.apps.isNotEmpty;
 
-  /// Called when the app opens for a logged-in user: if My network is on, makes sure this phone is registered.
+  /// Called when the app opens for a logged-in user: asks to show notifications (once) and registers this phone, so
+  /// offers, plan and come-back reminders reach everyone, not only people who turned on My network. Nearby alerts
+  /// still need My network on (the server only sends them to people sharing their location).
   static Future<void> start(Session session) async {
     _session = session;
     if (!_firebaseReady) return;
     try {
       await _listen();
-      if ((await SharedPreferences.getInstance()).getBool('network.active') == true) await enable(session);
+      await enable(session);
     } catch (_) {}
   }
 
@@ -74,7 +76,7 @@ class Push {
     _listening = true;
     await _local.initialize(
       settings: const InitializationSettings(android: AndroidInitializationSettings('@mipmap/ic_launcher')),
-      onDidReceiveNotificationResponse: (_) => opened.add(null),
+      onDidReceiveNotificationResponse: (r) => opened.add(r.payload),
     );
     await _local
         .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
@@ -91,15 +93,16 @@ class Push {
         id: m.hashCode,
         title: n.title,
         body: n.body,
+        payload: m.data['type'] as String?,
         notificationDetails: NotificationDetails(
           android: AndroidNotificationDetails(_channel.id, _channel.name, importance: Importance.high, priority: Priority.high),
         ),
       );
     });
     // Tapped while the app was in the background, or closed.
-    FirebaseMessaging.onMessageOpenedApp.listen((_) => opened.add(null));
+    FirebaseMessaging.onMessageOpenedApp.listen((m) => opened.add(m.data['type'] as String?));
     final first = await FirebaseMessaging.instance.getInitialMessage();
-    if (first != null) Future<void>.delayed(const Duration(milliseconds: 600), () => opened.add(null));
+    if (first != null) Future<void>.delayed(const Duration(milliseconds: 600), () => opened.add(first.data['type'] as String?));
   }
 
   static Future<void> _register(Session session, String token) async {

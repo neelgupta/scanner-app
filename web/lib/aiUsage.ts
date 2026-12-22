@@ -9,7 +9,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Db } from "./db";
 
-export type Purpose = "scan" | "draft" | "search" | "ask";
+export type Purpose = "scan" | "draft" | "search" | "ask" | "check";
 export type Provider = "azure-ocr" | "openai" | "gemini";
 
 type Context = { username: string; userId: string; purpose: Purpose };
@@ -26,7 +26,11 @@ export type AiCall = {
   pages?: number;
   images?: number;
   inputTokens?: number;
+  /** Of the input tokens, how many OpenAI served from its cache (billed at a discount). */
+  cachedTokens?: number;
   outputTokens?: number;
+  /** Set for calls made outside a request (the start-up model check); otherwise the request's purpose. */
+  purpose?: Purpose;
   /** Web searches the model ran (Ask Nitya), billed per search on top of tokens. */
   searches?: number;
   durationMs: number;
@@ -64,7 +68,15 @@ function searchPrice(model: string): number {
   return 0;
 }
 
-export function estimateCost(c: Pick<AiCall, "model" | "pages" | "inputTokens" | "outputTokens" | "searches">): number | null {
+/** What OpenAI charges for cached input, as a share of the normal input price (GPT-5 and later 10%, 4.1 25%, 4o 50%). */
+function cachedShare(model: string): number {
+  if (/^gpt-([5-9]|\d\d)/.test(model)) return 0.1;
+  if (model.startsWith("gpt-4.1")) return 0.25;
+  if (model.startsWith("gpt-4o")) return 0.5;
+  return 1;
+}
+
+export function estimateCost(c: Pick<AiCall, "model" | "pages" | "inputTokens" | "cachedTokens" | "outputTokens" | "searches">): number | null {
   // "gpt-4.1-mini-2025-04-14" is priced as "gpt-4.1-mini"; the longest matching name wins.
   const key = Object.keys(PRICES)
     .sort((a, b) => b.length - a.length)
@@ -73,7 +85,10 @@ export function estimateCost(c: Pick<AiCall, "model" | "pages" | "inputTokens" |
   const p = PRICES[key];
   return (
     (c.pages ?? 0) * (p.page ?? 0) +
-    ((c.inputTokens ?? 0) * (p.input ?? 0) + (c.outputTokens ?? 0) * (p.output ?? 0)) / 1e6 +
+    (((c.inputTokens ?? 0) - Math.min(c.cachedTokens ?? 0, c.inputTokens ?? 0)) * (p.input ?? 0) +
+      Math.min(c.cachedTokens ?? 0, c.inputTokens ?? 0) * (p.input ?? 0) * cachedShare(c.model) +
+      (c.outputTokens ?? 0) * (p.output ?? 0)) /
+      1e6 +
     (c.searches ?? 0) * (p.search ?? searchPrice(c.model))
   );
 }
@@ -89,7 +104,7 @@ export function setAiUsageSink(fn: (row: Row) => Promise<void>) {
 /** Called by the AI code after each call. */
 export function recordAi(call: AiCall) {
   const ctx = context.getStore();
-  sink?.({ ...call, ...ctx }).catch((e) => console.warn(`Couldn't log AI usage: ${(e as Error).message}`));
+  sink?.({ ...ctx, ...call }).catch((e) => console.warn(`Couldn't log AI usage: ${(e as Error).message}`));
 }
 
 /** The server's local calendar day of a call ($3: minutes from UTC). */
@@ -103,8 +118,8 @@ export class AiUsageStore {
 
   async record(c: Row) {
     await this.db.query(
-      `insert into ai_usage (username, purpose, provider, model, pages, images, input_tokens, output_tokens, duration_ms, ok, error, cost_usd, user_id, searches)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+      `insert into ai_usage (username, purpose, provider, model, pages, images, input_tokens, output_tokens, duration_ms, ok, error, cost_usd, user_id, searches, cached_tokens)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
       [
         c.username ?? null,
         c.purpose ?? "scan",
@@ -120,6 +135,7 @@ export class AiUsageStore {
         estimateCost(c),
         c.userId ?? null,
         c.searches ?? 0,
+        c.cachedTokens ?? 0,
       ],
     );
   }

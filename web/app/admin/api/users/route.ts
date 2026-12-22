@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { statusOf } from "@/lib/billing";
+import { dayKey } from "@/lib/stats";
 import { HttpError, deps, json, publicOrigin, readJson, requirePerm, route } from "@/lib/http";
 import { ProfileFields, avatarUrl, firstIssue, toAvatar } from "@/lib/profile";
 
@@ -26,6 +27,7 @@ export const GET = route(async (req) => {
     deps.roles.list(),
   ]);
   const stats = snapshot.users;
+  const since30 = dayKey(new Date(Date.now() - 29 * 86400_000));
   const origin = publicOrigin(req);
   const users = list
     .sort((a, b) => a.username.localeCompare(b.username))
@@ -33,6 +35,8 @@ export const GET = route(async (req) => {
       ...u,
       photoUrl: photoV === null ? null : avatarUrl(origin, u.username, photoV, deps.sessionSecret),
       lastSeen: stats[u.username]?.lastSeen ?? null,
+      scans: stats[u.username]?.totalScans ?? 0,
+      scans30: Object.entries(stats[u.username]?.days ?? {}).reduce((n, [d, v]) => (d >= since30 ? n + v.scans : n), 0),
       plan: u.admin ? null : statusOf(accounts[u.username] ?? { freeUsed: 0 }, settings),
     }));
   // For showing each user's role (roleId null: the default role).

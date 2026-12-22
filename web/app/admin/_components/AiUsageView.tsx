@@ -4,6 +4,7 @@
  * AI usage: every call the server made to an AI service (Azure OCR, OpenAI, Gemini) in a date range:
  * cost, who used it, for what, which model, how much (pages, photos, tokens), how long it took and failures.
  */
+import { OpenAiCompare } from "./OpenAiCompare";
 import { SearchSelect } from "./SearchSelect";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -61,7 +62,7 @@ const PAGE = 50;
 const USER_PAGE = 25;
 
 const PROVIDER: Record<string, string> = { "azure-ocr": "Azure OCR", openai: "OpenAI", gemini: "Google Gemini" };
-const PURPOSE: Record<string, string> = { scan: "Card scan", draft: "Follow-up draft", search: "AI search", ask: "Ask Nitya" };
+const PURPOSE: Record<string, string> = { scan: "Card scan", draft: "Follow-up draft", search: "AI search", ask: "Ask Nitya", check: "Start-up model check" };
 const n = (v: number) => v.toLocaleString("en-IN");
 const secs = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 
@@ -299,6 +300,7 @@ export default function AiUsageView() {
         </div>
       ) : (
         <>
+          {me.admin && !user && <OpenAiCompare from={range.from} to={range.to} onExpired={onExpired} />}
           <div className="card list">
             <div className="card-head">
               <div>

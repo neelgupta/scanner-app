@@ -12,6 +12,7 @@ import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react
 import { type AdminPlan, type PlanStatus, type User, Expired, api, can, fmtDate, rupees, timeAgo, useAdmin } from "./client";
 import { Dialog, type DialogSpec } from "./Dialog";
 import { Drawer } from "./Drawer";
+import { NotifyDrawer } from "./NotifyDrawer";
 import { Pages } from "./Pages";
 import { type MenuItem, RowMenu } from "./RowMenu";
 
@@ -27,6 +28,8 @@ const FILTERS = [
   { key: "free", label: "Free scans" },
   { key: "noscans", label: "Out of scans" },
   { key: "overlimit", label: "Over fair use" },
+  { key: "top", label: "Top usage (30 days)" },
+  { key: "low", label: "Lowest usage (30 days)" },
   { key: "removed", label: "Removed" },
 ] as const;
 type FilterKey = (typeof FILTERS)[number]["key"];
@@ -35,6 +38,8 @@ const SORTS = [
   { key: "name", label: "Name (A–Z)" },
   { key: "recent", label: "Last active" },
   { key: "newest", label: "Newest first" },
+  { key: "most", label: "Most scans (30 days)" },
+  { key: "least", label: "Fewest scans (30 days)" },
 ] as const;
 type SortKey = (typeof SORTS)[number]["key"];
 
@@ -54,10 +59,26 @@ function planGroup(u: User): FilterKey | null {
 }
 
 /** Removed users only show under "Removed"; every other filter is about current users. */
-const inFilter = (u: User, f: FilterKey, now: number) =>
+const inFilter = (u: User, f: FilterKey, now: number, usage: { top: Set<string>; low: Set<string> }) =>
   f === "removed"
     ? !!u.removedAt
-    : !u.removedAt && (f === "all" || activity(u, now) === f || planGroup(u) === f || (f === "overlimit" && !!u.plan?.limitReached));
+    : !u.removedAt &&
+      (f === "all" ||
+        activity(u, now) === f ||
+        planGroup(u) === f ||
+        (f === "overlimit" && !!u.plan?.limitReached) ||
+        (f === "top" && usage.top.has(u.username)) ||
+        (f === "low" && usage.low.has(u.username)));
+
+/** The busiest and the quietest fifth of app users by scans in the last 30 days (the busiest need at least one scan). */
+function usageGroups(users: User[]) {
+  const list = users.filter((u) => !u.admin && !u.removedAt).sort((a, b) => (b.scans30 ?? 0) - (a.scans30 ?? 0));
+  const n = Math.max(1, Math.ceil(list.length / 5));
+  return {
+    top: new Set(list.slice(0, n).filter((u) => (u.scans30 ?? 0) > 0).map((u) => u.username)),
+    low: new Set(list.slice(-n).map((u) => u.username)),
+  };
+}
 
 /** Users per page. */
 const PAGE = 25;
@@ -71,6 +92,9 @@ export default function UsersView() {
   const [editing, setEditing] = useState<User | null>(null);
   const [creds, setCreds] = useState<Credentials | null>(null);
   const [dialog, setDialog] = useState<DialogSpec | null>(null);
+  /** Users ticked for a notification (kept while paging and filtering). */
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [notifying, setNotifying] = useState(false);
 
   /** Runs an action; shows its error, or sends you to the login when the session ended. */
   const act = useCallback(
@@ -141,8 +165,9 @@ export default function UsersView() {
   }, [search, q, setParams]);
 
   const now = Date.now();
+  const usage = useMemo(() => usageGroups(users ?? []), [users]);
   const counts = useMemo(() => {
-    const c: Record<FilterKey, number> = { all: 0, active: 0, inactive: 0, never: 0, paid: 0, free: 0, noscans: 0, overlimit: 0, removed: 0 };
+    const c: Record<FilterKey, number> = { all: 0, active: 0, inactive: 0, never: 0, paid: 0, free: 0, noscans: 0, overlimit: 0, top: 0, low: 0, removed: 0 };
     for (const u of users ?? []) {
       if (u.removedAt) {
         c.removed++;
@@ -154,15 +179,17 @@ export default function UsersView() {
       const p = planGroup(u);
       if (p) c[p]++;
       if (u.plan?.limitReached) c.overlimit++;
+      if (usage.top.has(u.username)) c.top++;
+      if (usage.low.has(u.username)) c.low++;
     }
     return c;
-  }, [users, now]);
+  }, [users, now, usage]);
 
   const visible = useMemo(() => {
     const needle = search.trim().toLowerCase();
     const list = (users ?? []).filter(
       (u) =>
-        inFilter(u, filter, now) &&
+        inFilter(u, filter, now, usage) &&
         (!roleFilter || roleOf(u)?.id === roleFilter) &&
         (!needle ||
           u.username.toLowerCase().includes(needle) ||
@@ -174,12 +201,27 @@ export default function UsersView() {
         ? (b.lastSeen ?? "").localeCompare(a.lastSeen ?? "")
         : sort === "newest"
           ? b.created.localeCompare(a.created)
-          : (a.name || a.username).localeCompare(b.name || b.username),
+          : sort === "most"
+            ? (b.scans30 ?? 0) - (a.scans30 ?? 0) || (b.scans ?? 0) - (a.scans ?? 0)
+            : sort === "least"
+              ? (a.scans30 ?? 0) - (b.scans30 ?? 0) || (a.scans ?? 0) - (b.scans ?? 0)
+              : (a.name || a.username).localeCompare(b.name || b.username),
     );
-  }, [users, search, filter, sort, now, roleFilter, roleOf]);
+  }, [users, search, filter, sort, now, roleFilter, roleOf, usage]);
   const pages = Math.max(Math.ceil(visible.length / PAGE), 1);
   const page = Math.min(pageParam, pages);
   const shown = visible.slice((page - 1) * PAGE, page * PAGE);
+
+  const selectable = visible.filter((u) => !u.removedAt && !u.admin);
+  const pageSelectable = shown.filter((u) => !u.removedAt && !u.admin);
+  const allOnPage = pageSelectable.length > 0 && pageSelectable.every((u) => selected.has(u.username));
+  const toggle = (names: string[], on: boolean) =>
+    setSelected((s) => {
+      const n = new Set(s);
+      for (const x of names) on ? n.add(x) : n.delete(x);
+      return n;
+    });
+  const canNotify = can(me, "users", "edit");
 
   const filtered = search.trim() !== "" || filter !== "all" || !!roleFilter;
   const clearFilters = () => {
@@ -355,6 +397,12 @@ export default function UsersView() {
         </Drawer>
       )}
 
+      {notifying && (
+        <Drawer title="Send a notification" onClose={() => setNotifying(false)}>
+          <NotifyDrawer usernames={[...selected]} onClose={() => setNotifying(false)} onExpired={onExpired} />
+        </Drawer>
+      )}
+
       {error && <p className="error">{error}</p>}
 
       <div className="toolbar">
@@ -418,13 +466,46 @@ export default function UsersView() {
             </button>
           </p>
         )}
+        {canNotify && (
+          <div className="result-line" style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
+            {selected.size > 0 ? (
+              <>
+                <strong>{selected.size} selected</strong>
+                {selected.size < selectable.length && (
+                  <button className="link" onClick={() => toggle(selectable.map((u) => u.username), true)}>
+                    Select all {selectable.length} shown
+                  </button>
+                )}
+                <button className="link" onClick={() => setSelected(new Set())}>
+                  Clear selection
+                </button>
+                <button className="primary" onClick={() => setNotifying(true)}>
+                  Send notification
+                </button>
+              </>
+            ) : (
+              <span className="muted">Tick users (or use a filter like Top usage, then select all) to send them a notification.</span>
+            )}
+          </div>
+        )}
         <table className="users">
           <thead>
             <tr>
+              {canNotify && (
+                <th style={{ width: 32 }}>
+                  <input
+                    type="checkbox"
+                    aria-label="Select all on this page"
+                    checked={allOnPage}
+                    onChange={(e) => toggle(pageSelectable.map((u) => u.username), e.target.checked)}
+                  />
+                </th>
+              )}
               <th>User</th>
               <th>Role</th>
               <th>Plan</th>
               <th>Last active</th>
+              <th>Scans (30 days)</th>
               <th>Created</th>
               <th />
             </tr>
@@ -432,7 +513,7 @@ export default function UsersView() {
           <tbody>
             {users && visible.length === 0 && (
               <tr>
-                <td colSpan={6} className="empty-row">
+                <td colSpan={8} className="empty-row">
                   No users match.{" "}
                   <button className="link" onClick={clearFilters}>
                     Clear search and filters
@@ -446,6 +527,18 @@ export default function UsersView() {
               const canEdit = can(me, "users", "edit") && (me.admin || !u.admin);
               return (
                 <tr key={u.username}>
+                  {canNotify && (
+                    <td>
+                      {!u.removedAt && !u.admin && (
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${u.username}`}
+                          checked={selected.has(u.username)}
+                          onChange={(e) => toggle([u.username], e.target.checked)}
+                        />
+                      )}
+                    </td>
+                  )}
                   <td>
                     <div className="user-cell">
                       <Avatar user={u} />
@@ -477,6 +570,7 @@ export default function UsersView() {
                   </td>
                   <td>{u.plan ? <PlanCell plan={u.plan} /> : "—"}</td>
                   <td>{u.admin ? "—" : timeAgo(u.lastSeen ?? null)}</td>
+                  <td>{u.admin ? "—" : `${(u.scans30 ?? 0).toLocaleString("en-IN")} (${(u.scans ?? 0).toLocaleString("en-IN")} in all)`}</td>
                   <td>{fmtDate(u.created)}</td>
                   <td className="menu-cell">
                     <RowMenu

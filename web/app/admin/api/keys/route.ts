@@ -28,6 +28,10 @@ export const PUT = route(async (req) => {
     throw new HttpError(400, "The OpenAI model is a name like gpt-4.1-mini (letters, numbers, dots and dashes).");
   if (k.azureEndpoint && !/^https:\/\/[^\s/]+/i.test(k.azureEndpoint))
     throw new HttpError(400, "The Azure endpoint is an https:// address, like https://your-resource.cognitiveservices.azure.com/.");
+  if (k.whatsappPhoneId && !/^\d{5,20}$/.test(k.whatsappPhoneId))
+    throw new HttpError(400, "The WhatsApp phone number ID is a number (Meta → WhatsApp → API setup), not the phone number itself.");
+  if (k.whatsappTemplate && !/^[a-z0-9_]{1,512}$/.test(k.whatsappTemplate))
+    throw new HttpError(400, "The WhatsApp template name uses lowercase letters, numbers and underscores.");
   await deps.secrets.update(k, me.username);
   await syncApiKeys(true);
   const names = Object.keys(k).join(", ");

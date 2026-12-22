@@ -4,7 +4,7 @@ import { HttpError, deps, json, readJson, requirePerm, route, syncApiKeys } from
 
 export const dynamic = "force-dynamic";
 
-const TestIn = z.object({ service: z.enum(["razorpay", "openai", "gemini", "azure", "google"]) });
+const TestIn = z.object({ service: z.enum(["razorpay", "openai", "gemini", "azure", "google", "whatsapp"]) });
 
 /** Tries the saved key for one service with a harmless read (lists models / payments): ok, or the service's reason. */
 export const POST = route(async (req) => {
@@ -29,8 +29,18 @@ async function get(url: string, headers: Record<string, string>): Promise<{ stat
 const reason = (b: Record<string, any>, status: number) =>
   String(b.error?.message ?? b.error?.description ?? b.error?.innererror?.message ?? b.message ?? `error ${status}`);
 
-async function test(service: "razorpay" | "openai" | "gemini" | "azure" | "google"): Promise<Result> {
+async function test(service: "razorpay" | "openai" | "gemini" | "azure" | "google" | "whatsapp"): Promise<Result> {
   if (service === "razorpay") return deps.payments.check();
+
+  if (service === "whatsapp") {
+    const { token, phoneId } = config.whatsapp;
+    if (!token || !phoneId) return { ok: false, message: "Add the access token and the phone number ID first." };
+    const r = await get(`https://graph.facebook.com/v21.0/${encodeURIComponent(phoneId)}?fields=display_phone_number`, { Authorization: `Bearer ${token}` });
+    if (typeof r === "string") return { ok: false, message: r };
+    return r.status === 200
+      ? { ok: true, message: `Connected. Alerts are sent from ${r.body.display_phone_number ?? "this number"}.` }
+      : { ok: false, message: `WhatsApp: ${reason(r.body, r.status)}` };
+  }
 
   if (service === "google") {
     const { webClientId, clientSecret } = config.google;
