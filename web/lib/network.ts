@@ -12,8 +12,12 @@ export const DEFAULT_KM = 5;
 /** A location this old isn't shown to anyone: that person hasn't opened the app here since. */
 export const SEEN_WITHIN_HOURS = 24;
 
-/** Back on the map after this long away counts as "becoming active" again (others nearby are told). */
-export const IDLE_HOURS = 3;
+/**
+ * Turning My network on, or coming back to the app after this many minutes away, counts as "becoming active": the
+ * others nearby are told. The app updates the location every minute while the map is open, so staying on it never
+ * counts again. Set NEARBY_IDLE_MINUTES to change it.
+ */
+export const IDLE_MINUTES = Math.max(1, Number(process.env.NEARBY_IDLE_MINUTES) || 5);
 
 /** The most people one answer lists (the nearest). */
 export const MAX_PEOPLE = 300;

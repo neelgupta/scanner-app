@@ -78,9 +78,13 @@ async function sendOne(a: Account, token: string, m: PushMessage): Promise<Resul
   }
 }
 
-/** How many nearby alerts one person may get in an hour, and how long before they hear about the same person again. */
-const MAX_PER_HOUR = 3;
-const SAME_PERSON_HOURS = 24;
+/**
+ * Everyone nearby is told every time someone becomes active. Only two safety limits remain: how many nearby alerts one
+ * person may get in an hour (a flood guard), and a short pause before they hear about the same person again (0 = none).
+ * Set NEARBY_MAX_PER_HOUR and NEARBY_SAME_PERSON_MINUTES to change them.
+ */
+const MAX_PER_HOUR = Math.max(1, Number(process.env.NEARBY_MAX_PER_HOUR) || 60);
+const SAME_PERSON_MINUTES = Math.max(0, Number(process.env.NEARBY_SAME_PERSON_MINUTES ?? 0) || 0);
 
 export class PushStore {
   constructor(private readonly db: Db) {}
@@ -119,8 +123,8 @@ export class PushStore {
 
   /**
    * `newcomer` just became active on the map at (lat, lng): tells the others who are active, have a phone
-   * registered and chose a distance that reaches them. Skips anyone told about this person in the last day or who
-   * already got MAX_PER_HOUR alerts this hour. Never throws.
+   * registered and chose a distance that reaches them. Skips anyone who already got MAX_PER_HOUR alerts this hour (and,
+   * if set, anyone told about this person a moment ago). Never throws.
    */
   async nearbyAlert(newcomer: { id: string; name: string }, lat: number, lng: number, seenHours: number): Promise<void> {
     if (!this.enabled) {
@@ -143,10 +147,10 @@ export class PushStore {
              and n.lat between q.lat - n.km / 111.0 - 0.01 and q.lat + n.km / 111.0 + 0.01
              and exists (select 1 from push_tokens t where t.user_id = n.user_id)
              and not exists (select 1 from push_log l where l.recipient_id = n.user_id and l.newcomer_id = $1::uuid
-                             and l.at > now() - make_interval(hours => $5::int))
+                             and l.at > now() - make_interval(mins => $5::int))
              and (select count(*) from push_log l where l.recipient_id = n.user_id and l.at > now() - interval '1 hour') < $6::int
          ) t where km <= reach order by km limit 500`,
-        [newcomer.id, lat, lng, seenHours, SAME_PERSON_HOURS, MAX_PER_HOUR],
+        [newcomer.id, lat, lng, seenHours, SAME_PERSON_MINUTES, MAX_PER_HOUR],
       );
       console.info(`Nearby alert for ${newcomer.name}: ${rows.length} user(s) in range with a registered phone.`);
       for (const r of rows) {

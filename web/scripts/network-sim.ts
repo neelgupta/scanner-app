@@ -20,7 +20,7 @@
  */
 import { config } from "../lib/config";
 import { postgres } from "../lib/db";
-import { NetworkStore, SIM_PREFIX } from "../lib/network";
+import { DEFAULT_KM, NetworkStore, SIM_PREFIX } from "../lib/network";
 import { UserStore, normalizePhone } from "../lib/users";
 
 const NAMES = [
@@ -126,7 +126,7 @@ async function run() {
     const at = move(origin[0], origin[1], Math.sqrt(Math.random()) * spreadM, Math.random() * 360);
     const kind = i < moving ? (i % 2 === 0 ? "walk" : "drive") : "still";
     sims.push({ id: user.id, name, at, kind, heading: Math.random() * 360 });
-    await network.share(user.id, at[0], at[1], phone);
+    await network.share(user.id, at[0], at[1], phone, DEFAULT_KM);
   }
   const count = (k: Sim["kind"]) => sims.filter((s) => s.kind === k).length;
   console.log(
@@ -149,7 +149,7 @@ async function run() {
         s.at = move(s.at[0], s.at[1], speed[s.kind] * every, s.heading);
       }
       // Still ones are sent too, as a phone with the app open would (keeps them "seen just now").
-      await network.share(s.id, s.at[0], s.at[1], phone);
+      await network.share(s.id, s.at[0], s.at[1], phone, DEFAULT_KM);
     }
   }
   if (args.includes("--keep")) {
