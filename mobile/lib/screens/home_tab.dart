@@ -1070,13 +1070,6 @@ class AccountMenu extends StatelessWidget {
             goToLogin(context); // sends it before the login is cleared
           },
         ),
-        // TEMPORARY: remove after checking crash reports in Firebase and the admin panel.
-        ListTile(
-          leading: const Icon(Icons.bug_report_outlined),
-          title: const Text('Test crash (temporary)'),
-          subtitle: const Text('Sends a test crash report'),
-          onTap: () => Future<void>(() => throw StateError('Test crash from the Profile tab')),
-        ),
         ListTile(
           leading: const Icon(Icons.delete_forever_outlined, color: Color(0xFFDC2626)),
           title: const Text('Delete account', style: TextStyle(color: Color(0xFFDC2626))),
