@@ -5,9 +5,8 @@
  */
 import { z } from "zod";
 import { ExtractionError } from "./extractCommon";
-import { requireReader } from "./extract";
-import { geminiJson, toGeminiSchema } from "./geminiExtract";
-import { openaiJson } from "./openaiExtract";
+import { aiJson } from "./aiFallback";
+import { toGeminiSchema } from "./geminiExtract";
 
 /** The Sheet columns a search can look in. */
 const FIELDS = [
@@ -73,10 +72,7 @@ export async function planSearch(input: SearchIn): Promise<SearchPlan> {
     events: input.events,
     tags: input.tags,
   });
-  const text =
-    requireReader() === "gemini"
-      ? await geminiJson([{ text: user }], GEMINI_PLAN_SCHEMA, SYSTEM)
-      : await openaiJson(SYSTEM, user, "contact_search", PLAN_SCHEMA);
+  const text = await aiJson({ system: SYSTEM, user, name: "contact_search", openaiSchema: PLAN_SCHEMA, geminiSchema: GEMINI_PLAN_SCHEMA });
   try {
     const p = Plan.parse(JSON.parse(text ?? ""));
     const date = (d: string | null) => (d && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null);

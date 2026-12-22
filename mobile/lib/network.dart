@@ -93,7 +93,6 @@ class Network {
     final was = p.getBool(_activeKey) == true;
     if (s.active && !was) Activity.action('network_on');
     if (s.active && !was) Push.enable(session);
-    if (!s.active && was) Push.disable();
     await p.setBool(_activeKey, s.active);
   }
 

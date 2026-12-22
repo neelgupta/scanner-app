@@ -14,11 +14,15 @@ type Name =
   | "geminiApiKey"
   | "openaiApiKey"
   | "openaiModel"
+  | "openaiAdminKey"
   | "azureEndpoint"
   | "azureKey"
   | "googleWebClientId"
-  | "googleClientSecret";
-type Service = "razorpay" | "openai" | "gemini" | "azure" | "google";
+  | "googleClientSecret"
+  | "whatsappToken"
+  | "whatsappPhoneId"
+  | "whatsappTemplate";
+type Service = "razorpay" | "openai" | "gemini" | "azure" | "google" | "whatsapp";
 type View = {
   keys: Record<Name, { set: boolean; shown: string | null }>;
   updatedAt: string | null;
@@ -45,10 +49,17 @@ const GROUPS: Group[] = [
   {
     service: "openai",
     title: "OpenAI · reads cards",
-    help: "platform.openai.com → API keys. Used to read cards (alone, or with Azure). Leave the model empty for gpt-4.1-mini.",
+    help: "platform.openai.com → API keys. Used to read cards (alone, or with Azure). Leave the model empty for gpt-4.1-mini. The Admin key (platform.openai.com → Admin keys, read-only is enough) lets the AI usage page compare with OpenAI's real numbers.",
     fields: [
       { name: "openaiApiKey", label: "API key", secret: true, placeholder: "sk-…" },
       { name: "openaiModel", label: "Model", secret: false, placeholder: "gpt-4.1-mini", optional: { fallback: "gpt-4.1-mini (default)" } },
+      {
+        name: "openaiAdminKey",
+        label: "Admin key (optional)",
+        secret: true,
+        placeholder: "sk-admin-…",
+        optional: { fallback: "Not set: AI usage can't compare with OpenAI's own numbers" },
+      },
     ],
   },
   {
@@ -83,6 +94,19 @@ const GROUPS: Group[] = [
     ],
   },
 ];
+
+const WHATSAPP_GROUP: Group = {
+  service: "whatsapp",
+  title: "WhatsApp · low-credit alerts",
+  help:
+    "Meta for Developers → your app → WhatsApp → API setup: a permanent access token and the Phone number ID. Create a template (category Utility, English) named like the one below with this body: \"Your {{1}} credit is low: about {{2}} left (alert limit {{3}}). Please add credit.\"",
+  fields: [
+    { name: "whatsappToken", label: "Access token", secret: true, placeholder: "EAAG…" },
+    { name: "whatsappPhoneId", label: "Phone number ID", secret: false, placeholder: "1234567890" },
+    { name: "whatsappTemplate", label: "Template name", secret: false, placeholder: "credit_low_alert", optional: { fallback: "credit_low_alert (default)" } },
+  ],
+};
+GROUPS.push(WHATSAPP_GROUP);
 
 const READER: Record<View["reader"], string> = {
   azure: "Azure Document Intelligence + OpenAI",
@@ -140,7 +164,9 @@ export function ApiKeysCard({ onExpired }: { onExpired: (m: string) => void }) {
       message:
         g.service === "razorpay"
           ? "Users won't be able to buy plans in the app until new keys are added. Admins can still give plans."
-          : g.service === "google"
+          : g.service === "whatsapp"
+            ? "Low-credit alerts will go out by email only until it's added again."
+            : g.service === "google"
             ? "Template emails stop going out from users' Gmail until it's added again (they wait, they aren't lost)."
             : "Cards won't be read with this service until a new key is added.",
       confirmLabel: "Remove",
@@ -276,7 +302,7 @@ function KeyForm({
       const v = values[f.name]?.trim() ?? "";
       if (v) changes[f.name] = v;
       // An optional field emptied: back to its default.
-      else if (f.optional && view.keys[f.name].set) changes[f.name] = null;
+      else if (f.optional && !f.secret && view.keys[f.name].set) changes[f.name] = null;
       else if (!f.optional && !view.keys[f.name].set) return setError(`Enter the ${f.label.toLowerCase()}.`);
     }
     if (!Object.keys(changes).length) return onCancel();

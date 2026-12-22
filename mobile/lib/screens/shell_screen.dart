@@ -60,9 +60,10 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
     _reminders = FollowUpScheduler.instance.opened.stream.listen((_) {
       if (mounted) _go(2);
     });
-    // Tapping a "someone is active nearby" notification opens My network.
-    _nearby = Push.opened.stream.listen((_) {
-      if (mounted) openPage<void>(context, const NetworkScreen());
+    // Tapping a "someone is active nearby" notification opens My network. Any other notification (offers, plan and
+    // come-back reminders) just opens the app, which Android has already done by the tap.
+    _nearby = Push.opened.stream.listen((type) {
+      if (mounted && type == 'network') openPage<void>(context, const NetworkScreen());
     });
   }
 

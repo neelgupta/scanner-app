@@ -615,6 +615,22 @@ export const MIGRATIONS: string[] = [
   );
   create index if not exists push_log_recipient on push_log (recipient_id, at desc);
   `,
+  // Notification templates (title and text with {{variables}}) the admin sends to chosen users from the Users page.
+  `
+  create table if not exists push_templates (
+    id uuid primary key default gen_random_uuid(),
+    name text not null,
+    title text not null,
+    body text not null,
+    created_by text,
+    created timestamptz not null default now(),
+    updated timestamptz not null default now()
+  );
+  `,
+  // OpenAI input tokens served from its cache (billed at a discount), so the cost estimate is closer to the bill.
+  `
+  alter table ai_usage add column if not exists cached_tokens integer not null default 0;
+  `,
 ];
 
 /** Applies the migrations that haven't run yet. Safe if two servers start at once (advisory lock). */

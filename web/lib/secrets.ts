@@ -16,16 +16,20 @@ export const SECRET_NAMES = [
   "geminiApiKey",
   "openaiApiKey",
   "openaiModel",
+  "openaiAdminKey",
   "azureEndpoint",
   "azureKey",
   "googleWebClientId",
   "googleClientSecret",
+  "whatsappToken",
+  "whatsappPhoneId",
+  "whatsappTemplate",
 ] as const;
 export type SecretName = (typeof SECRET_NAMES)[number];
 export type Secrets = Partial<Record<SecretName, string>>;
 
 /** Shown in full in the admin panel (not secret); the rest only as their last 4 characters. */
-const VISIBLE: SecretName[] = ["razorpayKeyId", "openaiModel", "azureEndpoint", "googleWebClientId"];
+const VISIBLE: SecretName[] = ["razorpayKeyId", "openaiModel", "azureEndpoint", "googleWebClientId", "whatsappPhoneId", "whatsappTemplate"];
 
 /** The OpenAI model when none is set in the admin panel. */
 export const DEFAULT_OPENAI_MODEL = "gpt-4.1-mini";
@@ -178,10 +182,14 @@ export function applySecrets(v: Secrets): boolean {
   config.geminiApiKey = v.geminiApiKey ?? "";
   config.openai.apiKey = v.openaiApiKey ?? "";
   config.openai.model = v.openaiModel || DEFAULT_OPENAI_MODEL;
+  config.openai.adminKey = v.openaiAdminKey ?? "";
   config.azure.docIntel.endpoint = (v.azureEndpoint ?? "").replace(/\/+$/, "");
   config.azure.docIntel.key = v.azureKey ?? "";
   // The app's web client (GOOGLE_WEB_CLIENT_ID in the app build); without one set, the first GOOGLE_CLIENT_ID.
   config.google.webClientId = v.googleWebClientId || config.googleClientIds[0] || "";
   config.google.clientSecret = v.googleClientSecret ?? "";
+  config.whatsapp.token = v.whatsappToken ?? "";
+  config.whatsapp.phoneId = v.whatsappPhoneId ?? "";
+  config.whatsapp.template = v.whatsappTemplate || "credit_low_alert";
   return `${config.razorpay.keyId}|${config.razorpay.keySecret}` !== before;
 }

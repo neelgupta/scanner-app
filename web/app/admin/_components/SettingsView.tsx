@@ -7,6 +7,8 @@
  */
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { ApiKeysCard } from "./ApiKeysCard";
+import { CreditAlertsCard } from "./CreditAlertsCard";
+import { RemindersCard } from "./RemindersCard";
 import { type InvoiceSettings, Expired, api, useAdmin, can } from "./client";
 import { Dialog, type DialogSpec } from "./Dialog";
 
@@ -14,6 +16,8 @@ type Billing = { settings: { freeScans: number }; paymentsEnabled: boolean; invo
 
 const SECTIONS = [
   { id: "api-keys", label: "API keys" },
+  { id: "reminders", label: "Reminders" },
+  { id: "credit-alerts", label: "Low-credit alerts" },
   { id: "free-scans", label: "Free scans" },
   { id: "invoices", label: "GST invoices" },
 ];
@@ -84,6 +88,14 @@ export default function SettingsView() {
 
       <div id="api-keys" className="settings-section">
         <ApiKeysCard onExpired={onExpired} />
+      </div>
+
+      <div id="reminders" className="settings-section">
+        <RemindersCard onExpired={onExpired} />
+      </div>
+
+      <div id="credit-alerts" className="settings-section">
+        <CreditAlertsCard onExpired={onExpired} />
       </div>
 
       {!data && !error && <p className="center">Loading…</p>}

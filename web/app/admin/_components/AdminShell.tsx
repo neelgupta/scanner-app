@@ -63,6 +63,7 @@ type NavGroup = { label: string; icon: string; perm: ModuleKey; bases: string[];
 const NAV: (NavLink | NavGroup)[] = [
   { href: "/admin", label: "Dashboard", icon: ICONS.dashboard, exact: true, perm: "dashboard" },
   { href: "/admin/users", label: "Users", icon: ICONS.users, perm: "users" },
+  { href: "/admin/notifications", label: "Notifications", icon: ICONS.send, perm: "users" },
   { href: "/admin/roles", label: "Roles", icon: ICONS.roles, perm: "roles" },
   { href: "/admin/cards", label: "Cards", icon: ICONS.cards, perm: "cards" },
   { href: "/admin/reports", label: "Reports", icon: ICONS.reports, perm: "reports" },

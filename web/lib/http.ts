@@ -19,6 +19,9 @@ import { askAboutCard, researchCard } from "./askCard";
 import { NityaChatStore } from "./nityaChats";
 import { NityaResearchStore } from "./nityaResearch";
 import { MailTemplateStore } from "./mailTemplates";
+import { CreditAlertStore } from "./creditAlerts";
+import { PushTemplateStore } from "./pushTemplates";
+import { ReminderSettings } from "./reminderSettings";
 import { MailTriggers, rememberOrigin } from "./mailTriggers";
 import { NetworkStore } from "./network";
 import { PushStore } from "./push";
@@ -42,10 +45,13 @@ const db = withMigrations((g.__cardScannerPool ??= postgresPool(config.databaseU
 /** System email (admin panel → Email): mailboxes, templates, routing and logs. */
 const mailAccounts = new MailAccountStore(db);
 const mail = new MailService(db, mailAccounts);
+const push = new PushStore(db);
+const reminders = new ReminderSettings(db);
 const mailTemplates = new MailTemplateStore(db);
 const users = new UserStore(db);
 const roles = new RoleStore(db);
 const billing = new BillingStore(db);
+const mailTriggers = new MailTriggers(db, mail, mailTemplates, users, billing, push, reminders);
 
 /** What the routes use. Tests swap these for fakes. */
 export const deps = {
@@ -63,12 +69,15 @@ export const deps = {
   nityaChats: new NityaChatStore(db),
   nityaResearch: new NityaResearchStore(db),
   network: new NetworkStore(db),
-  push: new PushStore(db),
+  push,
   reports: new ReportStore(db, Number(process.env.USD_TO_INR) || 88),
   mailAccounts,
   mail,
   mailTemplates,
-  mailTriggers: new MailTriggers(db, mail, mailTemplates, users, billing),
+  mailTriggers,
+  creditAlerts: new CreditAlertStore(db, mail),
+  pushTemplates: new PushTemplateStore(db, push, users, mailTriggers),
+  reminders,
   payments: razorpay(config.razorpay.keyId, config.razorpay.keySecret) as PaymentProvider,
   publicUrl: config.publicUrl,
   sessionSecret: config.sessionSecret,
@@ -114,6 +123,7 @@ export class HttpError extends Error {
 /** The minute worker's other jobs: date-based emails, and settling payments left waiting after their link closed. */
 export async function workerExtras() {
   await deps.mailTriggers.checkDates().catch((e) => console.warn(`Date-based emails: ${(e as Error).message}`));
+  await deps.creditAlerts.check().catch((e) => console.warn(`Low-credit alerts: ${(e as Error).message}`));
   const { settleStalePayments } = await import("./checkout"); // imported here: checkout.ts imports this file
   await settleStalePayments().catch((e) => console.warn(`Payment check: ${(e as Error).message}`));
 }

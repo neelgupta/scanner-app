@@ -35,6 +35,9 @@ export type User = {
   /** The web panel role an admin picked; null: the default role. */
   roleId?: string | null;
   lastSeen?: string | null;
+  /** Scans in all, and in the last 30 days. */
+  scans?: number;
+  scans30?: number;
   plan?: PlanStatus | null;
 };
 /** Prices are in paise. */

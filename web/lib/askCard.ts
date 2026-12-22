@@ -10,8 +10,8 @@ import { recordAi } from "./aiUsage";
 import { config } from "./config";
 import { requireReader } from "./extract";
 import { ExtractionError } from "./extractCommon";
-import { getClient, geminiJson, isTransient, toExtractionError, toGeminiSchema } from "./geminiExtract";
-import { openaiJson } from "./openaiExtract";
+import { getClient, isTransient, toExtractionError, toGeminiSchema } from "./geminiExtract";
+import { aiJson, withGeminiFallback } from "./aiFallback";
 import { PARKED_PAGE, PARKING_HOSTS, readBusinessSite } from "./siteText";
 
 const text = (max: number) => z.string().trim().max(max).nullish();
@@ -231,7 +231,8 @@ export async function askAboutCard(input: AskIn, trusted = false, previous?: str
   if (!trusted && !(await isAboutCard(input, turns, gemini))) return { answer: OFF_TOPIC_REPLY, sources: [], searched: [], offTopic: true };
   const system = systemPrompt(input.card, await site) + (previous ? earlierFindings(previous) : "");
   const question = withSubject(input.card, input.question);
-  const ask = (t: AskIn["history"], sys: string, q: string) => (gemini ? askGemini(sys, t, q) : askOpenAI(sys, t, q));
+  const ask = (t: AskIn["history"], sys: string, q: string) =>
+    gemini ? askGemini(sys, t, q) : withGeminiFallback(() => askOpenAI(sys, t, q), () => askGemini(sys, t, q), "Nitya isn't available right now. Please try again in a little while.");
   let out = await ask(turns, system, question);
   if (out.offTopic) return out;
   const earlier = turns.filter((t) => t.role === "nitya").slice(-3).map((t) => t.text.slice(0, 1500));
@@ -387,9 +388,7 @@ async function review(
   const card = Object.fromEntries(Object.entries(input.card).filter(([k, v]) => k !== "conversationNote" && (Array.isArray(v) ? v.length : v)));
   const user = JSON.stringify({ card, earlierAnswers, question: input.question, draft });
   try {
-    const text = gemini
-      ? await geminiJson([{ text: user }], GEMINI_REVIEW_SCHEMA, REVIEW_SYSTEM)
-      : await openaiJson(REVIEW_SYSTEM, user, "review", REVIEW_SCHEMA);
+    const text = await aiJson({ system: REVIEW_SYSTEM, user, name: "review", openaiSchema: REVIEW_SCHEMA, geminiSchema: GEMINI_REVIEW_SCHEMA });
     const r = Review.parse(JSON.parse(text ?? ""));
     const edited = clean(r.answer);
     return { same: r.same, reason: r.reason.slice(0, 200), answer: r.same && edited ? edited : draft };
@@ -490,9 +489,7 @@ async function isAboutCard(input: AskIn, turns: AskIn["history"], gemini: boolea
     question: input.question,
   });
   try {
-    const text = gemini
-      ? await geminiJson([{ text: user }], GEMINI_RELEVANCE_SCHEMA, RELEVANCE_SYSTEM)
-      : await openaiJson(RELEVANCE_SYSTEM, user, "relevance", RELEVANCE_SCHEMA);
+    const text = await aiJson({ system: RELEVANCE_SYSTEM, user, name: "relevance", openaiSchema: RELEVANCE_SCHEMA, geminiSchema: GEMINI_RELEVANCE_SCHEMA });
     return Relevance.parse(JSON.parse(text ?? "")).about;
   } catch (e) {
     console.warn(`Ask Nitya: relevance check failed (${(e as Error).message}); answering anyway`);
@@ -621,6 +618,7 @@ export async function logOpenAIModels(): Promise<void> {
 
 /** Why the model can't be used with this key ("404: The model … has been deprecated"), or null when it works. */
 async function modelProblem(model: string): Promise<string | null> {
+  const started = Date.now();
   try {
     const res = await fetch("https://api.openai.com/v1/responses", {
       method: "POST",
@@ -628,7 +626,24 @@ async function modelProblem(model: string): Promise<string | null> {
       body: JSON.stringify({ model, input: "Reply with OK.", max_output_tokens: 16 }),
       signal: AbortSignal.timeout(15_000),
     });
-    return res.ok ? null : `${res.status}: ${openaiMessage(await res.text().catch(() => ""))}`;
+    const text = await res.text().catch(() => "");
+    // Logged like every other call, so the AI usage page's request count matches OpenAI's.
+    let usage: ResponsesBody["usage"];
+    try {
+      usage = (JSON.parse(text) as ResponsesBody).usage;
+    } catch {}
+    recordAi({
+      provider: "openai",
+      model,
+      purpose: "check",
+      inputTokens: usage?.input_tokens ?? 0,
+      cachedTokens: usage?.input_tokens_details?.cached_tokens ?? 0,
+      outputTokens: usage?.output_tokens ?? 0,
+      durationMs: Date.now() - started,
+      ok: res.ok,
+      ...(res.ok ? {} : { error: `${res.status} ${text.slice(0, 200)}` }),
+    });
+    return res.ok ? null : `${res.status}: ${openaiMessage(text)}`;
   } catch (e) {
     return `couldn't check: ${(e as Error).message}`;
   }
@@ -638,7 +653,7 @@ const OPENAI_TIMEOUT_MS = 80_000;
 
 type ResponsesBody = {
   model?: string;
-  usage?: { input_tokens?: number; output_tokens?: number };
+  usage?: { input_tokens?: number; output_tokens?: number; input_tokens_details?: { cached_tokens?: number } };
   output?: {
     type: string;
     /** web_search_call: what was searched. */
@@ -708,6 +723,7 @@ async function askOpenAI(system: string, turns: AskIn["history"], question: stri
     provider: "openai",
     model: body.model ?? model,
     inputTokens: body.usage?.input_tokens ?? 0,
+    cachedTokens: body.usage?.input_tokens_details?.cached_tokens ?? 0,
     outputTokens: body.usage?.output_tokens ?? 0,
     // Billed per search; opening or reading a page found by a search isn't a new search.
     searches: (body.output ?? []).filter((o) => o.type === "web_search_call" && (o.action?.type ?? "search") === "search").length,

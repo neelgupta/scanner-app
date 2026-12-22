@@ -40,6 +40,8 @@ export const config = {
   /** OpenAI (normal API key from platform.openai.com): reads the card photo directly, no separate OCR. */
   openai: {
     apiKey: process.env.OPENAI_API_KEY?.trim() ?? "",
+    /** An OpenAI Admin key (admin panel → Settings): only used to read the organization's real usage for AI usage → Compare. */
+    adminKey: "",
     model: process.env.OPENAI_MODEL?.trim() || "gpt-4.1-mini",
     /** Ask Nitya: a reasoning model, which plans several web searches (simpler models search the bare question). */
     askModel: process.env.OPENAI_ASK_MODEL?.trim() || "gpt-5.4-mini",
@@ -58,6 +60,8 @@ export const config = {
       apiVersion: process.env.AZURE_DOCINTEL_API_VERSION?.trim() || "2024-11-30",
     },
   },
+  /** WhatsApp Cloud API (Meta): sends the low-credit alerts (lib/creditAlerts.ts). Set in the admin panel. */
+  whatsapp: { token: "", phoneId: "", template: "credit_low_alert" },
   /** The Android app, offered for download at /app.apk (no login needed). */
   apkPath: fromBackend(process.env.APK_PATH ?? "../release/card-scanner.apk"),
   /**
