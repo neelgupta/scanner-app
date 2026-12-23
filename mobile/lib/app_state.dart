@@ -16,6 +16,7 @@ import 'email_api.dart';
 import 'google_account.dart';
 import 'my_card.dart';
 import 'records.dart';
+import 'reminders.dart';
 import 'scan_queue.dart';
 import 'scheduler.dart';
 import 'user_sheet.dart';
@@ -94,6 +95,7 @@ class AppState extends ChangeNotifier {
     unawaited(syncEvents());
     await FollowUpScheduler.instance.init();
     scheduled = await FollowUpScheduler.instance.load(user);
+    reminders = await FollowUpScheduler.instance.loadReminders(user);
     googleEmail = await google.restore(user);
     restoring = false;
     notifyListeners();
@@ -181,6 +183,22 @@ class AppState extends ChangeNotifier {
   /// Google Drive not connected: the cards that are in the user's Sheet, read from our server instead (every card
   /// is kept there, photos too), so the Chat and Contacts still show them. Empty while Drive is connected.
   List<Contact> _serverCopies = [];
+
+  /// "Remind me" on cards, by [reminderKey].
+  Map<String, CardReminder> reminders = {};
+
+  /// Returns false when the phone won't show the notification (not allowed).
+  Future<bool> setReminder(CardReminder r) async {
+    final result = await FollowUpScheduler.instance.setReminder(session.username, r);
+    reminders = result.all;
+    notifyListeners();
+    return result.notify;
+  }
+
+  Future<void> removeReminder(String cardKey) async {
+    reminders = await FollowUpScheduler.instance.removeReminder(session.username, cardKey);
+    notifyListeners();
+  }
 
   /// All the user's cards, newest first.
   List<Contact> get contacts {
@@ -587,11 +605,13 @@ class AppState extends ChangeNotifier {
     return updated;
   }
 
-  /// Deletes a saved card from the sheet (photos go to the Drive trash) and drops any scheduled follow-up.
+  /// Deletes a saved card from the sheet (photos go to the Drive trash) and drops any scheduled follow-up and reminder.
   /// On our server it's only hidden (the data stays).
   Future<void> deleteContact(Contact contact) async {
     var target = _current(contact);
     final f = scheduledFor(target);
+    final reminder = reminderKey(target);
+    if (reminders.containsKey(reminder)) await removeReminder(reminder);
     if (!target.synced || !connected) {
       await Api.deleteCard(session, target.cardId!);
       // In the Sheet, but Drive isn't connected: its row is removed from the Sheet at the next sync.

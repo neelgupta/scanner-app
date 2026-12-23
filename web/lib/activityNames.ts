@@ -38,6 +38,8 @@ export const ACTIONS: Record<string, { label: string; group: ActivityGroup }> = 
   event_created: { label: "Created an event", group: "contacts" },
   event_selected: { label: "Chose an event", group: "contacts" },
   saved_to_phone: { label: "Saved a contact to the phone", group: "contacts" },
+  cards_exported: { label: "Exported cards to a file", group: "contacts" },
+  reminder_set: { label: "Set a reminder", group: "contacts" },
   google_connected: { label: "Connected Google Drive", group: "contacts" },
   google_disconnected: { label: "Disconnected Google", group: "contacts" },
   message_drafted: { label: "Drafted a follow-up with AI", group: "followup" },
@@ -72,6 +74,8 @@ export const CLIENT_ACTIONS = [
   "called",
   "followup_scheduled",
   "saved_to_phone",
+  "cards_exported",
+  "reminder_set",
   "network_on",
   "app_crashed",
 ] as const;

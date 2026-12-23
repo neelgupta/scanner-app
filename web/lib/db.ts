@@ -658,6 +658,19 @@ export const MIGRATIONS: string[] = [
     created timestamptz not null default now()
   );
   `,
+  // Email verification (lib/emailCodes.ts). Accounts already proved by Google, and admins, count as verified.
+  `
+  alter table users add column if not exists email_verified_at timestamptz;
+  update users set email_verified_at = now() where email_verified_at is null and email is not null and (google_sub is not null or admin);
+  create table if not exists email_codes (
+    purpose text not null,
+    email text not null,
+    code_hash text not null,
+    attempts integer not null default 0,
+    expires_at timestamptz not null,
+    primary key (purpose, email)
+  );
+  `,
 ];
 
 /** Applies the migrations that haven't run yet. Safe if two servers start at once (advisory lock). */

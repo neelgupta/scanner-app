@@ -3,6 +3,7 @@ import { GoogleAuthError, verifyGoogleIdToken } from "@/lib/googleAuth";
 import { HttpError, clientIp, deps, json, readJson, route } from "@/lib/http";
 import { checkPassword, checkTurnstile, turnstileSiteKey } from "@/lib/loginGuard";
 import { firstStep } from "@/lib/panelLogin";
+import { assertCanLinkGoogle } from "@/lib/verification";
 
 export const dynamic = "force-dynamic";
 
@@ -40,6 +41,7 @@ export const POST = route(async (req) => {
   if (!user) throw new HttpError(403, `No NoKard account uses ${g.email}. Sign up in the NoKard app first.`);
   if (!linked) {
     if (user.googleSub && user.googleSub !== g.sub) throw new HttpError(409, "This email is linked to a different Google account.");
+    await assertCanLinkGoogle(user);
     await deps.users.linkGoogle(user.username, g.sub, g.email);
   }
   return firstStep(req, user, "google");

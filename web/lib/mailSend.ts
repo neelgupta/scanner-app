@@ -15,7 +15,7 @@
 import { z } from "zod";
 import { type Db, isDuplicate, iso } from "./db";
 import { nextTimeOfDay } from "./email";
-import { type MailAccountStore, isUuid } from "./mailAccounts";
+import { envSender, type MailAccountStore, isUuid } from "./mailAccounts";
 import { type Attachment, mailProvider } from "./mailProvider";
 import { CATEGORIES, CATEGORY_VALUES, type Category, type Timing, htmlToText, wrapLayout } from "./mailShared";
 
@@ -317,6 +317,16 @@ export class MailService {
     }
   }
 
+  /** Whether there is a mailbox to send from. */
+  async canSend(): Promise<boolean> {
+    return (await this.accounts.activeOptions()).length > 0 || !!envSender();
+  }
+
+  /** Sends at once, whatever the routing rule's timing says: a login code is no use later. */
+  async sendNow(input: RouteInput): Promise<void> {
+    await this.deliver(input, null);
+  }
+
   /**
    * The one way the app sends system email: finds the rule, works out the sender and the time, then sends now (and
    * logs it) or queues it. On failure the log row is written, then the error is thrown again.
@@ -378,7 +388,8 @@ export class MailService {
     x: { messageId?: string; error?: string; scheduledEmailId?: string; resentFromLogId?: string },
   ): Promise<string> {
     const size = (m.attachments ?? []).reduce((n, a) => n + a.content.length, 0);
-    const keep = status === "failed" && size <= MAX_RESEND_ATTACHMENTS;
+    // Never a login code: whoever can see the logs could use it.
+    const keep = status === "failed" && size <= MAX_RESEND_ATTACHMENTS && m.sentBy !== "verification code";
     const [r] = await this.db.query(
       `insert into mail_logs (event_type, mail_account_id, mail_account_label, mail_account_from_email, to_email, subject, status, message_id,
          error, scheduled_email_id, sent_by, username, payment_id, template_id, resend_payload, has_resend_payload, resent_from_log_id)

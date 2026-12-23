@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
+import '../reminders.dart';
 import '../app_state.dart';
 import '../email_api.dart';
 import '../event_picker.dart';
@@ -398,6 +399,26 @@ class ChatTabState extends State<ChatTab> {
     );
   }
 
+  /// "Remind me" under a card: date and time, a notification, and the phone's calendar.
+  Future<void> _remind(Contact c) async {
+    final s = AppScope.read(context);
+    final key = reminderKey(c);
+    final choice = await askReminder(context, title: c.title, current: s.reminders[key]);
+    if (choice == null || !mounted) return;
+    if (choice.remove) return s.removeReminder(key);
+    final reminder = CardReminder(cardKey: key, title: c.title, at: choice.at!, note: choice.note);
+    final notify = await s.setReminder(reminder);
+    final added = !choice.calendar || await addToCalendar(reminder);
+    if (!mounted) return;
+    if (!notify) {
+      await showError(context, 'Notifications are off', "The reminder is saved, but this phone won't notify you until you allow notifications for NoKard in its settings.");
+    } else if (!added) {
+      await showError(context, 'No calendar app', 'The reminder is set, but no calendar app could be opened on this phone.');
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Reminder set for ${reminderLabel(reminder.at)}')));
+    }
+  }
+
   Widget _bubble(_Msg m, bool deleting) {
     final t = m.target;
     final hasPhoto = t is QueueItem || (t is Contact && t['Card'] != null);
@@ -417,6 +438,8 @@ class ChatTabState extends State<ChatTab> {
           deleting: deleting,
           onShowPhoto: showPhoto,
           onSave: t is Contact ? () => _saveToPhone(t) : null,
+          onRemind: t is Contact ? () => _remind(t) : null,
+          reminder: t is Contact ? AppScope.read(context).reminders[reminderKey(t)] : null,
           onNote: () => _reply(t),
           onDelete: () => _delete(t),
           // Email: saved cards with an address (and on the server, so the email can be filled in from them).
@@ -770,6 +793,8 @@ class _ReplyBubble extends StatelessWidget {
     this.deleting = false,
     this.onShowPhoto,
     this.onSave,
+    this.onRemind,
+    this.reminder,
     this.onNote,
     this.onEmail,
     this.onDelete,
@@ -793,6 +818,10 @@ class _ReplyBubble extends StatelessWidget {
 
   /// Saved cards: "Save contact" to the phone's contacts.
   final VoidCallback? onSave;
+
+  /// Saved cards: "Remind me", and the reminder already set.
+  final VoidCallback? onRemind;
+  final CardReminder? reminder;
 
   /// "Add note": replies to this card (the note box opens with it selected).
   final VoidCallback? onNote;
@@ -903,6 +932,14 @@ class _ReplyBubble extends StatelessWidget {
                     style: _smallButton,
                     icon: const Icon(Icons.mail_outline_rounded, size: 18),
                     label: const Text('Email'),
+                  ),
+                if (onRemind != null)
+                  OutlinedButton.icon(
+                    onPressed: onRemind,
+                    style: _smallButton,
+                    // A reminder that has passed reads as none.
+                    icon: Icon(reminder?.at.isAfter(DateTime.now()) ?? false ? Icons.alarm_on_rounded : Icons.alarm_add_rounded, size: 18),
+                    label: Text(reminder?.at.isAfter(DateTime.now()) ?? false ? reminderLabel(reminder!.at) : 'Remind me'),
                   ),
                 FilledButton.icon(
                   onPressed: () => openPage(context, NityaScreen(contact: c)),

@@ -1,9 +1,11 @@
 package com.nokard
 
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.provider.CalendarContract
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -30,6 +32,36 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+        // "Remind me" on a card: add the event to the phone's calendar (lib/reminders.dart).
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "nokard/calendar").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "insert" -> result.success(
+                    insertEvent(
+                        call.argument<String>("title") ?: "",
+                        call.argument<String>("description") ?: "",
+                        call.argument<Number>("start")!!.toLong(),
+                        call.argument<Number>("end")!!.toLong(),
+                    )
+                )
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    /** The calendar app's New event screen, filled in; the user taps Save there. False without a calendar app. */
+    private fun insertEvent(title: String, description: String, start: Long, end: Long): Boolean = try {
+        startActivity(
+            Intent(Intent.ACTION_INSERT).apply {
+                data = CalendarContract.Events.CONTENT_URI
+                putExtra(CalendarContract.Events.TITLE, title)
+                putExtra(CalendarContract.Events.DESCRIPTION, description)
+                putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, start)
+                putExtra(CalendarContract.EXTRA_EVENT_END_TIME, end)
+            }
+        )
+        true
+    } catch (e: ActivityNotFoundException) {
+        false
     }
 
     private fun installed(pkg: String): Boolean = try {

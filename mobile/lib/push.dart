@@ -14,6 +14,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:http/http.dart' as http;
 
 import 'api.dart';
+import 'scheduler.dart';
 
 class Push {
   Push._();
@@ -76,7 +77,7 @@ class Push {
     _listening = true;
     await _local.initialize(
       settings: const InitializationSettings(android: AndroidInitializationSettings('@mipmap/ic_launcher')),
-      onDidReceiveNotificationResponse: (r) => opened.add(r.payload),
+      onDidReceiveNotificationResponse: (r) => FollowUpScheduler.routeTap(r.payload),
     );
     await _local
         .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()

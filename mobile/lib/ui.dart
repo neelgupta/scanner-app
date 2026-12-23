@@ -443,3 +443,11 @@ class AiSearchRow extends StatelessWidget {
     );
   }
 }
+
+/// The clock picker. Use this, not showTimePicker: with the phone's font set smaller than normal, its keyboard entry
+/// is sized under its own minimum height and shows an error screen, so text in it is never drawn below normal size.
+Future<TimeOfDay?> pickTime(BuildContext context, TimeOfDay initialTime) => showTimePicker(
+      context: context,
+      initialTime: initialTime,
+      builder: (context, child) => MediaQuery.withClampedTextScaling(minScaleFactor: 1, child: child!),
+    );

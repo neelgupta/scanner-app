@@ -120,7 +120,7 @@ class _FollowUpScreenState extends State<FollowUpScreen> {
       initialDate: now,
     );
     if (day == null || !mounted) return;
-    final time = await showTimePicker(context: context, initialTime: const TimeOfDay(hour: 10, minute: 0));
+    final time = await pickTime(context, const TimeOfDay(hour: 10, minute: 0));
     if (time == null || !mounted) return;
     final at = DateTime(day.year, day.month, day.day, time.hour, time.minute);
     if (!at.isAfter(DateTime.now())) {

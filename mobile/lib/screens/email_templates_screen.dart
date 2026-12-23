@@ -546,7 +546,7 @@ class _TemplateEditorScreenState extends State<TemplateEditorScreen> {
 
   Future<void> _pickTime() async {
     final [h, m] = (_t.sendTime ?? '18:00').split(':').map(int.parse).toList();
-    final picked = await showTimePicker(context: context, initialTime: TimeOfDay(hour: h, minute: m));
+    final picked = await pickTime(context, TimeOfDay(hour: h, minute: m));
     if (picked != null) {
       setState(() => _t.sendTime = '${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}');
     }
