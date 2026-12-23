@@ -9,8 +9,6 @@ import type { UserRecord } from "@/lib/users";
 
 const GoogleIn = z.object({
   idToken: z.string().min(20).max(5000),
-  /** From the web panel's login: only existing accounts get in; none is ever created. */
-  panel: z.boolean().optional(),
 });
 
 /** The web client ID for the admin panel's "Sign in with Google" button (public, like any OAuth client ID). */
@@ -36,13 +34,14 @@ async function googlePhoto(url: string): Promise<Buffer | null> {
  * - a user has the same (verified) email → link Google to that account and log in;
  * - otherwise → create the account (name, email and photo from Google, a username from the email), with the free
  *   scans. The mobile number is still missing then, so the answer says so (needsPhone) and the app asks for it.
- * From the web panel (panel: true) only existing accounts get in; none is ever created.
+ * The admin panel has its own login (app/admin/api/login).
  */
 export const POST = route(async (req) => {
   if (!deps.sessionSecret) throw new HttpError(500, "SESSION_SECRET is not set on the server.");
   const parsed = GoogleIn.safeParse(await readJson(req));
   if (!parsed.success) throw new HttpError(400, "Google sign-in failed. Try again.");
-  if (!limits.login(`google:${clientIp(req)}`)) throw new HttpError(429, "Too many sign-in attempts. Wait 15 minutes and try again.");
+  if (!(await deps.security.take([{ key: `google:${clientIp(req)}`, limit: 30, minutes: 15 }])))
+    throw new HttpError(429, "Too many sign-in attempts. Wait 15 minutes and try again.");
 
   let g;
   try {
@@ -50,11 +49,6 @@ export const POST = route(async (req) => {
   } catch (e) {
     if (e instanceof GoogleAuthError) throw new HttpError(401, e.message);
     throw e;
-  }
-
-  if (parsed.data.panel) {
-    const found = (await deps.users.findByGoogle(g.sub)) ?? (await deps.users.findByEmail(g.email));
-    if (!found) throw new HttpError(403, `No NoKard account uses ${g.email}. Sign up in the NoKard app first.`);
   }
 
   let user: UserRecord | undefined = await deps.users.findByGoogle(g.sub);
@@ -92,8 +86,7 @@ export const POST = route(async (req) => {
 
   if (!user.admin) {
     await deps.stats.record(user.username, "login");
-    const from = parsed.data.panel ? { channel: "web" as const, appVersion: null } : clientOf(req);
-    await deps.activity.log(user, { kind: "action", name: created ? "signed_up" : "logged_in", detail: { method: "google" }, ...from });
+    await deps.activity.log(user, { kind: "action", name: created ? "signed_up" : "logged_in", detail: { method: "google" }, ...clientOf(req) });
   }
   return json(
     {

@@ -9,9 +9,9 @@
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>My network shows you to other NoKard users near you, and them to you, while it is on.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Card Scanner uses the camera to photograph cards.</string>
+	<string>NoKard uses the camera to photograph cards.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Card Scanner lets you pick a card photo from your gallery.</string>
+	<string>NoKard lets you pick a card photo from your gallery.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict><key>NSAllowsLocalNetworking</key><true/></dict>
 	<key>CADisableMinimumFrameDurationOnPhone</key>

@@ -24,12 +24,14 @@ export const SECRET_NAMES = [
   "whatsappToken",
   "whatsappPhoneId",
   "whatsappTemplate",
+  "turnstileSiteKey",
+  "turnstileSecretKey",
 ] as const;
 export type SecretName = (typeof SECRET_NAMES)[number];
 export type Secrets = Partial<Record<SecretName, string>>;
 
 /** Shown in full in the admin panel (not secret); the rest only as their last 4 characters. */
-const VISIBLE: SecretName[] = ["razorpayKeyId", "openaiModel", "azureEndpoint", "googleWebClientId", "whatsappPhoneId", "whatsappTemplate"];
+const VISIBLE: SecretName[] = ["razorpayKeyId", "openaiModel", "azureEndpoint", "googleWebClientId", "whatsappPhoneId", "whatsappTemplate", "turnstileSiteKey"];
 
 /** The OpenAI model when none is set in the admin panel. */
 export const DEFAULT_OPENAI_MODEL = "gpt-4.1-mini";
@@ -191,5 +193,7 @@ export function applySecrets(v: Secrets): boolean {
   config.whatsapp.token = v.whatsappToken ?? "";
   config.whatsapp.phoneId = v.whatsappPhoneId ?? "";
   config.whatsapp.template = v.whatsappTemplate || "credit_low_alert";
+  config.turnstile.siteKey = v.turnstileSiteKey ?? "";
+  config.turnstile.secretKey = v.turnstileSecretKey ?? "";
   return `${config.razorpay.keyId}|${config.razorpay.keySecret}` !== before;
 }

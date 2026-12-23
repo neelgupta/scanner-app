@@ -884,5 +884,6 @@ export function startEmailWorker(store: EmailStore, beforeRun: () => Promise<voi
   };
   worker.__nokardEmailKick = () => void run();
   worker.__nokardEmailWorker = setInterval(run, 30_000);
+  worker.__nokardEmailWorker.unref?.();
   void run();
 }

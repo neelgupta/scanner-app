@@ -1,4 +1,4 @@
-# NoKard (Card Scanner)
+# NoKard
 
 Photograph business cards with your phone. AI reads the details, the card is saved as a contact (on the NoKard server
 and in the user's **own** Google Sheet, with the photo in their **own** Google Drive), and the app helps you follow up:
@@ -104,7 +104,7 @@ flowchart LR
 scanner-app/
 ├── README.md                  ← this file
 ├── brand/                     logo (nokard-mark.svg)
-├── release/                   card-scanner.apk (the build served at /app.apk)
+├── release/                   nokard.apk (the build served at /app.apk)
 ├── release-server-url.txt     the production server address used by the release build
 │
 ├── mobile/                    Flutter app
@@ -119,7 +119,7 @@ scanner-app/
 │   │   ├── …                  (full list in §3.11)
 │   │   └── screens/           one file per screen/tab
 │   ├── android/ ios/          platform projects (Android is the shipped one)
-│   ├── build_release.sh       builds release/card-scanner.apk
+│   ├── build_release.sh       builds release/nokard.apk
 │   ├── dev.sh                 runs on a USB-connected phone with hot reload
 │   └── google-web-client-id.txt  Google Web OAuth client ID (not a secret)
 │
@@ -234,7 +234,18 @@ Security details (server side, [web/lib/http.ts](web/lib/http.ts) and [web/lib/s
 
 - The token is `base64url(payload).HMAC-SHA256` signed with `SESSION_SECRET`. Changing that secret logs everyone out.
 - A **password reset** invalidates every token issued before it. A removed user's token never works again.
-- Login is rate-limited to 10 tries / 15 min per username; sign-ups to 5 / hour per IP.
+- Only failed logins count against the limits: 5 per account from one address, 30 per address, 100 an hour per account
+  from all addresses (15 minutes unless said). Sign-ups: 5 / hour per IP.
+- The admin panel has its own login (`/admin/api/login`): an optional Cloudflare Turnstile bot check (Settings → API
+  keys), then a code from an authenticator app for admins and for any role that sees
+  other people's data or shared settings. Its session lasts 12 hours, and `/admin/api` accepts no
+  other, so the app's `/login` can't be used to get around these.
+- Admins get an email after 5 failed logins in 15 minutes; Settings → Security lists recent logins.
+- With `APP_ENV=development` in `web/.env` the authenticator step is skipped. Never set that on a public server.
+- Lost phone and backup codes: `npm run users -- reset-2fa <username>` on the server. Locked out by wrong Turnstile
+  keys: start the server with `TURNSTILE_DISABLED=1`.
+- The caller's address is the last `X-Forwarded-For` entry. With a second proxy in front, set `TRUSTED_IP_HEADER`
+  (Cloudflare: `cf-connecting-ip`).
 
 ---
 
@@ -788,12 +799,12 @@ Then open `http://localhost:8000/admin`, log in, and add the AI and Razorpay key
 **Card reader priority:** Azure (`AZURE_DOCINTEL_ENDPOINT` + `AZURE_DOCINTEL_KEY` + OpenAI key) → OpenAI alone →
 Gemini. Drafts and Ask Nitya use OpenAI (or Gemini when that's the reader).
 
-**On this computer** the server runs as a user service (`~/.config/systemd/user/card-scanner.service`, `next start -p 8000`):
+**On this computer** the server runs as a user service (`~/.config/systemd/user/nokard.service`, `next start -p 8000`):
 
 ```bash
-npm run build && systemctl --user restart card-scanner   # after code or .env changes
-systemctl --user status card-scanner                     # is it running?
-journalctl --user -u card-scanner -f                     # live log (scans, errors)
+npm run build && systemctl --user restart nokard   # after code or .env changes
+systemctl --user status nokard                     # is it running?
+journalctl --user -u nokard -f                     # live log (scans, errors)
 ```
 
 **Public address:** during development none is needed (the phone reaches the PC over USB or Wi-Fi). Production runs
@@ -815,7 +826,7 @@ Project `saas-workshop-493407`:
 
 1. **APIs & Services → Library:** enable **Google Sheets API**, **Google Drive API** (and **Gmail API** for template emails).
 2. **Google Auth Platform → Data access:** add `https://www.googleapis.com/auth/drive.file` (and `gmail.send`).
-3. **Clients → Create → Web application** ("Card Scanner web"): put its Client ID in
+3. **Clients → Create → Web application** ("NoKard web"): put its Client ID in
    `mobile/google-web-client-id.txt` and `GOOGLE_CLIENT_ID` in `web/.env`. Put the ID and its secret in admin
    **Settings → API keys** (needed for Gmail). Add `<PUBLIC_URL>/admin/api/mail-accounts/oauth/google/callback` to
    its Authorized redirect URIs (for admin mail accounts).
@@ -856,7 +867,7 @@ BACKEND_URL=https://scanner.sourcecube.io ./build_release.sh   # production buil
 BACKEND_URL=http://<this-pc-ip>:8000 ./build_release.sh        # test build against a local server
 ```
 
-This writes `release/card-scanner.apk` with the server address and Google client ID built in (no settings for users
+This writes `release/nokard.apk` with the server address and Google client ID built in (no settings for users
 to enter). The server offers it at `/app.apk`; roles with "Share the app" (and admins) get a share link for it in the app's account menu.
 
 Without `BACKEND_URL` the script uses `PUBLIC_URL` from `web/.env`, then the Cloud Run address.

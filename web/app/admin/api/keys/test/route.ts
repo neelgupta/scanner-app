@@ -4,7 +4,7 @@ import { HttpError, deps, json, readJson, requirePerm, route, syncApiKeys } from
 
 export const dynamic = "force-dynamic";
 
-const TestIn = z.object({ service: z.enum(["razorpay", "openai", "gemini", "azure", "google", "whatsapp"]) });
+const TestIn = z.object({ service: z.enum(["razorpay", "openai", "gemini", "azure", "google", "whatsapp", "turnstile"]) });
 
 /** Tries the saved key for one service with a harmless read (lists models / payments): ok, or the service's reason. */
 export const POST = route(async (req) => {
@@ -29,8 +29,23 @@ async function get(url: string, headers: Record<string, string>): Promise<{ stat
 const reason = (b: Record<string, any>, status: number) =>
   String(b.error?.message ?? b.error?.description ?? b.error?.innererror?.message ?? b.message ?? `error ${status}`);
 
-async function test(service: "razorpay" | "openai" | "gemini" | "azure" | "google" | "whatsapp"): Promise<Result> {
+async function test(service: "razorpay" | "openai" | "gemini" | "azure" | "google" | "whatsapp" | "turnstile"): Promise<Result> {
   if (service === "razorpay") return deps.payments.check();
+
+  if (service === "turnstile") {
+    const { siteKey, secretKey } = config.turnstile;
+    if (!siteKey || !secretKey) return { ok: false, message: "Add the site key and the secret key first." };
+    // A made-up answer: Cloudflare then says whether it knows the secret.
+    const res = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
+      method: "POST",
+      body: new URLSearchParams({ secret: secretKey, response: "test" }),
+      signal: AbortSignal.timeout(10_000),
+    }).then((r) => r.json() as Promise<{ "error-codes"?: string[] }>, () => null);
+    if (!res) return { ok: false, message: "Couldn't reach Cloudflare." };
+    return res["error-codes"]?.includes("invalid-input-secret")
+      ? { ok: false, message: "Cloudflare doesn't accept this secret key." }
+      : { ok: true, message: "The secret key works. Open /admin in a private window and check the box shows before you log out here." };
+  }
 
   if (service === "whatsapp") {
     const { token, phoneId } = config.whatsapp;

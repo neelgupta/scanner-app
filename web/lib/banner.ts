@@ -14,7 +14,7 @@ function lanAddresses(): string[] {
 
 export async function printBanner() {
   const port = Number(process.env.PORT ?? config.port);
-  console.log(`\nCard Scanner server (Next.js) running on port ${port}`);
+  console.log(`\nNoKard server (Next.js) running on port ${port}`);
   if (!config.sessionSecret) console.log("⚠  SESSION_SECRET is not set. Nobody can log in until you set it.");
   try {
     await syncApiKeys(true);

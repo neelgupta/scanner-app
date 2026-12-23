@@ -6,7 +6,7 @@ import { ActivityStore, type Channel } from "./activity";
 import { AiUsageStore, setAiUsageSink } from "./aiUsage";
 import { BillingStore } from "./billing";
 import { CardStore } from "./cards";
-import { config } from "./config";
+import { config, twoStepRequired } from "./config";
 import { type Db, postgresPool, withMigrations } from "./db";
 import { draftFollowUp } from "./draft";
 import { planSearch } from "./search";
@@ -28,10 +28,12 @@ import { PushStore } from "./push";
 import { ExtractionError, extractCard } from "./extract";
 import { type PaymentProvider, razorpay } from "./razorpay";
 import { SecretStore, applySecrets } from "./secrets";
+import { SecurityStore } from "./securityStore";
 import { ReportStore } from "./reports";
 import { readSessionInfo } from "./session";
 import { StatsStore } from "./stats";
 import { type Action, type ModuleKey, type Permissions, MODULES, RoleStore, can } from "./roles";
+import { needsTwoStep } from "./permissions";
 import { type UserRecord, UserStore } from "./users";
 
 /**
@@ -39,8 +41,8 @@ import { type UserRecord, UserStore } from "./users";
  * made fresh on each reload: kept with the pool, it would remember the old migrations list, and new code would query
  * columns that don't exist yet ("Something went wrong on the server") until a restart.
  */
-const g = globalThis as { __cardScannerPool?: Db };
-const db = withMigrations((g.__cardScannerPool ??= postgresPool(config.databaseUrl)));
+const g = globalThis as { __nokardPool?: Db };
+const db = withMigrations((g.__nokardPool ??= postgresPool(config.databaseUrl)));
 
 /** System email (admin panel → Email): mailboxes, templates, routing and logs. */
 const mailAccounts = new MailAccountStore(db);
@@ -62,6 +64,7 @@ export const deps = {
   cards: new CardStore(db),
   aiUsage: new AiUsageStore(db),
   secrets: new SecretStore(db),
+  security: new SecurityStore(db),
   email: new EmailStore(db),
   events: new EventStore(db),
   legal: new LegalStore(db),
@@ -97,11 +100,11 @@ let ownPayments = deps.payments;
  * Loads the API keys from the admin panel (Settings) into `config`, at most every 15 seconds per server
  * (right away after the admin saves them). Every route runs this first, so a change needs no restart.
  */
-const keysState = globalThis as { __cardScannerKeysAt?: number };
+const keysState = globalThis as { __nokardKeysAt?: number };
 export async function syncApiKeys(force = false): Promise<void> {
-  if (!force && Date.now() - (keysState.__cardScannerKeysAt ?? 0) < 15_000) return;
+  if (!force && Date.now() - (keysState.__nokardKeysAt ?? 0) < 15_000) return;
   const { values } = await deps.secrets.load();
-  keysState.__cardScannerKeysAt = Date.now();
+  keysState.__nokardKeysAt = Date.now();
   const razorpayChanged = applySecrets(values);
   if ((razorpayChanged || ownPayments.keyId !== config.razorpay.keyId) && deps.payments === ownPayments) {
     deps.payments = ownPayments = razorpay(config.razorpay.keyId, config.razorpay.keySecret);
@@ -159,6 +162,8 @@ const ROUTE_ACTIONS: { method: string; path: RegExp; name: string; fail?: string
 
 /** Who made each request (set by requireUser), for recording the action once the route has answered. */
 const requestUser = new WeakMap<Request, UserRecord>();
+/** Which kind of login each request came with (set by requireUser). */
+const requestSession = new WeakMap<Request, { panel: boolean; mfa: boolean }>();
 
 /** Where a request came from: the web panel says so (X-Client: web); the app sends X-Client: app/<version>. */
 export function clientOf(req: Request): { channel: Channel; appVersion: string | null } {
@@ -235,7 +240,6 @@ function rateLimiter(limit: () => number, windowMs: number) {
 
 export const limits = {
   scan: rateLimiter(() => deps.scansPerHour, 60 * 60 * 1000),
-  login: rateLimiter(() => 10, 15 * 60 * 1000), // per username: slows password guessing
   draft: rateLimiter(() => 120, 60 * 60 * 1000),
   search: rateLimiter(() => 200, 60 * 60 * 1000),
   ask: rateLimiter(() => 100, 60 * 60 * 1000), // Ask Nitya questions (each one searches the web)
@@ -252,7 +256,6 @@ export async function requireUser(req: Request): Promise<UserRecord> {
   const token = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
   const session = token && deps.sessionSecret ? readSessionInfo(token, deps.sessionSecret) : null;
   const user = session ? await deps.users.find(session.username) : undefined;
-  // A password reset signs out every login made before it.
   // A password reset signs out every login made before it; a login from before the account existed belongs to a
   // removed user who had the same username, so it never works for the new one.
   const stale =
@@ -262,11 +265,24 @@ export async function requireUser(req: Request): Promise<UserRecord> {
   if (!session || !user || stale) throw new HttpError(401, "Your login has expired or the account was removed. Please log in again.");
   if (!user.admin) await deps.stats.record(user.username, "seen");
   requestUser.set(req, user);
+  requestSession.set(req, session);
+  return user;
+}
+
+/**
+ * A user signed in through the admin panel's login (see lib/panelLogin.ts), with the second step if their role needs
+ * it (checked on every request, so a role given more access asks for it at once). Every /admin/api route needs this: the app's 30-day login isn't enough.
+ */
+export async function requirePanelUser(req: Request): Promise<UserRecord> {
+  const user = await requireUser(req);
+  const session = requestSession.get(req)!;
+  const missingCode = !session.mfa && twoStepRequired() && needsTwoStep(await deps.roles.permissionsFor(user));
+  if (!session.panel || missingCode) throw new HttpError(401, "Please log in to the admin panel again.");
   return user;
 }
 
 export async function requireAdmin(req: Request): Promise<UserRecord> {
-  const user = await requireUser(req);
+  const user = await requirePanelUser(req);
   if (!user.admin) throw new HttpError(403, "Only admins can do this.");
   return user;
 }
@@ -282,7 +298,7 @@ export async function requirePerm(
   /** Shared settings (e.g. email templates): a role that sees only its own data may not use them. */
   opts: { allUsers?: boolean } = {},
 ): Promise<{ me: UserRecord; perms: Permissions; only?: UserRecord }> {
-  const me = await requireUser(req);
+  const me = await requirePanelUser(req);
   const perms = await deps.roles.permissionsFor(me);
   const label = MODULES.find((m) => m.key === module)?.label ?? module;
   if (!can(perms, module, action)) throw new HttpError(403, `Your role doesn't allow this (${label}: ${action}). Ask an admin.`);
@@ -297,9 +313,15 @@ export function canManage(me: UserRecord, target: { admin?: boolean }): boolean 
   return !!me.admin || !target.admin;
 }
 
-/** The caller's address (behind Tailscale/Cloudflare it's in X-Forwarded-For). */
+/**
+ * The caller's address, for login and sign-up limits. A caller can write anything at the start of X-Forwarded-For;
+ * only the last entry is added by the proxy in front of this server (Cloud Run, a Cloudflare tunnel, Tailscale). With
+ * another proxy in front of that one, set TRUSTED_IP_HEADER (Cloudflare: cf-connecting-ip).
+ */
 export function clientIp(req: Request): string {
-  return (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || req.headers.get("x-real-ip") || "unknown";
+  const header = process.env.TRUSTED_IP_HEADER?.trim();
+  const trusted = header ? req.headers.get(header)?.trim() : "";
+  return trusted || (req.headers.get("x-forwarded-for") ?? "").split(",").at(-1)!.trim() || req.headers.get("x-real-ip") || "unknown";
 }
 
 /** This server's public address, for links that come back to it (payment return). */

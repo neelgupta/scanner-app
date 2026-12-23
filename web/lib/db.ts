@@ -631,6 +631,33 @@ export const MIGRATIONS: string[] = [
   `
   alter table ai_usage add column if not exists cached_tokens integer not null default 0;
   `,
+  // Login protection (lib/securityStore.ts): failed tries for the limits, the login log, and admins' two-step login
+  // (the authenticator secret encrypted, backup codes hashed).
+  `
+  create table if not exists login_attempts (
+    id bigserial primary key,
+    key text not null,
+    at timestamptz not null default now()
+  );
+  create index if not exists login_attempts_key on login_attempts (key, at);
+  create table if not exists login_events (
+    id bigserial primary key,
+    at timestamptz not null default now(),
+    username text not null,
+    ip text not null,
+    ok boolean not null,
+    reason text not null
+  );
+  create index if not exists login_events_user on login_events (username, at desc);
+  create table if not exists user_mfa (
+    user_id uuid primary key,
+    secret text not null,
+    enabled boolean not null default false,
+    backup_codes jsonb not null default '[]',
+    last_step bigint not null default 0,
+    created timestamptz not null default now()
+  );
+  `,
 ];
 
 /** Applies the migrations that haven't run yet. Safe if two servers start at once (advisory lock). */

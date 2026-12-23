@@ -85,6 +85,14 @@ export function cleanPermissions(input: unknown): Permissions {
   return out;
 }
 
+/**
+ * Whether the panel login asks for the authenticator code (FULL_ACCESS, so every admin, included): anyone whose role
+ * reaches other people's data or shared settings. A role that sees only the person's own doesn't need it.
+ */
+export function needsTwoStep(perms: Permissions): boolean {
+  return MODULES.some((m) => m.key !== "shareApp" && !!perms[m.key]?.view && (!m.scoped || perms[m.key]?.scope === "all"));
+}
+
 export function can(perms: Permissions, module: ModuleKey, action: Action = "view"): boolean {
   return !!perms[module]?.[action];
 }

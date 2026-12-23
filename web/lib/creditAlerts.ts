@@ -154,7 +154,7 @@ export class CreditAlertStore {
     const out: { channel: string; ok: boolean; message: string }[] = [];
     if (v.email) {
       const subject = `${test ? "[Test] " : ""}${v.label} credit is low: about ${money(v.balanceUsd)} left`;
-      const html = `<p>The ${v.label} account used by the card scanner is running low on credit.</p>
+      const html = `<p>The ${v.label} account used by NoKard is running low on credit.</p>
 <p><strong>Estimated balance: ${money(v.balanceUsd)}</strong> (alert limit ${money(v.limitUsd)}).</p>
 <p>Please add credit so card scanning keeps working.${test ? " This is a test message." : ""}</p>`;
       try {

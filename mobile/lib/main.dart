@@ -16,11 +16,11 @@ Future<void> main() async {
   await Activity.init();
   await _startCrashReports();
   final session = await Session.load();
-  runApp(CardScannerApp(session: session));
+  runApp(NokardApp(session: session));
 }
 
-class CardScannerApp extends StatelessWidget {
-  const CardScannerApp({super.key, this.session});
+class NokardApp extends StatelessWidget {
+  const NokardApp({super.key, this.session});
   final Session? session;
 
   @override

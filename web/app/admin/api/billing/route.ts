@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { statusOf } from "@/lib/billing";
 import { planView } from "@/lib/checkout";
-import { HttpError, deps, json, publicOrigin, readJson, requirePerm, requireUser, route } from "@/lib/http";
+import { HttpError, deps, json, publicOrigin, readJson, requirePanelUser, requirePerm, route } from "@/lib/http";
 import { can } from "@/lib/permissions";
 import { invoiceLink, sellerReady, stateOf } from "@/lib/invoice";
 
@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
  * it too (free scans, invoice details), so either page's View permission will do.
  */
 export const GET = route(async (req) => {
-  const me = await requireUser(req);
+  const me = await requirePanelUser(req);
   const perms = await deps.roles.permissionsFor(me);
   if (!can(perms, "plans") && !can(perms, "settings")) throw new HttpError(403, "Your role doesn't allow this (Plans: view). Ask an admin.");
   const [settings, accounts, users, allPayments, plans, invoice] = await Promise.all([

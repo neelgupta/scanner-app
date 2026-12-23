@@ -32,3 +32,6 @@ web/billing.json
 web/billing.json.tmp
 # Notes for AI coding tools, written by Next.js when the dev server starts
 web/AGENTS.md
+
+# Firebase config: never commit
+mobile/android/app/google-services.json

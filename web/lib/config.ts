@@ -4,6 +4,12 @@ import path from "node:path";
 /** The web/ folder: Next.js and the npm scripts both run from it. Resolved at runtime, not bundled. */
 const fromBackend = (p: string) => path.resolve(/* turbopackIgnore: true */ process.cwd(), p);
 
+/**
+ * Admins' second login step (the authenticator code) is skipped only with APP_ENV=development in web/.env. (Not
+ * NODE_ENV: Next.js sets that itself, from the command that starts the server.)
+ */
+export const twoStepRequired = () => process.env.APP_ENV?.trim().toLowerCase() !== "development";
+
 export const config = {
   port: Number(process.env.PORT ?? 8000),
   /** Secret used to sign login sessions. Changing it logs everyone out. */
@@ -62,8 +68,10 @@ export const config = {
   },
   /** WhatsApp Cloud API (Meta): sends the low-credit alerts (lib/creditAlerts.ts). Set in the admin panel. */
   whatsapp: { token: "", phoneId: "", template: "credit_low_alert" },
+  /** Cloudflare Turnstile: the bot check on the admin panel's login (lib/loginGuard.ts). Set in the admin panel. */
+  turnstile: { siteKey: "", secretKey: "" },
   /** The Android app, offered for download at /app.apk (no login needed). */
-  apkPath: fromBackend(process.env.APK_PATH ?? "../release/card-scanner.apk"),
+  apkPath: fromBackend(process.env.APK_PATH ?? "../release/nokard.apk"),
   /**
    * The link staff share (on WhatsApp, from the app) so people can download the latest app. Empty: this server's
    * /app.apk (PUBLIC_URL, or the address the app reached it at, which is localhost while developing).

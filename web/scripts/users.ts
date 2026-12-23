@@ -4,10 +4,12 @@
  *   npm run users -- add <username> [--name "Full Name"] [--password "secret"]   create (password generated unless given)
  *   npm run users -- reset-password <username> [--password "secret"]   new password (generated unless given)
  *   npm run users -- remove <username>                      locks them out immediately
+ *   npm run users -- reset-2fa <username>                   lost phone: the next admin panel login sets two-step login up again
  *   npm run users -- list
  */
 import { config } from "../lib/config";
 import { postgres } from "../lib/db";
+import { SecurityStore } from "../lib/securityStore";
 import { UserStore } from "../lib/users";
 
 const db = postgres(config.databaseUrl);
@@ -45,6 +47,14 @@ try {
       console.log(`✓ Removed ${username.toLowerCase()}.`);
       break;
     }
+    case "reset-2fa": {
+      if (!username) throw new Error("Usage: npm run users -- reset-2fa <username>");
+      const user = await store.find(username);
+      if (!user) throw new Error(`No user "${username}".`);
+      await new SecurityStore(db).resetMfa(user.id);
+      console.log(`✓ Two-step login reset for ${user.username}. Log in to /admin now to set it up again.`);
+      break;
+    }
     case "list": {
       const users = await store.list();
       if (!users.length) console.log("No users yet. Add one with: npm run users -- add <username>");
@@ -54,7 +64,7 @@ try {
     }
     default:
       console.log(
-        'Commands: add <username> [--name "Full Name"] [--password "secret"] | reset-password <username> [--password "secret"] | remove <username> | list',
+        'Commands: add <username> [--name "Full Name"] [--password "secret"] | reset-password <username> [--password "secret"] | remove <username> | reset-2fa <username> | list',
       );
       process.exitCode = cmd ? 1 : 0;
   }

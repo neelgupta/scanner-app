@@ -9,6 +9,7 @@ import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { ApiKeysCard } from "./ApiKeysCard";
 import { CreditAlertsCard } from "./CreditAlertsCard";
 import { RemindersCard } from "./RemindersCard";
+import { SecurityCard } from "./SecurityCard";
 import { type InvoiceSettings, Expired, api, useAdmin, can } from "./client";
 import { Dialog, type DialogSpec } from "./Dialog";
 
@@ -20,6 +21,7 @@ const SECTIONS = [
   { id: "credit-alerts", label: "Low-credit alerts" },
   { id: "free-scans", label: "Free scans" },
   { id: "invoices", label: "GST invoices" },
+  { id: "security", label: "Security" },
 ];
 
 export default function SettingsView() {
@@ -78,7 +80,7 @@ export default function SettingsView() {
         </div>
       </div>
       <nav className="chips" aria-label="Settings sections">
-        {SECTIONS.map((s) => (
+        {SECTIONS.filter((s) => me.admin || s.id !== "security").map((s) => (
           <a key={s.id} className="chip" href={`#${s.id}`}>
             {s.label}
           </a>
@@ -148,6 +150,11 @@ export default function SettingsView() {
             )}
           </div>
         </>
+      )}
+      {me.admin && (
+        <div id="security" className="settings-section">
+          <SecurityCard onExpired={onExpired} />
+        </div>
       )}
       {dialog && <Dialog spec={dialog} onClose={() => setDialog(null)} />}
     </section>

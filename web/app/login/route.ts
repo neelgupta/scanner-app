@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { HttpError, appLinkFor, clientOf, deps, json, limits, publicOrigin, readJson, route } from "@/lib/http";
+import { HttpError, appLinkFor, clientOf, deps, json, publicOrigin, readJson, route } from "@/lib/http";
+import { checkPassword } from "@/lib/loginGuard";
 import { avatarUrl } from "@/lib/profile";
 import { createSession } from "@/lib/session";
 
@@ -11,10 +12,7 @@ export const POST = route(async (req) => {
   const parsed = LoginIn.safeParse(await readJson(req));
   if (!parsed.success) throw new HttpError(400, "Enter a username and password.");
   const { username, password } = parsed.data;
-  if (!limits.login(username.trim().toLowerCase()))
-    throw new HttpError(429, "Too many login attempts. Wait 15 minutes and try again.");
-  const user = await deps.users.verify(username, password);
-  if (!user) throw new HttpError(401, "Wrong username, email or password.");
+  const user = await checkPassword(req, username, password);
   const photo = await deps.users.photo(user.username);
   if (!user.admin) {
     await deps.stats.record(user.username, "login");
