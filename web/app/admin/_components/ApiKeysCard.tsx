@@ -21,8 +21,10 @@ type Name =
   | "googleClientSecret"
   | "whatsappToken"
   | "whatsappPhoneId"
-  | "whatsappTemplate";
-type Service = "razorpay" | "openai" | "gemini" | "azure" | "google" | "whatsapp";
+  | "whatsappTemplate"
+  | "turnstileSiteKey"
+  | "turnstileSecretKey";
+type Service = "razorpay" | "openai" | "gemini" | "azure" | "google" | "whatsapp" | "turnstile";
 type View = {
   keys: Record<Name, { set: boolean; shown: string | null }>;
   updatedAt: string | null;
@@ -107,6 +109,16 @@ const WHATSAPP_GROUP: Group = {
   ],
 };
 GROUPS.push(WHATSAPP_GROUP);
+GROUPS.push({
+  service: "turnstile",
+  title: "Cloudflare Turnstile · bot check on the admin login",
+  help:
+    "dash.cloudflare.com → Turnstile → Add widget (free). Add this panel's domain as a hostname and choose Managed. Both keys are needed; with them saved, the login asks for the check. If it ever locks you out, start the server with TURNSTILE_DISABLED=1.",
+  fields: [
+    { name: "turnstileSiteKey", label: "Site key", secret: false, placeholder: "0x4AAA…" },
+    { name: "turnstileSecretKey", label: "Secret key", secret: true, placeholder: "0x4AAA…" },
+  ],
+});
 
 const READER: Record<View["reader"], string> = {
   azure: "Azure Document Intelligence + OpenAI",
@@ -164,6 +176,8 @@ export function ApiKeysCard({ onExpired }: { onExpired: (m: string) => void }) {
       message:
         g.service === "razorpay"
           ? "Users won't be able to buy plans in the app until new keys are added. Admins can still give plans."
+          : g.service === "turnstile"
+            ? "The admin login will no longer check for bots."
           : g.service === "whatsapp"
             ? "Low-credit alerts will go out by email only until it's added again."
             : g.service === "google"

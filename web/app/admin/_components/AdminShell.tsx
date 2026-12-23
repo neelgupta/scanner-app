@@ -21,6 +21,9 @@ import {
 import type { ModuleKey } from "@/lib/permissions";
 import { AdminCtx, Expired, type Me, api, can, readToken, saveToken, useAdmin, seesAll } from "./client";
 import mark from "./nokard-mark.svg";
+import { AuthLayout } from "./AuthLayout";
+import { BackupCodes } from "./BackupCodes";
+import { OtpInput } from "./OtpInput";
 
 /** Outline icons (24×24, drawn with a 1.8 px line). */
 const ICONS = {
@@ -274,16 +277,9 @@ export default function AdminShell({ children }: { children: ReactNode }) {
 
   if (!me) {
     return (
-      <>
-        <header className="bar">
-          <div className="brand">
-            <span className="logo"><img src={mark.src} alt="" width={22} height={22} /></span> NoKard
-          </div>
-        </header>
-        <main>
-          <Login error={loginError} onLogin={setMe} onError={setLoginError} />
-        </main>
-      </>
+      <AuthLayout>
+        <Login error={loginError} onLogin={setMe} onError={setLoginError} />
+      </AuthLayout>
     );
   }
 
@@ -374,11 +370,217 @@ const EYE_ICONS = {
 };
 
 
+const TURNSTILE_SRC = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+
+type Turnstile = {
+  render(el: HTMLElement, o: Record<string, unknown>): string;
+  reset(id: string): void;
+  remove(id: string): void;
+};
+declare global {
+  interface Window {
+    turnstile?: Turnstile;
+  }
+}
+
+/** Loads Cloudflare's bot-check script once. */
+function loadTurnstile(): Promise<Turnstile> {
+  return new Promise((resolve, reject) => {
+    const failed = () => reject(new Error("The security check didn't load. Check the connection and reload."));
+    const ready = () => (window.turnstile ? resolve(window.turnstile) : failed());
+    if (window.turnstile) return ready();
+    let el = document.querySelector<HTMLScriptElement>(`script[src="${TURNSTILE_SRC}"]`);
+    if (!el) {
+      el = document.createElement("script");
+      el.src = TURNSTILE_SRC;
+      el.async = true;
+      document.head.appendChild(el);
+    }
+    el.addEventListener("load", ready, { once: true });
+    el.addEventListener("error", failed, { once: true });
+  });
+}
+
+/** The panel login's answer: signed in, or (admins) the second step still to do. */
+type LoginAnswer = { token: string; backupCodes?: string[] } | SecondStep;
+type SecondStep = { step: "code" | "setup"; ticket: string; qr?: string; secret?: string };
+
 /**
- * The login: username or email + password (with show/hide), or "Continue with Google", the same choices as the app.
- * Admins see everyone's data; everyone else only their own.
+ * The login: username or email + password, or "Continue with Google". Admins and staff then enter a code from an authenticator
+ * app (setting it up the first time). Admins see everyone's data; everyone else only their own.
  */
 function Login({ error, onLogin, onError }: { error: string | null; onLogin: (m: Me) => void; onError: (e: string | null) => void }) {
+  const [second, setSecond] = useState<SecondStep | null>(null);
+  const [saved, setSaved] = useState<{ token: string; codes: string[] } | null>(null);
+
+  // The login answer has no permissions: ask /me for the role and what it allows.
+  const finish = useCallback(
+    async (token: string) => {
+      saveToken(token);
+      onError(null);
+      onLogin(await api<Me>("GET", "/me"));
+    },
+    [onError, onLogin],
+  );
+
+  const answered = useCallback(
+    async (r: LoginAnswer) => {
+      onError(null);
+      if ("step" in r) return setSecond(r);
+      if (r.backupCodes) return setSaved({ token: r.token, codes: r.backupCodes });
+      await finish(r.token);
+    },
+    [finish, onError],
+  );
+
+  if (saved)
+    return (
+      <section>
+        <h1>Two-step login is on</h1>
+        <BackupCodes codes={saved.codes} onDone={() => finish(saved.token).catch((e) => onError((e as Error).message))} />
+        {error && <p className="auth-error" role="alert">{error}</p>}
+      </section>
+    );
+  if (second)
+    return (
+      <CodeStep
+        second={second}
+        error={error}
+        onError={onError}
+        onAnswer={answered}
+        onBack={() => {
+          onError(null);
+          setSecond(null);
+        }}
+      />
+    );
+  return <PasswordStep error={error} onError={onError} onAnswer={answered} />;
+}
+
+function CodeStep({
+  second,
+  error,
+  onError,
+  onAnswer,
+  onBack,
+}: {
+  second: SecondStep;
+  error: string | null;
+  onError: (e: string | null) => void;
+  onAnswer: (r: LoginAnswer) => Promise<void>;
+  onBack: () => void;
+}) {
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [backup, setBackup] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const setup = second.step === "setup";
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (code.trim().length < 6) return onError("Enter the 6-digit code.");
+    setBusy(true);
+    onError(null);
+    try {
+      await onAnswer(await api<LoginAnswer>("POST", "/admin/api/login/verify", { ticket: second.ticket, code: code.trim() }));
+    } catch (err) {
+      onError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const codeForm = (
+    <form onSubmit={submit} noValidate>
+      {backup ? (
+        <label>
+          Backup code
+          <input name="code" autoCapitalize="none" spellCheck={false} autoFocus maxLength={30} placeholder="xxxx-xxxx-xx" value={code} onChange={(e) => setCode(e.target.value)} />
+        </label>
+      ) : (
+        <label>
+          <span className="sr-only">6-digit code</span>
+          <OtpInput value={code} onChange={setCode} />
+        </label>
+      )}
+      {error && <p className="auth-error" role="alert">{error}</p>}
+      <button className="primary login-submit" type="submit" disabled={busy}>
+        {busy ? "Checking…" : setup ? "Turn on and log in" : "Verify and log in"}
+      </button>
+    </form>
+  );
+
+  return (
+    <section>
+      <span className="auth-step">Step 2 of 2</span>
+      {setup ? (
+        <>
+          <h1>Set up two-step login</h1>
+          <p className="muted">Your account needs a code from your phone as well as the password. You set this up once.</p>
+          <ol className="setup-steps">
+            <li>
+              <h2>Get an authenticator app</h2>
+              <p className="muted">Google Authenticator, Microsoft Authenticator or Authy.</p>
+            </li>
+            <li>
+              <h2>Scan this QR code with it</h2>
+              <img className="totp-qr" src={second.qr} alt="QR code for your authenticator app" width={196} height={196} />
+              <details className="totp-manual">
+                <summary>Can&apos;t scan it? Enter a key instead</summary>
+                <code>{second.secret?.match(/.{1,4}/g)?.join(" ")}</code>
+                <button
+                  type="button"
+                  onClick={() => navigator.clipboard?.writeText(second.secret ?? "").then(() => setCopied(true), () => {})}
+                >
+                  {copied ? "Copied" : "Copy key"}
+                </button>
+              </details>
+            </li>
+            <li>
+              <h2>Enter the 6-digit code it shows</h2>
+              {codeForm}
+            </li>
+          </ol>
+        </>
+      ) : (
+        <>
+          <h1>Enter your code</h1>
+          <p className="muted">{backup ? "Type one of the backup codes you saved." : "Open your authenticator app and type the 6 digits it shows for NoKard."}</p>
+          {codeForm}
+        </>
+      )}
+      <div className="auth-links">
+        <button type="button" className="link" onClick={onBack}>
+          ← Back to login
+        </button>
+        {!setup && (
+          <button
+            type="button"
+            className="link"
+            onClick={() => {
+              setBackup((v) => !v);
+              setCode("");
+              onError(null);
+            }}
+          >
+            {backup ? "Use the app's code" : "Use a backup code"}
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/** The first step: username or email and password, or Google. */
+function PasswordStep({
+  error,
+  onError,
+  onAnswer,
+}: {
+  error: string | null;
+  onError: (e: string | null) => void;
+  onAnswer: (r: LoginAnswer) => Promise<void>;
+}) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -386,15 +588,40 @@ function Login({ error, onLogin, onError }: { error: string | null; onLogin: (m:
   const [google, setGoogle] = useState<"loading" | "ready" | "busy" | "off">("loading");
   const googleBox = useRef<HTMLDivElement>(null);
 
-  // The login answer has no permissions: ask /me for the role and what it allows.
-  const finish = useCallback(
-    async (r: { token: string }) => {
-      saveToken(r.token);
-      onError(null);
-      onLogin(await api<Me>("GET", "/me"));
-    },
-    [onError, onLogin],
-  );
+  const captchaBox = useRef<HTMLDivElement>(null);
+  /** The bot check, when it's set up: its key, and the answer to send with the password (each is good for one try). */
+  const [siteKey, setSiteKey] = useState<string | null>(null);
+  const [captcha, setCaptcha] = useState("");
+  const widget = useRef<string | null>(null);
+
+  useEffect(() => {
+    api<{ turnstileSiteKey: string | null }>("GET", "/admin/api/login").then(
+      (r) => setSiteKey(r.turnstileSiteKey),
+      (e) => onError((e as Error).message),
+    );
+  }, [onError]);
+
+  useEffect(() => {
+    if (!siteKey) return;
+    let gone = false;
+    loadTurnstile().then(
+      (t) => {
+        if (gone || !captchaBox.current) return;
+        widget.current = t.render(captchaBox.current, {
+          sitekey: siteKey,
+          callback: (token: string) => setCaptcha(token),
+          "expired-callback": () => setCaptcha(""),
+          "error-callback": () => setCaptcha(""),
+        });
+      },
+      (e) => onError((e as Error).message),
+    );
+    return () => {
+      gone = true;
+      if (widget.current) window.turnstile?.remove(widget.current);
+      widget.current = null;
+    };
+  }, [siteKey, onError]);
 
   // Google's button: shown only when the server has a Google web client ID.
   useEffect(() => {
@@ -414,7 +641,7 @@ function Login({ error, onLogin, onError }: { error: string | null; onLogin: (m:
             setGoogle("busy");
             onError(null);
             try {
-              await finish(await api<{ token: string }>("POST", "/auth/google", { idToken: credential, panel: true }));
+              await onAnswer(await api<LoginAnswer>("POST", "/admin/api/login", { idToken: credential }));
             } catch (err) {
               onError((err as Error).message);
             } finally {
@@ -432,27 +659,30 @@ function Login({ error, onLogin, onError }: { error: string | null; onLogin: (m:
     return () => {
       gone = true;
     };
-  }, [finish, onError]);
+  }, [onAnswer, onError]);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!username.trim() || !password) return onError("Enter your username (or email) and password.");
+    if (siteKey && !captcha) return onError("Wait for the security check to finish, then try again.");
     setBusy(true);
     onError(null);
     try {
-      const r = await api<{ token: string }>("POST", "/login", { username, password });
+      const r = await api<LoginAnswer>("POST", "/admin/api/login", { username, password, captcha: captcha || undefined });
       setPassword("");
-      await finish(r);
+      await onAnswer(r);
     } catch (err) {
       onError((err as Error).message);
+      setCaptcha("");
+      if (widget.current) window.turnstile?.reset(widget.current);
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <section className="card narrow">
-      <h1>Log in</h1>
+    <section>
+      <h1>Welcome back</h1>
       <p className="muted">Log in with your NoKard account.</p>
       <form onSubmit={submit} autoComplete="on" noValidate>
         <label>
@@ -463,6 +693,7 @@ function Login({ error, onLogin, onError }: { error: string | null; onLogin: (m:
             autoCapitalize="none"
             spellCheck={false}
             autoFocus
+            placeholder="you@company.com"
             value={username}
             onChange={(e) => setUsername(e.target.value)}
           />
@@ -474,6 +705,7 @@ function Login({ error, onLogin, onError }: { error: string | null; onLogin: (m:
               name="password"
               type={showPassword ? "text" : "password"}
               autoComplete="current-password"
+              placeholder="Your password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
             />
@@ -490,7 +722,8 @@ function Login({ error, onLogin, onError }: { error: string | null; onLogin: (m:
             </button>
           </span>
         </label>
-        {error && <p className="error">{error}</p>}
+        {siteKey && <div ref={captchaBox} className="captcha" />}
+        {error && <p className="auth-error" role="alert">{error}</p>}
         <button className="primary login-submit" type="submit" disabled={busy || google === "busy"}>
           {busy ? "Logging in…" : "Log in"}
         </button>

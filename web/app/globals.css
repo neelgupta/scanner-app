@@ -1067,3 +1067,56 @@ table.perm-table select{padding:5px 28px 5px 8px;font-size:13px;background-posit
 .act-tl-list .act-day:first-child .act-day-label{margin-top:2px}
 @media (max-width:1100px){.act-cols{grid-template-columns:1fr}.act-aside{position:static}.act-stats{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media (max-width:640px){.act-hero{grid-template-columns:1fr}.act-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Admin login: the split screen, two-step code, backup codes, and the login log (Settings → Security). */
+.auth{display:grid;grid-template-columns:minmax(320px,5fr) 7fr;min-height:100vh;background:#fff}
+.auth-brand{display:flex;flex-direction:column;justify-content:space-between;gap:32px;padding:40px 48px;color:#fff;
+  background:radial-gradient(circle at 15% 110%,rgba(52,89,230,.75),transparent 55%),radial-gradient(circle at 100% 0,rgba(52,89,230,.3),transparent 45%),var(--navy)}
+.auth-brand .brand{font-size:19px}
+.auth-brand .logo{width:40px;height:40px;border-radius:11px}
+.auth-pitch{max-width:400px}
+.auth-headline{font-size:30px;font-weight:600;line-height:1.25;letter-spacing:-.02em;margin:0 0 32px}
+.auth-pitch ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:20px}
+.auth-pitch li{display:flex;gap:14px;color:#c5cde0}
+.auth-pitch li svg{flex:none;box-sizing:content-box;padding:9px;border-radius:10px;background:rgba(255,255,255,.1);color:#fff}
+.auth-pitch li strong{display:block;color:#fff;font-weight:600}
+.auth-foot{margin:0;font-size:13px;color:#98a2b3}
+.auth-main{display:grid;place-items:center;margin:0;padding:40px 24px}
+.auth-box{width:100%;max-width:380px}
+.auth-box h1{font-size:26px;margin-bottom:6px}
+.auth-box>section>.muted{margin-bottom:24px}
+.auth-box label{margin-bottom:16px}
+.auth-box input:not([type=checkbox]){padding:11px 13px}
+.auth-box .pw-field input{padding-right:42px}
+.auth-box .login-submit{padding:11px 16px;margin-top:4px}
+.auth-step{display:inline-block;margin-bottom:12px;padding:3px 10px;border-radius:99px;background:var(--blue-soft);color:var(--blue);font-size:12px;font-weight:600}
+.auth-error{margin:0 0 14px;padding:10px 12px;border:1px solid #fecdca;border-radius:8px;background:#fef3f2;color:#b42318;font-size:13px;font-weight:500}
+.auth-links{display:flex;justify-content:space-between;gap:12px;margin-top:14px}
+.auth-links .link{padding:6px 0}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.captcha{min-height:65px;margin:4px 0 12px}
+.otp{position:relative;display:grid;grid-template-columns:repeat(6,1fr);gap:8px}
+.auth-box .otp input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:text}
+.otp-cell{display:grid;place-items:center;height:54px;border:1px solid #d0d5dd;border-radius:10px;box-shadow:var(--shadow);font-size:22px;font-weight:600;color:var(--text)}
+.otp:focus-within .otp-cell.next{border-color:var(--blue);box-shadow:var(--ring)}
+.setup-steps{list-style:none;counter-reset:step;margin:0;padding:0}
+.setup-steps>li{counter-increment:step;position:relative;padding:0 0 20px 40px}
+.setup-steps>li::before{content:counter(step);position:absolute;left:0;top:0;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:var(--navy);color:#fff;font-size:13px;font-weight:600}
+.setup-steps>li:not(:last-child)::after{content:"";position:absolute;left:12.5px;top:32px;bottom:6px;width:1px;background:var(--border)}
+.setup-steps h2{font-size:14px;margin:3px 0 4px}
+.setup-steps .muted{margin:0}
+.setup-steps label{margin:10px 0 14px}
+.totp-qr{display:block;margin:10px 0;padding:10px;box-sizing:content-box;border:1px solid var(--border);border-radius:12px;background:#fff}
+.totp-manual summary{cursor:pointer;color:var(--blue);font-weight:600;font-size:13px}
+.totp-manual code{display:block;margin:10px 0;font-size:13px;word-spacing:4px;line-height:1.8;background:var(--bg)}
+.backup-codes{list-style:none;margin:0 0 12px;padding:14px;display:grid;grid-template-columns:repeat(2,1fr);gap:8px;text-align:center;background:var(--bg);border:1px solid var(--border);border-radius:12px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:15px;font-weight:600;user-select:all}
+.backup-actions{display:flex;gap:10px;margin-bottom:12px}
+.backup-actions button{flex:1}
+@media (max-width:820px){
+  .auth{grid-template-columns:1fr;grid-template-rows:auto 1fr}
+  .auth-brand{padding:16px 20px}
+  .auth-pitch,.auth-foot{display:none}
+  .auth-main{place-items:start center;padding:28px 20px 40px}
+}
+input.code-input{max-width:180px}
+.login-log{max-height:320px;overflow:auto}

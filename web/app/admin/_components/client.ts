@@ -105,7 +105,7 @@ export const can = (me: Me, module: ModuleKey, action: Action = "view") => me.ad
 /** Whether they see everyone's data on this page (else only their own). */
 export const seesAll = (me: Me, module: "dashboard" | "cards" | "ai" | "reports" | "email") => me.admin || me.permissions[module]?.scope === "all";
 
-const TOKEN_KEY = "nocard.admin.token";
+const TOKEN_KEY = "nokard.admin.session";
 
 export function readToken(): string | null {
   try {
@@ -133,7 +133,7 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
   try {
     data = await res.json();
   } catch {}
-  if (res.status === 401 && path !== "/login" && path !== "/auth/google") throw new Expired("Your login has expired. Please log in again.");
+  if (res.status === 401 && path !== "/admin/api/login") throw new Expired("Your login has expired. Please log in again.");
   if (!res.ok) throw new Error(data.detail || `Something went wrong (${res.status}).`);
   return data as T;
 }

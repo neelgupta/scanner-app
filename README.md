@@ -234,7 +234,18 @@ Security details (server side, [web/lib/http.ts](web/lib/http.ts) and [web/lib/s
 
 - The token is `base64url(payload).HMAC-SHA256` signed with `SESSION_SECRET`. Changing that secret logs everyone out.
 - A **password reset** invalidates every token issued before it. A removed user's token never works again.
-- Login is rate-limited to 10 tries / 15 min per username; sign-ups to 5 / hour per IP.
+- Only failed logins count against the limits: 5 per account from one address, 30 per address, 100 an hour per account
+  from all addresses (15 minutes unless said). Sign-ups: 5 / hour per IP.
+- The admin panel has its own login (`/admin/api/login`): an optional Cloudflare Turnstile bot check (Settings → API
+  keys), then a code from an authenticator app for admins and for any role that sees
+  other people's data or shared settings. Its session lasts 12 hours, and `/admin/api` accepts no
+  other, so the app's `/login` can't be used to get around these.
+- Admins get an email after 5 failed logins in 15 minutes; Settings → Security lists recent logins.
+- With `APP_ENV=development` in `web/.env` the authenticator step is skipped. Never set that on a public server.
+- Lost phone and backup codes: `npm run users -- reset-2fa <username>` on the server. Locked out by wrong Turnstile
+  keys: start the server with `TURNSTILE_DISABLED=1`.
+- The caller's address is the last `X-Forwarded-For` entry. With a second proxy in front, set `TRUSTED_IP_HEADER`
+  (Cloudflare: `cf-connecting-ip`).
 
 ---
 
