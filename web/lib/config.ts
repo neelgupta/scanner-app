@@ -63,7 +63,7 @@ export const config = {
   /** WhatsApp Cloud API (Meta): sends the low-credit alerts (lib/creditAlerts.ts). Set in the admin panel. */
   whatsapp: { token: "", phoneId: "", template: "credit_low_alert" },
   /** The Android app, offered for download at /app.apk (no login needed). */
-  apkPath: fromBackend(process.env.APK_PATH ?? "../release/card-scanner.apk"),
+  apkPath: fromBackend(process.env.APK_PATH ?? "../release/nokard.apk"),
   /**
    * The link staff share (on WhatsApp, from the app) so people can download the latest app. Empty: this server's
    * /app.apk (PUBLIC_URL, or the address the app reached it at, which is localhost while developing).

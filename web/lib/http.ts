@@ -39,8 +39,8 @@ import { type UserRecord, UserStore } from "./users";
  * made fresh on each reload: kept with the pool, it would remember the old migrations list, and new code would query
  * columns that don't exist yet ("Something went wrong on the server") until a restart.
  */
-const g = globalThis as { __cardScannerPool?: Db };
-const db = withMigrations((g.__cardScannerPool ??= postgresPool(config.databaseUrl)));
+const g = globalThis as { __nokardPool?: Db };
+const db = withMigrations((g.__nokardPool ??= postgresPool(config.databaseUrl)));
 
 /** System email (admin panel → Email): mailboxes, templates, routing and logs. */
 const mailAccounts = new MailAccountStore(db);
@@ -97,11 +97,11 @@ let ownPayments = deps.payments;
  * Loads the API keys from the admin panel (Settings) into `config`, at most every 15 seconds per server
  * (right away after the admin saves them). Every route runs this first, so a change needs no restart.
  */
-const keysState = globalThis as { __cardScannerKeysAt?: number };
+const keysState = globalThis as { __nokardKeysAt?: number };
 export async function syncApiKeys(force = false): Promise<void> {
-  if (!force && Date.now() - (keysState.__cardScannerKeysAt ?? 0) < 15_000) return;
+  if (!force && Date.now() - (keysState.__nokardKeysAt ?? 0) < 15_000) return;
   const { values } = await deps.secrets.load();
-  keysState.__cardScannerKeysAt = Date.now();
+  keysState.__nokardKeysAt = Date.now();
   const razorpayChanged = applySecrets(values);
   if ((razorpayChanged || ownPayments.keyId !== config.razorpay.keyId) && deps.payments === ownPayments) {
     deps.payments = ownPayments = razorpay(config.razorpay.keyId, config.razorpay.keySecret);

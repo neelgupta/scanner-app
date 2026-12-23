@@ -617,5 +617,6 @@ export function ensureMailWorker(mail: MailService, beforeRun: () => Promise<voi
     }
   };
   worker.__nokardMailWorker = setInterval(run, 60_000);
-  setTimeout(run, 5_000);
+  worker.__nokardMailWorker.unref?.();
+  setTimeout(run, 5_000).unref?.();
 }

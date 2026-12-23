@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploys the Card Scanner server (web/, Next.js) to Google Cloud Run with a permanent https address.
+# Deploys the NoKard server (web/, Next.js) to Google Cloud Run with a permanent https address.
 #
 # One-time, before the first run:
 #   1. Attach a billing account to the Google Cloud project (Cloud Run's free tier covers this app's use).
@@ -14,7 +14,7 @@ cd "$(dirname "$0")"
 GCLOUD="${GCLOUD:-$(command -v gcloud || echo "$HOME/development/google-cloud-sdk/bin/gcloud")}"
 PROJECT="${PROJECT:-saas-workshop-493407}"
 REGION="${REGION:-asia-south1}"   # Mumbai
-SERVICE="${SERVICE:-card-scanner}"
+SERVICE="${SERVICE:-nokard}"
 
 die() { echo "✗ $*" >&2; exit 1; }
 
@@ -60,12 +60,12 @@ put_secret() { # name, file-or-dash
 
 echo "→ Storing keys and the user list in Secret Manager…"
 if [[ -n "$USE_AZURE" ]]; then
-  printf '%s' "$AZ_DI_KEY" | put_secret card-scanner-azure-docintel-key -
-  printf '%s' "$AZ_AI_KEY" | put_secret card-scanner-azure-openai-key -
+  printf '%s' "$AZ_DI_KEY" | put_secret nokard-azure-docintel-key -
+  printf '%s' "$AZ_AI_KEY" | put_secret nokard-azure-openai-key -
 fi
-[[ -n "$GEMINI_API_KEY" ]] && printf '%s' "$GEMINI_API_KEY" | put_secret card-scanner-gemini-key -
-printf '%s' "$SESSION_SECRET" | put_secret card-scanner-session-secret -
-put_secret card-scanner-users users.json
+[[ -n "$GEMINI_API_KEY" ]] && printf '%s' "$GEMINI_API_KEY" | put_secret nokard-gemini-key -
+printf '%s' "$SESSION_SECRET" | put_secret nokard-session-secret -
+put_secret nokard-users users.json
 
 # Newer projects build `--source` deploys with the default compute service account.
 "$GCLOUD" projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$RUNTIME_SA" \
@@ -77,13 +77,13 @@ for v in AZURE_DOCINTEL_MODEL AZURE_DOCINTEL_API_VERSION AZURE_OPENAI_API_VERSIO
   val="$(env_value $v)"; [[ -n "$val" ]] && ENV_VARS+=",$v=$val"
 done
 
-SECRETS="SESSION_SECRET=card-scanner-session-secret:latest,/secrets/users/users.json=card-scanner-users:latest"
+SECRETS="SESSION_SECRET=nokard-session-secret:latest,/secrets/users/users.json=nokard-users:latest"
 if [[ -n "$USE_AZURE" ]]; then
   ENV_VARS+=",AZURE_DOCINTEL_ENDPOINT=$AZ_DI_ENDPOINT,AZURE_OPENAI_ENDPOINT=$AZ_AI_ENDPOINT,AZURE_OPENAI_DEPLOYMENT=$AZ_AI_DEPLOYMENT"
-  SECRETS+=",AZURE_DOCINTEL_KEY=card-scanner-azure-docintel-key:latest,AZURE_OPENAI_KEY=card-scanner-azure-openai-key:latest"
+  SECRETS+=",AZURE_DOCINTEL_KEY=nokard-azure-docintel-key:latest,AZURE_OPENAI_KEY=nokard-azure-openai-key:latest"
 fi
 if [[ -n "$GEMINI_API_KEY" ]]; then
-  SECRETS+=",GEMINI_API_KEY=card-scanner-gemini-key:latest"
+  SECRETS+=",GEMINI_API_KEY=nokard-gemini-key:latest"
   [[ -n "$GEMINI_MODEL" ]] && ENV_VARS+=",GEMINI_MODEL=${GEMINI_MODEL//,/;}"
 fi
 

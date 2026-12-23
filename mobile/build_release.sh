@@ -42,7 +42,7 @@ if [[ ! -f android/key.properties ]]; then
   echo "→ Creating release signing key (one-time)…"
   PASS="$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)"
   keytool -genkeypair -v -keystore android/upload-keystore.jks -storetype PKCS12 -keyalg RSA -keysize 2048 \
-    -validity 10000 -alias upload -storepass "$PASS" -keypass "$PASS" -dname "CN=Card Scanner" >/dev/null 2>&1
+    -validity 10000 -alias upload -storepass "$PASS" -keypass "$PASS" -dname "CN=NoKard" >/dev/null 2>&1
   printf 'storeFile=../upload-keystore.jks\nstorePassword=%s\nkeyAlias=upload\nkeyPassword=%s\n' "$PASS" "$PASS" > android/key.properties
   chmod 600 android/key.properties android/upload-keystore.jks
 fi
@@ -51,6 +51,6 @@ echo "→ Building release APK for $BACKEND_URL …"
 flutter build apk --release --dart-define=BACKEND_URL="$BACKEND_URL" --dart-define=GOOGLE_WEB_CLIENT_ID="$WEB_CLIENT_ID"
 
 mkdir -p ../release
-cp build/app/outputs/flutter-apk/app-release.apk ../release/card-scanner.apk
+cp build/app/outputs/flutter-apk/app-release.apk ../release/nokard.apk
 echo
-echo "✓ release/card-scanner.apk is ready. Send it to the phone (WhatsApp, Drive, USB) and install."
+echo "✓ release/nokard.apk is ready. Send it to the phone (WhatsApp, Drive, USB) and install."

@@ -1,4 +1,4 @@
-# Card Scanner server (Next.js: admin panel + API) for Google Cloud Run.
+# NoKard server (Next.js: admin panel + API) for Google Cloud Run.
 FROM node:22-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json ./

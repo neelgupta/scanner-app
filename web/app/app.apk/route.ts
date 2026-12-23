@@ -13,7 +13,7 @@ export const GET = route(async () => {
   return new Response(body, {
     headers: {
       "Content-Type": "application/vnd.android.package-archive",
-      "Content-Disposition": 'attachment; filename="card-scanner.apk"',
+      "Content-Disposition": 'attachment; filename="nokard.apk"',
       "Content-Length": String(stat.size),
     },
   });

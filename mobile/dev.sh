@@ -12,7 +12,7 @@
 # By default the app talks to this computer's server through the USB cable (adb reverse: localhost on the
 # phone = this computer), so it needs no Wi-Fi or tunnel, but only connects while the phone is plugged in.
 # To use another server instead: BACKEND_URL=https://… ./dev.sh
-# The server must be running: the card-scanner service, or cd web && npm run dev
+# The server must be running: the nokard service, or cd web && npm run dev
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -53,7 +53,7 @@ fi
 
 code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$BACKEND_URL/health" || true)"
 [[ "$code" == 200 ]] \
-  || echo "! $BACKEND_URL/health returned ${code:-no answer}. Start the server: systemctl --user start card-scanner (or cd web && npm run dev)" >&2
+  || echo "! $BACKEND_URL/health returned ${code:-no answer}. Start the server: systemctl --user start nokard (or cd web && npm run dev)" >&2
 
 # Hot reload on save (debug builds only): watch lib/ and signal the running `flutter run` (SIGUSR1 = reload).
 PIDFILE="build/.flutter-run.pid"

@@ -1,4 +1,4 @@
-/// Talks to the Card Scanner server: login, sign-up, reading cards and plans.
+/// Talks to the NoKard server: login, sign-up, reading cards and plans.
 library;
 
 import 'dart:async';
