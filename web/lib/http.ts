@@ -29,6 +29,7 @@ import { ExtractionError, extractCard } from "./extract";
 import { type PaymentProvider, razorpay } from "./razorpay";
 import { SecretStore, applySecrets } from "./secrets";
 import { SecurityStore } from "./securityStore";
+import { EmailCodes } from "./emailCodes";
 import { ReportStore } from "./reports";
 import { readSessionInfo } from "./session";
 import { StatsStore } from "./stats";
@@ -65,6 +66,7 @@ export const deps = {
   aiUsage: new AiUsageStore(db),
   secrets: new SecretStore(db),
   security: new SecurityStore(db),
+  emailCodes: new EmailCodes(db),
   email: new EmailStore(db),
   events: new EventStore(db),
   legal: new LegalStore(db),

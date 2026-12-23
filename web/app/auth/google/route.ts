@@ -6,6 +6,7 @@ import { HttpError, clientIp, clientOf, deps, json, limits, publicOrigin, readJs
 import { avatarUrl, toAvatar } from "@/lib/profile";
 import { createSession } from "@/lib/session";
 import type { UserRecord } from "@/lib/users";
+import { assertCanLinkGoogle } from "@/lib/verification";
 
 const GoogleIn = z.object({
   idToken: z.string().min(20).max(5000),
@@ -57,6 +58,7 @@ export const POST = route(async (req) => {
     user = await deps.users.findByEmail(g.email);
     if (user) {
       if (user.googleSub && user.googleSub !== g.sub) throw new HttpError(409, "This email is linked to a different Google account.");
+      await assertCanLinkGoogle(user);
       await deps.users.linkGoogle(user.username, g.sub, g.email);
       console.log(`google: linked ${g.email} to ${user.username}`);
     } else {

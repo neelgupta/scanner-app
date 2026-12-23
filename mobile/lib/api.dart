@@ -333,6 +333,7 @@ class Api {
     required String phone,
     required String password,
     List<int>? photo,
+    String? code,
   }) async {
     final req = http.Request('POST', await _uri('/register'))
       ..headers['Content-Type'] = 'application/json'
@@ -343,9 +344,28 @@ class Api {
         'phone': phone.trim(),
         'password': password,
         if (photo != null) 'photo': 'data:image/jpeg;base64,${base64Encode(photo)}',
+        'code': ?code,
       });
     return _startSession(await _send(req, const Duration(seconds: 60)) as Map);
   }
+
+  static Future<Map> _post(String path, Map<String, Object?> body) async {
+    final req = http.Request('POST', await _uri(path))
+      ..headers['Content-Type'] = 'application/json'
+      ..body = jsonEncode(body);
+    return await _send(req, const Duration(seconds: 30)) as Map;
+  }
+
+  /// Emails a sign-up code. False: the server sends none (no mailbox set up), so sign up without one.
+  static Future<bool> requestSignupCode(String username, String email) async {
+    final json = await _post('/register/code', {'username': username.trim().toLowerCase(), 'email': email.trim().toLowerCase()});
+    return json['required'] as bool? ?? true;
+  }
+
+  static Future<void> forgotPassword(String login) => _post('/password/forgot', {'login': login.trim()});
+
+  static Future<void> resetPassword({required String login, required String code, required String password}) =>
+      _post('/password/reset', {'login': login.trim(), 'code': code.trim(), 'password': password});
 
   /// "Continue with Google": logs in (or signs up) with the Google ID token. needsPhone: the account has no
   /// mobile number yet (Google doesn't share it), so the app asks for it next.

@@ -2,6 +2,7 @@ import 'package:google_sign_in/google_sign_in.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../export.dart';
 import '../activity.dart';
 import '../api.dart';
 import '../app_state.dart';
@@ -982,6 +983,12 @@ class AccountMenu extends StatelessWidget {
             },
           ),
         ],
+        ListTile(
+          leading: const Icon(Icons.file_download_outlined),
+          title: const Text('Export cards'),
+          subtitle: const Text('Excel, CSV or a contacts file'),
+          onTap: () => exportCards(context, s.contacts),
+        ),
         ListTile(
           leading: const Icon(Icons.qr_code_2),
           title: const Text('My card'),

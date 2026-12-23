@@ -19,6 +19,8 @@ export type UserRecord = {
   /** Signed up in the app (self-registered users; admin-created ones may not have these). */
   email?: string;
   phone?: string;
+  /** The email was proved: by a code, by Google, or an admin entered it. */
+  emailVerified?: boolean;
   /** Can use the admin panel (/admin). */
   admin?: boolean;
   /** The web panel role an admin picked (lib/roles.ts); none: the default role. */
@@ -80,6 +82,7 @@ function toUser(r: Row): UserRecord {
     created: iso(r.created),
     ...(r.email != null ? { email: r.email } : {}),
     ...(r.phone != null ? { phone: r.phone } : {}),
+    ...(r.email_verified_at != null ? { emailVerified: true } : {}),
     ...(r.admin ? { admin: true } : {}),
     ...(r.role_id != null ? { roleId: r.role_id } : {}),
     ...(r.password_changed != null ? { passwordChanged: isoOrUndef(r.password_changed) } : {}),
@@ -130,7 +133,7 @@ export class UserStore {
 
   /** Links a Google account to the user (and fills in the email if they had none). */
   async linkGoogle(username: string, sub: string, email: string) {
-    await this.db.query("update users set google_sub = $2, email = coalesce(email, $3) where username = $1", [
+    await this.db.query("update users set google_sub = $2, email = coalesce(email, $3), email_verified_at = coalesce(email_verified_at, now()) where username = $1", [
       normalizeUsername(username),
       sub,
       email,
@@ -176,6 +179,10 @@ export class UserStore {
     return expected.length === hash.length && timingSafeEqual(expected, hash) ? user : null;
   }
 
+  async markEmailVerified(username: string) {
+    await this.db.query("update users set email_verified_at = coalesce(email_verified_at, now()) where username = $1", [normalizeUsername(username)]);
+  }
+
   /** Creates the user, or resets their password if they exist. Returns the new password. */
   async setPassword(
     username: string,
@@ -219,6 +226,9 @@ export class UserStore {
       if (changes[col] === undefined) continue;
       params.push(changes[col]?.trim() || null);
       sets.push(`${col} = $${params.length}`);
+      // Only admins change emails, and they vouch for a new one.
+      if (col === "email")
+        sets.push(`email_verified_at = case when lower(coalesce(email, '')) = lower($${params.length}::text) then email_verified_at else now() end`);
     }
     if (changes.admin !== undefined) {
       params.push(changes.admin);

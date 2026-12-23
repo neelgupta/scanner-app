@@ -60,6 +60,8 @@ export const POST = route(async (req) => {
   let pw: string;
   try {
     pw = await deps.users.setPassword(username, { name, email, phone, password, create: true });
+    // The admin vouches for the address they typed.
+    if (email) await deps.users.markEmailVerified(username);
   } catch (e) {
     throw new HttpError(400, (e as Error).message);
   }

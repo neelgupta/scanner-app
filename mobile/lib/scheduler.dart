@@ -12,6 +12,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 import 'activity.dart';
+import 'push.dart';
+import 'reminders.dart';
 
 class ScheduledFollowUp {
   ScheduledFollowUp({
@@ -132,8 +134,18 @@ class FollowUpScheduler {
   final _plugin = FlutterLocalNotificationsPlugin();
   bool _ready = false;
 
-  /// Fires when the user taps a reminder (the app opens the Follow-ups tab).
-  final opened = StreamController<void>.broadcast();
+  /// Fires when the user taps a reminder: "followups", or `card:<key>` for a card's reminder.
+  final opened = StreamController<String>.broadcast();
+
+  /// Where a tapped notification goes. The app has one notification plugin and whoever set it up last gets every tap,
+  /// so push.dart hands taps here too.
+  static void routeTap(String? payload) {
+    if (payload != null && (payload == 'followups' || payload.startsWith('card:'))) {
+      instance.opened.add(payload);
+    } else {
+      Push.opened.add(payload);
+    }
+  }
 
   /// Set up notifications and the phone's time zone. Safe to call more than once.
   Future<void> init() async {
@@ -155,12 +167,13 @@ class FollowUpScheduler {
             requestSoundPermission: false,
           ),
         ),
-        onDidReceiveNotificationResponse: (_) => opened.add(null),
+        onDidReceiveNotificationResponse: (r) => routeTap(r.payload),
       );
       final launch = await _plugin.getNotificationAppLaunchDetails();
       if (launch?.didNotificationLaunchApp ?? false) {
         // Let the app finish building first.
-        Future<void>.delayed(const Duration(milliseconds: 600), () => opened.add(null));
+        final payload = launch!.notificationResponse?.payload;
+        Future<void>.delayed(const Duration(milliseconds: 600), () => routeTap(payload));
       }
       _ready = true;
     } catch (_) {
@@ -168,15 +181,85 @@ class FollowUpScheduler {
     }
   }
 
-  Future<void> _askPermission() async {
+  /// False only when the phone says notifications aren't allowed.
+  Future<bool> _askPermission() async {
     try {
-      await _plugin
+      final android = await _plugin
           .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
           ?.requestNotificationsPermission();
-      await _plugin
+      final ios = await _plugin
           .resolvePlatformSpecificImplementation<IOSFlutterLocalNotificationsPlugin>()
           ?.requestPermissions(alert: true, badge: true, sound: true);
+      return android != false && ios != false;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  // ---------- Reminders on cards ("Remind me" in the Chat) ----------
+
+  String _remindersKey(String user) => 'reminders|$user';
+
+  /// One per card; well above the follow-ups' slot ids (minutes since 1970).
+  int _reminderId(String cardKey) => 0x40000000 + (cardKey.hashCode & 0x3fffffff);
+
+  Future<Map<String, CardReminder>> loadReminders(String user) async {
+    final raw = (await SharedPreferences.getInstance()).getString(_remindersKey(user));
+    if (raw == null) return {};
+    try {
+      return {
+        for (final j in jsonDecode(raw) as List)
+          if (CardReminder.fromJson(Map<String, dynamic>.from(j as Map)) case final r) r.cardKey: r,
+      };
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> _saveReminders(String user, Map<String, CardReminder> all) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setString(_remindersKey(user), jsonEncode([for (final r in all.values) r.toJson()]));
+  }
+
+  /// Saves the reminder and schedules its notification. notify is false when the phone won't show one.
+  Future<({Map<String, CardReminder> all, bool notify})> setReminder(String user, CardReminder r) async {
+    Activity.action('reminder_set');
+    var notify = await _askPermission();
+    final all = {...await loadReminders(user), r.cardKey: r};
+    await _saveReminders(user, all);
+    try {
+      await _plugin.cancel(id: _reminderId(r.cardKey));
+      await _plugin.zonedSchedule(
+        id: _reminderId(r.cardKey),
+        title: 'Reminder: ${r.title}',
+        body: r.note.isEmpty ? 'Time to follow up.' : r.note,
+        payload: 'card:${r.cardKey}',
+        scheduledDate: tz.TZDateTime.from(r.at, tz.local),
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        notificationDetails: const NotificationDetails(
+          android: AndroidNotificationDetails(
+            'reminders',
+            'Reminders',
+            channelDescription: 'Reminders you set on a card',
+            importance: Importance.high,
+            priority: Priority.high,
+          ),
+          iOS: DarwinNotificationDetails(),
+        ),
+      );
+    } catch (_) {
+      notify = false;
+    }
+    return (all: all, notify: notify);
+  }
+
+  Future<Map<String, CardReminder>> removeReminder(String user, String cardKey) async {
+    final all = await loadReminders(user)..remove(cardKey);
+    await _saveReminders(user, all);
+    try {
+      await _plugin.cancel(id: _reminderId(cardKey));
     } catch (_) {}
+    return all;
   }
 
   String _key(String user) => 'scheduled|$user';
@@ -185,6 +268,7 @@ class FollowUpScheduler {
   Future<void> forgetAll(String user) async {
     final p = await SharedPreferences.getInstance();
     await p.remove(_key(user));
+    await p.remove(_remindersKey(user));
     try {
       await _plugin.cancelAll();
     } catch (_) {}
@@ -220,6 +304,7 @@ class FollowUpScheduler {
         id: id,
         title: title,
         body: body,
+        payload: 'followups',
         scheduledDate: tz.TZDateTime.from(at, tz.local),
         // Inexact: may arrive a few minutes late, but needs no special "exact alarm" permission.
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,

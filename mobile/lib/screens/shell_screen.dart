@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../reminders.dart';
 import '../api.dart';
 
 import 'dart:async';
@@ -11,6 +12,7 @@ import '../push.dart';
 import '../scheduler.dart';
 import '../theme.dart';
 import 'chat_tab.dart';
+import 'contact_screen.dart';
 import 'contacts_tab.dart';
 import 'followups_tab.dart';
 import 'home_tab.dart';
@@ -38,7 +40,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
   late int _tab = widget.initialTab;
   final _contactsKey = GlobalKey<ContactsTabState>();
 
-  StreamSubscription<void>? _reminders;
+  StreamSubscription<String>? _reminders;
   StreamSubscription<void>? _nearby;
 
   @override
@@ -56,9 +58,19 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
     }
     // Cards not in the Sheet yet (Drive just connected, or saved while it wasn't): ask before syncing them.
     _state.addListener(_maybeAskToSync);
-    // Tapping a "follow-ups ready to send" reminder opens the Follow-ups tab.
-    _reminders = FollowUpScheduler.instance.opened.stream.listen((_) {
-      if (mounted) _go(2);
+    // Tapping a "follow-ups ready to send" reminder opens the Follow-ups tab; a card's reminder opens the card (or
+    // the Chat, while the cards are still loading).
+    _reminders = FollowUpScheduler.instance.opened.stream.listen((tap) {
+      if (!mounted) return;
+      if (!tap.startsWith('card:')) return _go(2);
+      final key = tap.substring(5);
+      for (final c in _state.contacts) {
+        if (reminderKey(c) == key) {
+          openPage<void>(context, ContactScreen(contact: c));
+          return;
+        }
+      }
+      _go(4);
     });
     // Tapping a "someone is active nearby" notification opens My network. Any other notification (offers, plan and
     // come-back reminders) just opens the app, which Android has already done by the tap.

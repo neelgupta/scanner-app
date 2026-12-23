@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../export.dart';
 import '../app_state.dart';
 import '../records.dart';
 import '../search.dart';
@@ -130,6 +131,13 @@ class ContactsTabState extends State<ContactsTab> {
               Text(
                 list.length == s.contacts.length ? '${s.contacts.length} total' : '${list.length} of ${s.contacts.length}',
                 style: theme.textTheme.bodySmall?.copyWith(fontSize: 13),
+              ),
+              // Exports what's shown, so a search or filter narrows the file.
+              IconButton(
+                tooltip: 'Export cards',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.file_download_outlined),
+                onPressed: () => exportCards(context, list),
               ),
             ],
           ),

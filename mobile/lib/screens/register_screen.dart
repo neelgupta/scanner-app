@@ -27,6 +27,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final _email = TextEditingController();
   final _phone = TextEditingController();
   final _password = TextEditingController();
+  final _code = TextEditingController();
+  /// The address a code was emailed to; the code is asked for while the email field still holds it.
+  String? _codeSentTo;
   Uint8List? _photo;
   bool _busy = false;
   bool _google = false;
@@ -42,7 +45,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   @override
   void dispose() {
-    for (final c in [_username, _name, _email, _phone, _password]) {
+    for (final c in [_username, _name, _email, _phone, _password, _code]) {
       c.dispose();
     }
     super.dispose();
@@ -54,13 +57,27 @@ class _RegisterScreenState extends State<RegisterScreen> {
     setState(() => _photo = choice is PhotoPicked ? Uint8List.fromList(choice.jpeg) : null);
   }
 
-  Future<void> _register() async {
+  bool get _awaitingCode => _codeSentTo != null && _codeSentTo == _email.text.trim().toLowerCase();
+
+  Future<void> _register({bool resend = false}) async {
     if (!(_form.currentState?.validate() ?? false)) {
       setState(() => _error = null);
       return;
     }
+    if (_awaitingCode && !resend && _code.text.trim().length < 6) {
+      setState(() => _error = 'Enter the 6-digit code we emailed you.');
+      return;
+    }
     setState(() => (_busy = true, _error = null));
     try {
+      // First press: email a code and wait for it.
+      if (!_awaitingCode || resend) {
+        _code.clear();
+        if (await Api.requestSignupCode(_username.text, _email.text)) {
+          if (mounted) setState(() => _codeSentTo = _email.text.trim().toLowerCase());
+          return;
+        }
+      }
       final session = await Api.register(
         username: _username.text,
         name: _name.text,
@@ -68,6 +85,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
         phone: normalizePhone(_phone.text) ?? _phone.text,
         password: _password.text,
         photo: _photo,
+        code: _awaitingCode ? _code.text.trim() : null,
       );
       if (!mounted) return;
       Navigator.of(context).pushAndRemoveUntil(MaterialPageRoute(builder: (_) => ShellScreen(session: session)), (_) => false);
@@ -166,6 +184,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 _gap(),
                 TextFormField(
                   controller: _email,
+                  onChanged: (_) => setState(() {}),
                   keyboardType: TextInputType.emailAddress,
                   autocorrect: false,
                   enableSuggestions: false,
@@ -223,16 +242,35 @@ class _RegisterScreenState extends State<RegisterScreen> {
             ),
           ),
         ),
+        if (_awaitingCode) ...[
+          _gap(),
+          TextField(
+            controller: _code,
+            keyboardType: TextInputType.number,
+            maxLength: 6,
+            autofocus: true,
+            autofillHints: const [AutofillHints.oneTimeCode],
+            onSubmitted: (_) => _busy ? null : _register(),
+            decoration: InputDecoration(
+              labelText: '6-digit code',
+              helperText: 'Sent to $_codeSentTo. Check spam too.',
+              prefixIcon: const Icon(Icons.pin_outlined),
+              counterText: '',
+              helperMaxLines: 2,
+            ),
+          ),
+          TextButton(onPressed: _busy ? null : () => _register(resend: true), child: const Text('Send a new code')),
+        ],
         if (_error != null) AuthError(_error!),
         const SizedBox(height: 18),
         const LegalLinks(lead: 'By creating an account, you agree to our'),
         const SizedBox(height: 14),
         FilledButton(
           style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(54)),
-          onPressed: _busy || _google ? null : _register,
+          onPressed: _busy || _google ? null : () => _register(),
           child: _busy
               ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))
-              : const Text('Create account'),
+              : Text(_awaitingCode ? 'Verify and create account' : 'Create account'),
         ),
         const SizedBox(height: 16),
         Row(

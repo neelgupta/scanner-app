@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../api.dart';
 import '../legal_links.dart';
 import 'auth_layout.dart';
+import 'forgot_password_screen.dart';
 import 'google_login.dart';
 import 'register_screen.dart';
 import 'shell_screen.dart';
@@ -62,6 +63,17 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
+  Future<void> _forgot() async {
+    final changed = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => ForgotPasswordScreen(login: _username.text.trim())),
+    );
+    if (changed != true || !mounted) return;
+    _password.clear();
+    setState(() => _error = null);
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Password changed. Log in with the new one.')));
+  }
+
   @override
   Widget build(BuildContext context) {
     return AuthLayout(
@@ -114,8 +126,12 @@ class _LoginScreenState extends State<LoginScreen> {
             ],
           ),
         ),
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton(onPressed: _busy ? null : _forgot, child: const Text('Forgot password?')),
+        ),
         if (_error != null) AuthError(_error!),
-        const SizedBox(height: 22),
+        const SizedBox(height: 10),
         FilledButton(
           style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(54)),
           onPressed: _busy || _google ? null : _login,

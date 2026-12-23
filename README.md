@@ -242,6 +242,9 @@ Security details (server side, [web/lib/http.ts](web/lib/http.ts) and [web/lib/s
   other, so the app's `/login` can't be used to get around these.
 - Admins get an email after 5 failed logins in 15 minutes; Settings → Security lists recent logins.
 - With `APP_ENV=development` in `web/.env` the authenticator step is skipped. Never set that on a public server.
+- Sign-up emails a 6-digit code (`/register/code`); **Forgot password** uses one too (`/password/forgot`, `/password/reset`).
+  Google sign-in links to an existing account only if its email is verified. All of this needs a mailbox
+  (Email → Mail accounts); without one, sign-up skips the code and password resets are done by an admin.
 - Lost phone and backup codes: `npm run users -- reset-2fa <username>` on the server. Locked out by wrong Turnstile
   keys: start the server with `TURNSTILE_DISABLED=1`.
 - The caller's address is the last `X-Forwarded-For` entry. With a second proxy in front, set `TRUSTED_IP_HEADER`
