@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'records.dart';
+import 'ui.dart';
 
 class CardReminder {
   CardReminder({required this.cardKey, required this.title, required this.at, this.note = ''});
@@ -109,7 +110,7 @@ class _ReminderSheetState extends State<_ReminderSheet> {
     final start = _at != null && _at!.isAfter(now) ? _at! : now.add(const Duration(days: 1));
     final date = await showDatePicker(context: context, initialDate: start, firstDate: now, lastDate: DateTime(now.year + 3));
     if (date == null || !mounted) return;
-    final time = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(_at ?? DateTime(0, 1, 1, 10)));
+    final time = await pickTime(context, TimeOfDay.fromDateTime(_at ?? DateTime(0, 1, 1, 10)));
     if (time == null || !mounted) return;
     setState(() => (_at = DateTime(date.year, date.month, date.day, time.hour, time.minute), _error = null));
   }
