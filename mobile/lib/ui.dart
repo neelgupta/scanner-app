@@ -1,6 +1,7 @@
 /// Small helpers shared by the screens.
 library;
 
+import 'app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -40,9 +41,9 @@ Toast _toastKind(String message) {
 void snack(BuildContext context, String message, {Toast? kind}) {
   final k = kind ?? _toastKind(message);
   final (Color soft, Color strong, IconData icon) = switch (k) {
-    Toast.success => (AppColors.goodSoft, AppColors.good, Icons.check_rounded),
-    Toast.error => (const Color(0xFFFDE8E8), const Color(0xFFDC2626), Icons.priority_high_rounded),
-    Toast.info => (AppColors.primarySoft, AppColors.primary, Icons.info_outline_rounded),
+    Toast.success => (AppColors.goodSoft, AppColors.good, AppIcons.check),
+    Toast.error => (const Color(0xFFFDE8E8), const Color(0xFFDC2626), AppIcons.circleAlert),
+    Toast.info => (AppColors.primarySoft, AppColors.primary, AppIcons.info),
   };
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
@@ -169,6 +170,67 @@ class SectionHeader extends StatelessWidget {
   }
 }
 
+/// A round white icon button, as at the top of the design's pages.
+class CircleButton extends StatelessWidget {
+  const CircleButton({super.key, required this.icon, required this.tooltip, required this.onPressed, this.color});
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback? onPressed;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+        tooltip: tooltip,
+        style: IconButton.styleFrom(
+          backgroundColor: AppColors.surface,
+          side: const BorderSide(color: AppColors.border),
+          fixedSize: const Size(42, 42),
+        ),
+        onPressed: onPressed,
+        icon: Icon(icon, size: 21, color: color ?? AppColors.text),
+      );
+}
+
+/// A page's top row: back, the title (and a line under it), then any buttons.
+class PageHeader extends StatelessWidget implements PreferredSizeWidget {
+  const PageHeader(this.title, {super.key, this.subtitle, this.actions = const []});
+  final String title;
+  final String? subtitle;
+  final List<Widget> actions;
+
+  @override
+  Size get preferredSize => const Size.fromHeight(64);
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return SafeArea(
+      bottom: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
+        child: Row(
+          children: [
+            CircleButton(icon: AppIcons.chevronLeft, tooltip: 'Back', onPressed: () => Navigator.maybePop(context)),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, style: theme.textTheme.titleLarge?.copyWith(fontSize: 18), maxLines: 1, overflow: TextOverflow.ellipsis),
+                  if (subtitle != null)
+                    Text(subtitle!, style: theme.textTheme.bodySmall, maxLines: 1, overflow: TextOverflow.ellipsis),
+                ],
+              ),
+            ),
+            ...actions,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// Selectable rounded chip used for quick tags and filters.
 class PillChip extends StatelessWidget {
   const PillChip(this.label, {super.key, required this.selected, required this.onTap, this.tone, this.icon});
@@ -183,32 +245,49 @@ class PillChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = tone;
-    final (bg, fg, border) = selected
-        ? (t != null ? (t.soft, t.strong, t.strong) : (AppColors.primary, Colors.white, AppColors.primary))
-        : (AppColors.surface, AppColors.text, AppColors.border);
+    final fg = selected ? Colors.white : AppColors.text;
+    final border = selected ? AppColors.primary : AppColors.border;
     return Material(
-      color: bg,
+      color: selected ? AppColors.primary : AppColors.surface,
       shape: StadiumBorder(side: BorderSide(color: border)),
       child: InkWell(
         customBorder: const StadiumBorder(),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               if (icon != null) ...[Icon(icon, size: 16, color: fg), const SizedBox(width: 4)],
-              if (icon == null && t != null) ...[
-                Icon(selected ? Icons.check_rounded : Icons.circle, size: selected ? 16 : 9, color: t.strong),
+              if (icon == null && t != null && !selected) ...[
+                Icon(Icons.circle, size: 8, color: t.strong),
                 const SizedBox(width: 6),
               ],
-              Text(label, style: TextStyle(color: fg, fontWeight: FontWeight.w600, fontSize: 14)),
+              Text(label, style: TextStyle(color: fg, fontWeight: FontWeight.w500, fontSize: 13)),
             ],
           ),
         ),
       ),
     );
   }
+}
+
+/// The design's rounded text box.
+InputDecoration pillField(String hint, {IconData? icon, String? helper}) {
+  OutlineInputBorder border(Color color) => OutlineInputBorder(borderRadius: BorderRadius.circular(99), borderSide: BorderSide(color: color));
+  return InputDecoration(
+    hintText: hint,
+    helperText: helper,
+    counterText: '',
+    errorMaxLines: 2,
+    prefixIcon: icon == null ? null : Icon(icon, size: 18),
+    contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 15),
+    border: border(AppColors.fieldBorder),
+    enabledBorder: border(AppColors.fieldBorder),
+    focusedBorder: border(AppColors.primary),
+    errorBorder: border(AppColors.danger),
+    focusedErrorBorder: border(AppColors.danger),
+  );
 }
 
 /// Asks for a short piece of text (new event, new tag…).
@@ -244,13 +323,22 @@ Future<bool> confirm(
   bool danger = false,
   IconData? icon,
 }) async {
-  const red = Color(0xFFDC2626);
+  const red = AppColors.danger;
   final ok = await showDialog<bool>(
     context: context,
     builder: (c) => AlertDialog(
-      icon: icon == null ? null : Icon(icon, color: danger ? red : AppColors.primary),
-      title: Text(title),
-      content: Text(message),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
+      icon: icon == null
+          ? null
+          : Center(
+              child: CircleAvatar(
+                radius: 24,
+                backgroundColor: (danger ? red : AppColors.primary).withValues(alpha: 0.12),
+                child: Icon(icon, color: danger ? red : AppColors.primary),
+              ),
+            ),
+      title: Text(title, textAlign: TextAlign.center),
+      content: Text(message, textAlign: TextAlign.center, style: const TextStyle(color: AppColors.muted)),
       actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
       // Two half-width buttons: little side padding, and the label shrinks rather than wrapping or being cut
       // ("Disconnect" didn't fit on narrow phones).
@@ -271,6 +359,7 @@ Future<bool> confirm(
                   minimumSize: const Size(0, 48),
                   padding: const EdgeInsets.symmetric(horizontal: 10),
                   backgroundColor: danger ? red : null,
+                  foregroundColor: danger ? Colors.white : null,
                 ),
                 onPressed: () => Navigator.pop(c, true),
                 child: FittedBox(fit: BoxFit.scaleDown, child: Text(confirmLabel, maxLines: 1)),
@@ -398,7 +487,7 @@ class AiSearchRow extends StatelessWidget {
               children: [
                 busy
                     ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                    : const Icon(Icons.auto_awesome, size: 18, color: AppColors.primary),
+                    : const Icon(AppIcons.sparkles, size: 18, color: AppColors.primary),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text.rich(
@@ -430,7 +519,7 @@ class AiSearchRow extends StatelessWidget {
                   IconButton(
                     tooltip: 'Back to the plain search',
                     visualDensity: VisualDensity.compact,
-                    icon: const Icon(Icons.close, size: 18, color: AppColors.primary),
+                    icon: const Icon(AppIcons.x, size: 18, color: AppColors.primary),
                     onPressed: onOff,
                   )
                 else

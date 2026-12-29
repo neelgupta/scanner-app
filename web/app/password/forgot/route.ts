@@ -10,7 +10,7 @@ export const POST = route(async (req) => {
   if (!parsed.success) throw new HttpError(400, "Enter your username or email.");
   if (!(await deps.mail.canSend())) throw new HttpError(503, "Password reset by email isn't set up yet. Ask your admin to reset your password.");
   const { login } = parsed.data;
-  const user = (await deps.users.find(login)) ?? (login.includes("@") ? await deps.users.findByEmail(login) : undefined);
+  const user = await deps.users.findByLogin(login);
   if (user?.email) await sendCode(req, "password", user.email);
   return json({ ok: true });
 });

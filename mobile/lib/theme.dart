@@ -1,79 +1,166 @@
 /// Colours and styles from the NoKard design.
 library;
 
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoPageTransitionsBuilder;
 import 'package:material_ui/material_ui.dart';
 
 class AppColors {
-  static const navy = Color(0xFF131B2E); // scan screen, hero card, avatars
-  static const navySoft = Color(0xFF1E2840); // tiles on the dark screens
-  static const primary = Color(0xFF3459E6);
-  static const primarySoft = Color(0xFFE7ECFD);
-  static const background = Color(0xFFF3F4F8);
+  static const navy = Color(0xFF0E0E10); // the design's ink: logo, dark screens, dark chips
+  static const navySoft = Color(0xFF232228); // tiles on the dark screens
+  static const primary = Color(0xFF7C5CFF); // purple: links, icons, selected things
+  static const primarySoft = Color(0xFFEEEAFF);
+  static const lime = Color(0xFFC6FF3D); // the main buttons, always with ink text
+  static const limeSoft = Color(0x99C6FF3D);
+  static const banner = Color(0xCC7C5CFF); // purple at 80%: "Saving cards in"
+  static const background = Color(0xFFFFFCF7);
   static const surface = Colors.white;
-  static const border = Color(0xFFE3E6EE);
-  static const text = Color(0xFF111827);
-  static const muted = Color(0xFF6B7280);
+  static const field = Color(0xFFFFF6E9); // text boxes
+  static const fieldBorder = Color(0xFFF2E6EB);
+  static const border = Color(0xFFEDE8F7);
+  static const text = Color(0xFF0E0E10);
+  static const muted = Color(0xFF6B6975);
+  static const danger = Color(0xFFD92D4A);
   static const hot = Color(0xFFB45309);
   static const hotSoft = Color(0xFFFDF1D8);
   static const good = Color(0xFF15803D);
   static const goodSoft = Color(0xFFE1F4E8);
-  static const scanGreen = Color(0xFF34D399);
+  static const scanGreen = lime;
 }
 
-/// `fontFamily` is only set by the screen previews (phones use their system font).
-ThemeData buildTheme({String? fontFamily}) {
+/// The headings' typeface; everything else is in Inter.
+const headingFont = 'Bricolage';
+
+/// The off-white page with the design's faint green and lilac glows.
+class AppBackground extends StatelessWidget {
+  const AppBackground({super.key, required this.child});
+  final Widget child;
+
+  static Widget _glow(Alignment at, Color color, Widget child) => DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: RadialGradient(center: at, radius: 0.9, colors: [color, color.withValues(alpha: 0)]),
+        ),
+        child: child,
+      );
+
+  @override
+  Widget build(BuildContext context) => ColoredBox(
+        color: AppColors.background,
+        child: _glow(
+          const Alignment(1.1, -0.9),
+          const Color(0x22C6FF3D),
+          _glow(
+            const Alignment(-1.2, 0.35),
+            const Color(0x1A8CF07A),
+            _glow(const Alignment(1.2, 0.5), const Color(0x1A7C5CFF), _glow(const Alignment(-1.1, -0.7), const Color(0x147C5CFF), child)),
+          ),
+        ),
+      );
+}
+
+/// Every page sits on [AppBackground] (scaffolds are see-through), and slides in as the platform normally does.
+class _OnBackground extends PageTransitionsBuilder {
+  const _OnBackground(this.inner);
+  final PageTransitionsBuilder inner;
+
+  @override
+  Widget buildTransitions<T>(PageRoute<T> route, BuildContext context, Animation<double> animation,
+          Animation<double> secondaryAnimation, Widget child) =>
+      inner.buildTransitions(route, context, animation, secondaryAnimation, AppBackground(child: child));
+}
+
+ThemeData buildTheme() {
   final scheme = ColorScheme.fromSeed(
     seedColor: AppColors.primary,
     primary: AppColors.primary,
     surface: AppColors.surface,
   );
-  const radius = BorderRadius.all(Radius.circular(14));
+  const radius = BorderRadius.all(Radius.circular(16));
+  const buttonText = TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w600);
+  TextStyle heading(double size) =>
+      TextStyle(fontFamily: headingFont, fontSize: size, fontWeight: FontWeight.w700, color: AppColors.text);
+  OutlineInputBorder outline(Color color, [double width = 1]) =>
+      OutlineInputBorder(borderRadius: radius, borderSide: BorderSide(color: color, width: width));
   return ThemeData(
-    fontFamily: fontFamily,
+    fontFamily: 'Inter',
     colorScheme: scheme,
-    scaffoldBackgroundColor: AppColors.background,
-    appBarTheme: const AppBarTheme(
-      backgroundColor: AppColors.background,
+    scaffoldBackgroundColor: Colors.transparent,
+    canvasColor: AppColors.background,
+    pageTransitionsTheme: const PageTransitionsTheme(
+      builders: {
+        TargetPlatform.android: _OnBackground(PredictiveBackPageTransitionsBuilder()),
+        TargetPlatform.iOS: _OnBackground(CupertinoPageTransitionsBuilder()),
+        TargetPlatform.linux: _OnBackground(ZoomPageTransitionsBuilder()),
+        TargetPlatform.macOS: _OnBackground(CupertinoPageTransitionsBuilder()),
+        TargetPlatform.windows: _OnBackground(ZoomPageTransitionsBuilder()),
+      },
+    ),
+    appBarTheme: AppBarTheme(
+      backgroundColor: Colors.transparent,
       foregroundColor: AppColors.text,
       elevation: 0,
       scrolledUnderElevation: 0,
       centerTitle: false,
+      titleTextStyle: heading(20),
     ),
-    textTheme: const TextTheme(
-      headlineMedium: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: AppColors.text),
-      headlineSmall: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: AppColors.text),
-      titleLarge: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: AppColors.text),
-      titleMedium: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.text),
-      bodyLarge: TextStyle(fontSize: 15, color: AppColors.text),
-      bodyMedium: TextStyle(fontSize: 14, color: AppColors.text),
-      bodySmall: TextStyle(fontSize: 12.5, color: AppColors.muted),
-      labelSmall: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.6, color: AppColors.muted),
+    textTheme: TextTheme(
+      headlineMedium: heading(26),
+      headlineSmall: heading(23),
+      titleLarge: heading(20),
+      titleMedium: heading(16),
+      bodyLarge: const TextStyle(letterSpacing: 0, fontSize: 15, color: AppColors.text),
+      bodyMedium: const TextStyle(letterSpacing: 0, fontSize: 14, color: AppColors.text),
+      bodySmall: const TextStyle(letterSpacing: 0, fontSize: 12.5, color: AppColors.muted),
+      labelSmall: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.6, color: AppColors.muted),
     ),
-    inputDecorationTheme: const InputDecorationTheme(
+    inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: AppColors.surface,
+      fillColor: AppColors.field,
       isDense: true,
-      contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-      border: OutlineInputBorder(borderRadius: radius, borderSide: BorderSide(color: AppColors.border)),
-      enabledBorder: OutlineInputBorder(borderRadius: radius, borderSide: BorderSide(color: AppColors.border)),
-      focusedBorder: OutlineInputBorder(borderRadius: radius, borderSide: BorderSide(color: AppColors.primary, width: 1.5)),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+      hintStyle: const TextStyle(color: AppColors.muted, fontSize: 14),
+      border: outline(AppColors.fieldBorder),
+      enabledBorder: outline(AppColors.fieldBorder),
+      focusedBorder: outline(AppColors.primary, 1.5),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        minimumSize: const Size.fromHeight(54),
-        shape: const RoundedRectangleBorder(borderRadius: radius),
-        textStyle: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, fontFamily: fontFamily),
+        backgroundColor: AppColors.lime,
+        foregroundColor: AppColors.text,
+        minimumSize: const Size.fromHeight(55),
+        shape: const StadiumBorder(),
+        textStyle: buttonText,
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
-        minimumSize: const Size.fromHeight(54),
+        minimumSize: const Size.fromHeight(55),
+        backgroundColor: AppColors.surface,
         foregroundColor: AppColors.text,
         side: const BorderSide(color: AppColors.border),
-        shape: const RoundedRectangleBorder(borderRadius: radius),
-        textStyle: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, fontFamily: fontFamily),
+        shape: const StadiumBorder(),
+        textStyle: buttonText,
       ),
     ),
+    floatingActionButtonTheme: const FloatingActionButtonThemeData(
+      backgroundColor: AppColors.lime,
+      foregroundColor: AppColors.text,
+    ),
+    checkboxTheme: CheckboxThemeData(
+      side: const BorderSide(color: AppColors.border, width: 1.5),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
+    ),
+    dialogTheme: DialogThemeData(
+      backgroundColor: AppColors.surface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      titleTextStyle: heading(19),
+    ),
+    bottomSheetTheme: const BottomSheetThemeData(
+      backgroundColor: AppColors.surface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      dragHandleColor: Color(0xFFD4D4D8),
+      dragHandleSize: Size(36, 4),
+    ),
+    dividerTheme: const DividerThemeData(color: AppColors.border),
     snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),
   );
 }
@@ -113,11 +200,11 @@ class Initials extends StatelessWidget {
       width: size,
       height: size,
       alignment: Alignment.center,
-      decoration: BoxDecoration(color: dark ? AppColors.navy : personTone(text).soft, shape: BoxShape.circle),
+      decoration: BoxDecoration(color: dark ? AppColors.navy : AppColors.primarySoft, shape: BoxShape.circle),
       child: Text(
         text,
         style: TextStyle(
-          color: dark ? Colors.white : personTone(text).strong,
+          color: dark ? Colors.white : AppColors.primary,
           fontWeight: FontWeight.w700,
           fontSize: size * 0.34,
         ),
@@ -144,30 +231,16 @@ const _teal = Tone(Color(0xFFDDF4F1), Color(0xFF0F766E));
 const _indigo = Tone(Color(0xFFE8EAFD), Color(0xFF4338CA));
 
 // Actions, in the colours people associate with them (used on the contact page, lists and follow-ups).
-const callTone = Tone(Color(0xFFDCFCE7), Color(0xFF16A34A)); // phone green
-const whatsappTone = Tone(Color(0xFFD9FBE6), Color(0xFF25D366)); // WhatsApp green
-const emailTone = Tone(Color(0xFFFDE8E7), Color(0xFFEA4335)); // mail red
-const followUpTone = Tone(Color(0xFFF1E8FD), Color(0xFF7C3AED)); // purple
-const aiTone = Tone(Color(0xFFF3E8FF), Color(0xFF9333EA)); // AI sparkle violet
+const callTone = Tone(Color(0xFFEAF2FF), Color(0xFF2F7BFF)); // phone blue
+const whatsappTone = Tone(Color(0xFFE2F8EA), Color(0xFF4CAF50)); // WhatsApp green
+const emailTone = Tone(Color(0xFFFDEDEC), Color(0xFFEA4335)); // Gmail red
+const followUpTone = Tone(AppColors.primarySoft, AppColors.primary); // purple
+const aiTone = Tone(Color(0xFFEDE8FF), AppColors.primary); // Nitya sparkle
+const sendTone = Tone(Color(0xFFEAF6CF), Color(0xFF79B600)); // follow up: olive on lime
 const blueTone = _blue;
 const greenTone = _green;
 const amberTone = _amber;
 const redTone = _red;
-
-/// A colour for a person's initials circle, always the same for the same name.
-Tone personTone(String text) =>
-    _personTones[text.toUpperCase().codeUnits.fold<int>(7, (h, c) => (h * 31 + c) & 0x7fffffff) % _personTones.length];
-
-const _personTones = [
-  Tone(Color(0xFFDBEAFE), Color(0xFF1D4ED8)), // blue
-  Tone(Color(0xFFDCFCE7), Color(0xFF15803D)), // green
-  Tone(Color(0xFFFFEDD5), Color(0xFFC2410C)), // orange
-  Tone(Color(0xFFF3E8FF), Color(0xFF7E22CE)), // purple
-  Tone(Color(0xFFFCE7F3), Color(0xFFBE185D)), // pink
-  Tone(Color(0xFFCCFBF1), Color(0xFF0F766E)), // teal
-  Tone(Color(0xFFFEF3C7), Color(0xFFA16207)), // amber
-  Tone(Color(0xFFE0E7FF), Color(0xFF4338CA)), // indigo
-];
 
 /// Each lead status has its own colour, used wherever it appears.
 Tone statusTone(String status) => switch (status) {

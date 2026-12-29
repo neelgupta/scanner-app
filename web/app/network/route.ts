@@ -36,7 +36,7 @@ function limit(userId: string) {
   if (!limits.network(userId)) throw new HttpError(429, "Too many requests. Try again in a few minutes.");
 }
 
-/** ?km=5 (1–30): the people near where the user was last seen. */
+/** ?km=5 (1–50): the people near where the user was last seen. */
 export const GET = route(async (req) => {
   const user = await requireUser(req);
   limit(user.id);

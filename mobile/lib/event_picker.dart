@@ -3,59 +3,147 @@
 /// (its Event column in the Sheet).
 library;
 
+import 'app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'app_state.dart';
+import 'screens/event_form_screen.dart';
+import 'screens/event_qr_screen.dart';
+import 'screens/event_responses_screen.dart';
 import 'theme.dart';
 import 'ui.dart';
 
 /// Lets the user pick the event for new cards: a recent one, a new one, or none. With [dropdown], a menu opens just
 /// under the widget [context] belongs to (the Chat's header button); otherwise a sheet from the bottom.
-Future<void> chooseEvent(BuildContext context, {bool dropdown = false}) async {
+Future<void> chooseEvent(BuildContext context) async {
   final s = AppScope.read(context);
-  final picked = dropdown ? await _dropdown(context, s) : await showModalBottomSheet<String>(
+  final picked = await showModalBottomSheet<String>(
     context: context,
     showDragHandle: true,
     isScrollControlled: true,
-    builder: (c) => SafeArea(
-      child: ListView(
-        shrinkWrap: true,
-        children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
-            child: Text('Save new cards to', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-          ),
-          ListTile(
-            leading: const Icon(Icons.add),
-            title: const Text('New event…'),
-            onTap: () => Navigator.pop(c, '\u0000new'),
-          ),
-          ListTile(
-            leading: const Icon(Icons.block),
-            title: const Text('No event'),
-            selected: s.currentEvent == null,
-            onTap: () => Navigator.pop(c, ''),
-          ),
-          for (final e in s.events)
-            ListTile(
-              leading: const Icon(Icons.event_outlined),
-              title: Text(e),
-              selected: e == s.currentEvent,
-              onTap: () => Navigator.pop(c, e),
-              trailing: _EditDelete(e),
+    builder: (c) {
+      // One choice: its name and a tick when chosen. Every event has its QR code, and one with a visitor form its
+      // responses. Holding an event renames or deletes it.
+      Widget choice(String value, IconData? icon, String label, bool on) {
+        final form = value.isEmpty ? null : s.formFor(value);
+        // White pills inside the card: "Show QR", "Responses ›".
+        Widget pill(String text, String result, {IconData? before, IconData? after}) => Expanded(
+              child: OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(0, 34),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  textStyle: const TextStyle(fontFamily: 'Inter', fontSize: 12.5, fontWeight: FontWeight.w600),
+                ),
+                onPressed: () => Navigator.pop(c, result),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    if (before != null) ...[Icon(before, size: 16), const SizedBox(width: 6)],
+                    Flexible(child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                    if (after != null) ...[const SizedBox(width: 4), Icon(after, size: 16)],
+                  ],
+                ),
+              ),
+            );
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Material(
+            color: on ? AppColors.primarySoft.withValues(alpha: 0.6) : AppColors.surface,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: BorderSide(color: on ? AppColors.primary : AppColors.border),
             ),
-        ],
-      ),
-    ),
+            clipBehavior: Clip.antiAlias,
+            child: Builder(
+              builder: (card) => InkWell(
+                onTap: () => Navigator.pop(c, value),
+                onLongPress: value.isEmpty ? null : () => _eventMenu(c, card, value),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    children: [
+                      Row(
+                        children: [
+                          if (icon != null) ...[Icon(icon, color: AppColors.primary, size: 18), const SizedBox(width: 8)],
+                          // Takes all the width left, so the circle is at the card's right edge.
+                          Expanded(
+                            child: Row(
+                              children: [
+                                Flexible(
+                                    child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14))),
+                                if (form != null) ...[
+                                  const SizedBox(width: 8),
+                                  Text('${form.responses} ${form.responses == 1 ? 'response' : 'responses'} from QR',
+                                      style: Theme.of(c).textTheme.bodySmall?.copyWith(fontSize: 11.5)),
+                                ],
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Icon(on ? Icons.check_circle_rounded : Icons.circle_outlined,
+                              color: on ? AppColors.primary : AppColors.border, size: 20),
+                        ],
+                      ),
+                      if (value.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            pill('Show QR', '$_qr$value', before: AppIcons.qrCode),
+                            if (form != null) ...[
+                              const SizedBox(width: 10),
+                              pill('Responses', '$_responses$value', after: AppIcons.chevronRight),
+                            ],
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+
+      return SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(c).height * 0.75),
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+            children: [
+              Text('Save new cards to', style: Theme.of(c).textTheme.titleMedium),
+              const SizedBox(height: 2),
+              Text('Cards you scan next go into this event.', style: Theme.of(c).textTheme.bodySmall),
+              const SizedBox(height: 12),
+              for (final e in s.events) choice(e, null, e, e == s.currentEvent),
+              choice('', AppIcons.calendar, 'No event', s.currentEvent == null),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(backgroundColor: AppColors.primarySoft, foregroundColor: AppColors.primary),
+                onPressed: () => Navigator.pop(c, '\u0000new'),
+                icon: const Icon(AppIcons.plus),
+                label: const Text('New event'),
+              ),
+            ],
+          ),
+        ),
+      );
+    },
   );
   if (picked == null || !context.mounted) return;
   if (picked.startsWith(_edit)) return _rename(context, s, picked.substring(_edit.length));
   if (picked.startsWith(_delete)) return _remove(context, s, picked.substring(_delete.length));
+  if (picked.startsWith(_qr)) {
+    final event = picked.substring(_qr.length);
+    // No form yet: its fields are chosen first.
+    return openPage<void>(context, s.formFor(event) == null ? EventFormScreen(event: event) : EventQrScreen(event: event));
+  }
+  if (picked.startsWith(_responses)) {
+    return openPage<void>(context, EventResponsesScreen(event: picked.substring(_responses.length)));
+  }
   if (picked == '\u0000new') {
-    final name = (await askText(context, title: 'Event name', hint: 'e.g. Solar Expo 2026 · Dec 1–2'))?.trim();
-    if (name == null || name.isEmpty) return;
-    await s.setEvent(name);
-    if (context.mounted) snack(context, 'Event "$name" added. New cards are saved to it.', kind: Toast.success);
+    return openPage<void>(context, const EventFormScreen());
   } else {
     if (picked == (s.currentEvent ?? '')) return; // the one already chosen: nothing changed
     await s.setEvent(picked);
@@ -66,79 +154,36 @@ Future<void> chooseEvent(BuildContext context, {bool dropdown = false}) async {
   }
 }
 
-/// The event choices as a menu under the tapped widget, right-aligned with it.
-Future<String?> _dropdown(BuildContext context, AppState s) {
-  final box = context.findRenderObject()! as RenderBox;
-  final overlay = Overlay.of(context).context.findRenderObject()! as RenderBox;
-  final rect = Rect.fromPoints(
-    box.localToGlobal(Offset.zero, ancestor: overlay),
-    box.localToGlobal(box.size.bottomRight(Offset.zero), ancestor: overlay),
-  );
-  PopupMenuItem<String> item(String value, IconData icon, String label, {bool selected = false, bool event = false}) =>
-      PopupMenuItem(
-        value: value,
-        padding: EdgeInsets.fromLTRB(16, 0, event ? 4 : 16, 0),
-        child: Row(
-          children: [
-            Icon(icon, size: 20, color: selected ? AppColors.primary : AppColors.muted),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: selected ? AppColors.primary : null,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                ),
-              ),
-            ),
-            if (selected) ...[const SizedBox(width: 6), const Icon(Icons.check_rounded, size: 18, color: AppColors.primary)],
-            if (event) _EditDelete(value),
-          ],
-        ),
-      );
-  return showMenu<String>(
-    context: context,
-    // Just under the button, its right edge lined up with the button's.
-    position: RelativeRect.fromLTRB(rect.left, rect.bottom + 6, overlay.size.width - rect.right, 0),
-    constraints: BoxConstraints(minWidth: 260, maxWidth: 320, maxHeight: MediaQuery.sizeOf(context).height * 0.6),
-    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-    items: [
-      for (final e in s.events) item(e, Icons.event_outlined, e, selected: e == s.currentEvent, event: true),
-      item('', Icons.block, 'No event', selected: s.currentEvent == null),
-      const PopupMenuDivider(),
-      item('\u0000new', Icons.add, 'New event…'),
-    ],
-  );
-}
-
+const _qr = '\u0000qr:';
+const _responses = '\u0000responses:';
 const _edit = '\u0000edit:';
 const _delete = '\u0000delete:';
 
-/// Pencil and bin beside an event in the list: close the list with what to do, and [chooseEvent] does it.
-class _EditDelete extends StatelessWidget {
-  const _EditDelete(this.event);
-  final String event;
-
-  @override
-  Widget build(BuildContext context) => Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          IconButton(
-            visualDensity: VisualDensity.compact,
-            tooltip: 'Rename',
-            icon: const Icon(Icons.edit_outlined, size: 20, color: AppColors.muted),
-            onPressed: () => Navigator.pop(context, '$_edit$event'),
-          ),
-          IconButton(
-            visualDensity: VisualDensity.compact,
-            tooltip: 'Delete',
-            icon: const Icon(Icons.delete_outline_rounded, size: 20, color: Color(0xFFDC2626)),
-            onPressed: () => Navigator.pop(context, '$_delete$event'),
-          ),
-        ],
+/// Holding an event in the list: "Rename" or "Delete", by its card. Closes the list with what to do, and
+/// [chooseEvent] does it.
+Future<void> _eventMenu(BuildContext sheet, BuildContext card, String event) async {
+  final box = card.findRenderObject()! as RenderBox;
+  final overlay = Navigator.of(sheet).overlay!.context.findRenderObject()! as RenderBox;
+  PopupMenuItem<String> item(IconData icon, String label, String value, [Color color = AppColors.text]) => PopupMenuItem(
+        value: value,
+        child: Row(
+          children: [
+            Icon(icon, color: color, size: 20),
+            const SizedBox(width: 10),
+            Text(label, style: TextStyle(color: color, fontWeight: FontWeight.w600)),
+          ],
+        ),
       );
+  final picked = await showMenu<String>(
+    context: sheet,
+    position: RelativeRect.fromRect(box.localToGlobal(box.size.center(Offset.zero), ancestor: overlay) & Size.zero, Offset.zero & overlay.size),
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    items: [
+      item(AppIcons.pencil, 'Rename', '$_edit$event'),
+      item(AppIcons.trash2, 'Delete', '$_delete$event', const Color(0xFFDC2626)),
+    ],
+  );
+  if (picked != null && sheet.mounted) Navigator.pop(sheet, picked);
 }
 
 Future<void> _rename(BuildContext context, AppState s, String event) async {
@@ -170,12 +215,13 @@ Future<void> _remove(BuildContext context, AppState s, String event) async {
     title: 'Delete "$event"?',
     message: [
       'It comes off your list of events.',
+      if (s.formFor(event) != null) 'Its QR form stops working and its responses are deleted.',
       if (count > 0) 'The $count ${count == 1 ? 'card' : 'cards'} saved under it keep${count == 1 ? 's' : ''} it.',
       if (event == s.currentEvent) 'New cards will be saved with no event until you choose one.',
     ].join(' '),
     confirmLabel: 'Delete',
     danger: true,
-    icon: Icons.delete_outline_rounded,
+    icon: AppIcons.trash2,
   );
   if (!ok || !context.mounted) return;
   try {

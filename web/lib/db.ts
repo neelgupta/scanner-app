@@ -671,6 +671,31 @@ export const MIGRATIONS: string[] = [
     primary key (purpose, email)
   );
   `,
+  // Sign-up with only email and password: username_auto marks a username made from the email, and login_name is the
+  // one the user picks later (Complete your profile). The account's own username never changes.
+  // Event visitor forms: an event may have a form (form_id is its public link) that visitors fill in.
+  `
+  alter table users add column if not exists username_auto boolean not null default false;
+  alter table users add column if not exists login_name text;
+  create unique index if not exists users_login_name on users (login_name);
+  alter table events add column if not exists form_id text;
+  alter table events add column if not exists fields jsonb;
+  create unique index if not exists events_form on events (form_id);
+  create table if not exists event_responses (
+    id bigserial primary key,
+    user_id uuid not null,
+    form_id text not null,
+    answers jsonb not null,
+    created timestamptz not null default now()
+  );
+  create index if not exists event_responses_form on event_responses (form_id, created desc);
+  `,
+  // How a payment was made (Razorpay's "upi", "card", "netbanking"…) and whether it was refunded, for the app's
+  // Purchase history filters.
+  `
+  alter table payments add column method text;
+  alter table payments add column refunded boolean not null default false;
+  `,
 ];
 
 /** Applies the migrations that haven't run yet. Safe if two servers start at once (advisory lock). */

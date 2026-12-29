@@ -1,3 +1,4 @@
+import '../app_icons.dart';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -207,7 +208,7 @@ class _CardScannedScreenState extends State<CardScannedScreen> {
                       onPressed: () async {
                         if (await _confirmDiscard() && context.mounted) Navigator.pop(context);
                       },
-                      icon: const Icon(Icons.chevron_left),
+                      icon: const Icon(AppIcons.chevronLeft),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
@@ -224,7 +225,7 @@ class _CardScannedScreenState extends State<CardScannedScreen> {
                       decoration: BoxDecoration(color: AppColors.goodSoft, borderRadius: BorderRadius.circular(8)),
                       child: const Row(
                         children: [
-                          Icon(Icons.check, size: 15, color: AppColors.good),
+                          Icon(AppIcons.check, size: 15, color: AppColors.good),
                           SizedBox(width: 4),
                           Text('OCR', style: TextStyle(color: AppColors.good, fontWeight: FontWeight.w800, fontSize: 12.5)),
                         ],
@@ -276,7 +277,7 @@ class _CardScannedScreenState extends State<CardScannedScreen> {
                             alignment: Alignment.centerRight,
                             child: TextButton.icon(
                               onPressed: _editDetails,
-                              icon: const Icon(Icons.edit_outlined, size: 18),
+                              icon: const Icon(AppIcons.pencil, size: 18),
                               label: const Text('Edit details'),
                             ),
                           ),
@@ -302,7 +303,7 @@ class _CardScannedScreenState extends State<CardScannedScreen> {
                             tone: tagTone(t),
                             onTap: () => setState(() => _tags.contains(t) ? _tags.remove(t) : _tags.add(t)),
                           ),
-                        PillChip('Add', selected: false, icon: Icons.add, onTap: _addTag),
+                        PillChip('Add', selected: false, icon: AppIcons.plus, onTap: _addTag),
                       ],
                     ),
                     const SizedBox(height: 20),
@@ -391,7 +392,7 @@ class _Photo extends StatelessWidget {
                 Image.file(
                   File(path),
                   fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) => const Icon(Icons.badge_outlined, color: Colors.white54),
+                  errorBuilder: (_, _, _) => const Icon(AppIcons.idCard, color: Colors.white54),
                 ),
                 Positioned(
                   left: 8,
@@ -402,7 +403,7 @@ class _Photo extends StatelessWidget {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(Icons.check, size: 14, color: Colors.white),
+                        const Icon(AppIcons.check, size: 14, color: Colors.white),
                         const SizedBox(width: 4),
                         Text(label, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12.5)),
                       ],
@@ -531,7 +532,7 @@ class _SideChip extends StatelessWidget {
               if (busy)
                 const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
               else
-                Icon(done ? Icons.check : Icons.add, size: 17, color: fg),
+                Icon(done ? AppIcons.check : AppIcons.plus, size: 17, color: fg),
               const SizedBox(width: 6),
               Text(label, style: TextStyle(color: fg, fontWeight: FontWeight.w700, fontSize: 14)),
             ],

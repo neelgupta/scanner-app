@@ -146,6 +146,8 @@ class Purchase {
   Purchase.fromJson(Map j)
       : id = j['id'] as String,
         planName = j['planName'] as String,
+        status = j['status'] as String? ?? 'paid',
+        method = j['method'] as String?,
         amount = (j['amount'] as num).toInt(),
         gst = (j['gst'] as num).toInt(),
         total = (j['total'] as num).toInt(),
@@ -157,6 +159,12 @@ class Purchase {
   /// Our order reference.
   final String id;
   final String planName;
+
+  /// "paid", "refunded" or "failed" (the payment didn't go through).
+  final String status;
+
+  /// Razorpay's name for how it was paid ("upi", "card", "netbanking"…), when known.
+  final String? method;
 
   /// Price before GST.
   final int amount;
@@ -214,16 +222,79 @@ class ServerConfig {
 }
 
 /// The account as the server has it now (from /me).
-typedef Account = ({PlanStatus? plan, String? name, String? photoUrl, String? email, String? phone, String? appLink});
+typedef Account = ({
+  PlanStatus? plan,
+  String? name,
+  String? photoUrl,
+  String? email,
+  String? phone,
+  String? appLink,
+  bool usernameAuto,
+  String? loginName,
+});
 
 /// The logged-in app user.
-/// The user's events on the server, most recently used first, and the current one (null: "No event").
+/// The user's events on the server, most recently used first, and the current one (null: "No event"), with the
+/// visitor forms of those that have one.
 class EventList {
   EventList.fromJson(Map j)
       : events = [for (final e in j['events'] as List? ?? []) e as String],
-        current = j['current'] as String?;
+        current = j['current'] as String?,
+        forms = [for (final f in j['forms'] as List? ?? []) EventForm.fromJson(f as Map)];
   final List<String> events;
   final String? current;
+  final List<EventForm> forms;
+}
+
+/// The kinds of answer a visitor form's field can ask for.
+const fieldTypes = {
+  'short': 'Short text',
+  'long': 'Long text',
+  'phone': 'Phone',
+  'email': 'Email',
+  'website': 'Website',
+  'number': 'Number',
+};
+
+/// One question on an event's visitor form.
+class FormFieldSpec {
+  const FormFieldSpec(this.label, this.type, this.required);
+  FormFieldSpec.fromJson(Map j)
+      : label = j['label'] as String,
+        type = j['type'] as String,
+        required = j['required'] as bool? ?? false;
+  final String label;
+  final String type;
+  final bool required;
+  Map<String, Object> toJson() => {'label': label, 'type': type, 'required': required};
+}
+
+/// An event's visitor form: visitors open its link (from the QR code) and send their details.
+class EventForm {
+  EventForm.fromJson(Map j)
+      : name = j['name'] as String,
+        formId = j['formId'] as String,
+        fields = [for (final f in j['fields'] as List? ?? []) FormFieldSpec.fromJson(f as Map)],
+        responses = j['responses'] as int? ?? 0;
+  final String name;
+  final String formId;
+  final List<FormFieldSpec> fields;
+  final int responses;
+
+  Map<String, Object> toJson() =>
+      {'name': name, 'formId': formId, 'fields': [for (final f in fields) f.toJson()], 'responses': responses};
+}
+
+/// What one visitor sent: the questions as they were asked, with the answers.
+class FormResponse {
+  FormResponse.fromJson(Map j)
+      : created = DateTime.parse(j['created'] as String).toLocal(),
+        answers = [
+          for (final a in j['answers'] as List)
+            (label: (a as Map)['label'] as String, type: a['type'] as String, value: a['value'] as String),
+        ];
+  final DateTime created;
+  final List<({String label, String type, String value})> answers;
 }
 
 class Session {
@@ -241,6 +312,12 @@ class Session {
   String? email;
   String? phone;
 
+  /// The username was made from the email (email-only or Google sign-up), and the one picked since, if any.
+  bool usernameAuto = false;
+  String? loginName;
+
+  bool get needsUsername => usernameAuto && loginName == null;
+
   /// Staff only: the link to the latest app, to share on WhatsApp from the account menu. Null for other users.
   String? appLink;
 
@@ -255,6 +332,8 @@ class Session {
       ..photoUrl = p.getString('session.photo')
       ..email = p.getString('session.email')
       ..phone = p.getString('session.phone')
+      ..usernameAuto = p.getBool('session.usernameAuto') ?? false
+      ..loginName = p.getString('session.loginName')
       ..appLink = p.getString('session.appLink');
   }
 
@@ -266,12 +345,14 @@ class Session {
     photoUrl == null ? await p.remove('session.photo') : await p.setString('session.photo', photoUrl!);
     email == null ? await p.remove('session.email') : await p.setString('session.email', email!);
     phone == null ? await p.remove('session.phone') : await p.setString('session.phone', phone!);
+    await p.setBool('session.usernameAuto', usernameAuto);
+    loginName == null ? await p.remove('session.loginName') : await p.setString('session.loginName', loginName!);
     appLink == null ? await p.remove('session.appLink') : await p.setString('session.appLink', appLink!);
   }
 
   static Future<void> clear() async {
     final p = await SharedPreferences.getInstance();
-    for (final k in ['session.token', 'session.username', 'session.name', 'session.photo', 'session.email', 'session.phone', 'session.appLink']) {
+    for (final k in ['session.token', 'session.username', 'session.name', 'session.photo', 'session.email', 'session.phone', 'session.appLink', 'session.usernameAuto', 'session.loginName']) {
       await p.remove(k);
     }
   }
@@ -324,28 +405,11 @@ class Api {
     return _startSession(await _send(req, const Duration(seconds: 30)) as Map);
   }
 
-  /// Creates an account (the email is the username) and logs in. New accounts get the free scans.
-  /// Sign-up. `photo` is an optional JPEG (the server crops it to a square).
-  static Future<Session> register({
-    required String username,
-    required String name,
-    required String email,
-    required String phone,
-    required String password,
-    List<int>? photo,
-    String? code,
-  }) async {
+  /// Sign-up with email and password; the rest is added later (Complete your profile). New accounts get the free scans.
+  static Future<Session> register({required String email, required String password, String? code}) async {
     final req = http.Request('POST', await _uri('/register'))
       ..headers['Content-Type'] = 'application/json'
-      ..body = jsonEncode({
-        'username': username.trim().toLowerCase(),
-        'name': name.trim(),
-        'email': email.trim().toLowerCase(),
-        'phone': phone.trim(),
-        'password': password,
-        if (photo != null) 'photo': 'data:image/jpeg;base64,${base64Encode(photo)}',
-        'code': ?code,
-      });
+      ..body = jsonEncode({'email': email.trim().toLowerCase(), 'password': password, 'code': ?code});
     return _startSession(await _send(req, const Duration(seconds: 60)) as Map);
   }
 
@@ -357,8 +421,8 @@ class Api {
   }
 
   /// Emails a sign-up code. False: the server sends none (no mailbox set up), so sign up without one.
-  static Future<bool> requestSignupCode(String username, String email) async {
-    final json = await _post('/register/code', {'username': username.trim().toLowerCase(), 'email': email.trim().toLowerCase()});
+  static Future<bool> requestSignupCode(String email) async {
+    final json = await _post('/register/code', {'email': email.trim().toLowerCase()});
     return json['required'] as bool? ?? true;
   }
 
@@ -410,6 +474,20 @@ class Api {
     await session.save();
   }
 
+  /// Saves the details from Complete your profile; the ones not given stay as they are.
+  static Future<void> updateProfile(Session session, {String? name, String? phone, String? loginName}) async {
+    final req = http.Request('PATCH', await _uri('/me'))
+      ..headers['Authorization'] = 'Bearer ${session.token}'
+      ..headers['Content-Type'] = 'application/json'
+      ..body = jsonEncode({'name': ?name, 'phone': ?phone, 'loginName': ?loginName});
+    await _send(req, const Duration(seconds: 30));
+    session
+      ..name = name ?? session.name
+      ..phone = phone ?? session.phone
+      ..loginName = loginName ?? session.loginName;
+    await session.save();
+  }
+
   /// Changes the user's own profile photo (a JPEG), or removes it (null). Returns the new photo link.
   static Future<String?> setMyPhoto(Session session, List<int>? jpeg) async {
     final req = http.Request('PATCH', await _uri('/me'))
@@ -426,6 +504,8 @@ class Api {
       ..photoUrl = user['photoUrl'] as String?
       ..email = user['email'] as String?
       ..phone = user['phone'] as String?
+      ..usernameAuto = user['usernameAuto'] as bool? ?? false
+      ..loginName = user['loginName'] as String?
       ..appLink = user['appLink'] as String?;
     await session.save();
     return session;
@@ -486,8 +566,24 @@ class Api {
   }
 
   /// The plans the user has bought, newest first.
+  /// Sets an event's visitor form (the event is added if new).
+  static Future<EventList> saveEventForm(Session session, String name, List<FormFieldSpec> fields) async {
+    final req = http.Request('PUT', await _uri('/events/form'))
+      ..headers['Authorization'] = 'Bearer ${session.token}'
+      ..headers['Content-Type'] = 'application/json'
+      ..body = jsonEncode({'name': name, 'fields': [for (final f in fields) f.toJson()]});
+    return EventList.fromJson(await _send(req, const Duration(seconds: 30)) as Map);
+  }
+
+  static Future<List<FormResponse>> eventResponses(Session session, String name) async {
+    final req = http.Request('GET', await _uri('/events/responses?name=${Uri.encodeQueryComponent(name)}'))
+      ..headers['Authorization'] = 'Bearer ${session.token}';
+    final json = await _send(req, const Duration(seconds: 30)) as Map;
+    return [for (final r in json['responses'] as List? ?? []) FormResponse.fromJson(r as Map)];
+  }
+
   static Future<List<Purchase>> purchases(Session session) async {
-    final req = http.Request('GET', await _uri('/billing/history'))..headers['Authorization'] = 'Bearer ${session.token}';
+    final req = http.Request('GET', await _uri('/billing/history?failed=1'))..headers['Authorization'] = 'Bearer ${session.token}';
     final json = await _send(req, const Duration(seconds: 30)) as Map;
     return [for (final p in json['purchases'] as List? ?? []) Purchase.fromJson(p as Map)];
   }
@@ -738,6 +834,8 @@ class Api {
         email: session.email,
         phone: session.phone,
         appLink: session.appLink,
+        usernameAuto: session.usernameAuto,
+        loginName: session.loginName,
       );
     }
     return (
@@ -747,6 +845,8 @@ class Api {
       email: json['email'] as String?,
       phone: json['phone'] as String?,
       appLink: json['appLink'] as String?,
+      usernameAuto: json['usernameAuto'] as bool? ?? false,
+      loginName: json['loginName'] as String?,
     );
   }
 

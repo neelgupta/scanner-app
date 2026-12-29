@@ -516,7 +516,7 @@ flowchart LR
 
 The details travel **inside the link**, so the server stores nothing for My card.
 
-**My network** – see other NoKard users nearby on a map (1–30 km):
+**My network** – see other NoKard users nearby on a map (1–50 km):
 
 - Turning it on sends the phone's location (`PUT /network`), only while the app is open (on open, on resume, every
   minute on the map). Turning it off deletes the location (`DELETE /network`).

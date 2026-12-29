@@ -1,6 +1,7 @@
+import '../brand_icon.dart';
+import '../app_icons.dart';
 import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/services.dart';
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
@@ -133,7 +134,7 @@ class _ContactScreenState extends State<ContactScreen> {
   Future<void> _delete() async {
     final ok = await confirm(
       context,
-      icon: Icons.delete_outline,
+      icon: AppIcons.trash2,
       title: 'Delete ${_c.title}?',
       message:
           'This removes the card from your Google Sheet and moves its photos to the Google Drive trash '
@@ -248,6 +249,40 @@ class _ContactScreenState extends State<ContactScreen> {
 
   void _toggleTag(String t) => setState(() => _tags.contains(t) ? _tags.remove(t) : _tags.add(t));
 
+  /// "Details", with what kind of business it is and the country on the right.
+  Widget _detailsHeading(BuildContext context) {
+    final about = [_c['Category'], _c['Country']].whereType<String>().join(' · ');
+    return Padding(
+      padding: const EdgeInsets.only(top: 22, bottom: 10),
+      child: Row(
+        children: [
+          Text('Details', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontSize: 17)),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(about,
+                textAlign: TextAlign.end,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodySmall),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// The detail rows: the address's parts make one row, and category and country are in the heading.
+  List<(String, String)> _detailRows() {
+    const parts = ['Address', 'City', 'State', 'Zip Code'];
+    final address = parts.map((c) => _c[c]).whereType<String>().join(', ');
+    return [
+      for (final col in detailColumns)
+        if (col == 'Address') ...[
+          if (address.isNotEmpty) (col, address),
+        ] else if (!parts.contains(col) && col != 'Category' && col != 'Country' && _c[col] != null)
+          (col, _c[col]!),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
@@ -263,110 +298,99 @@ class _ContactScreenState extends State<ContactScreen> {
           if (await _confirmLeave() && context.mounted) Navigator.pop(context);
         },
         child: Scaffold(
-          appBar: AppBar(
-            title: const Text('Contact'),
+          appBar: PageHeader(
+            'Contact',
             actions: [
-              IconButton(
+              CircleButton(
+                icon: AppIcons.trash2,
                 tooltip: 'Delete card',
-                icon: const Icon(Icons.delete_outline, color: Color(0xFFDC2626)),
+                color: AppColors.danger,
                 onPressed: _saving ? null : _delete,
-              ),
-              Padding(
-                padding: const EdgeInsets.only(right: 12),
-                child: _saving
-                    ? const SizedBox(
-                        width: 64,
-                        child: Center(
-                          child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.5)),
-                        ),
-                      )
-                    : FilledButton(
-                        style: FilledButton.styleFrom(
-                          minimumSize: const Size(64, 38),
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                        ),
-                        onPressed: _dirty ? _save : null,
-                        child: const Text('Save'),
-                      ),
               ),
             ],
           ),
+          // Only while there's something to save.
+          bottomNavigationBar: !_dirty && !_saving
+              ? null
+              : SafeArea(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+                    child: FilledButton(
+                      onPressed: _saving ? null : _save,
+                      child: _saving
+                          ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.5))
+                          : const Text('Save changes'),
+                    ),
+                  ),
+                ),
           body: ListView(
             padding: withNavBar(context, const EdgeInsets.fromLTRB(20, 4, 20, 24)),
             children: [
               Panel(
+                padding: const EdgeInsets.all(14),
                 child: Column(
                   children: [
                     Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Initials(_c.initials, size: 56),
-                        const SizedBox(width: 14),
+                        Initials(_c.initials, size: 50),
+                        const SizedBox(width: 12),
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(_c.title, style: theme.textTheme.titleLarge),
-                              if (_c.roleLine.isNotEmpty)
-                                Text(_c.roleLine, style: theme.textTheme.bodySmall?.copyWith(fontSize: 13.5)),
-                              const SizedBox(height: 6),
-                              StatusBadge(_status),
+                              Text(_c.title, style: theme.textTheme.titleMedium?.copyWith(fontSize: 17)),
+                              if (_c.roleLine.isNotEmpty) Text(_c.roleLine, style: theme.textTheme.bodySmall),
                             ],
                           ),
                         ),
+                        const SizedBox(width: 8),
+                        StatusBadge(_status),
                       ],
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 12),
                     Row(
                       children: [
                         _Action(
-                          const Icon(Icons.call_rounded),
+                          const BrandIcon.call(size: 22),
                           'Call',
                           _c.phone == null ? null : () => openLink(context, phoneUri(_c.phone!)),
                           tone: callTone,
                         ),
                         _Action(
-                          const FaIcon(FontAwesomeIcons.whatsapp, size: 24),
+                          const BrandIcon.whatsapp(size: 24),
                           'WhatsApp',
                           _c.phone == null || _writing != null ? null : () => _send('whatsapp'),
                           busy: _writing == 'whatsapp',
                           tone: whatsappTone,
                         ),
                         _Action(
-                          const Icon(Icons.mail_rounded),
+                          const BrandIcon.gmail(size: 22),
                           'Email',
                           _c.email == null || _writing != null ? null : () => _send('email'),
                           busy: _writing == 'email',
                           tone: emailTone,
                         ),
                         _Action(
-                          const Icon(Icons.schedule_send_rounded),
+                          const Icon(AppIcons.send),
                           'Follow up',
                           () => _followUp(null),
-                          tone: followUpTone,
+                          tone: sendTone,
                         ),
                       ],
                     ),
-                    const SizedBox(height: 14),
+                    const SizedBox(height: 8),
                     _AskNityaButton(onTap: () => openPage(context, NityaScreen(contact: _c))),
-                    const SizedBox(height: 10),
-                    // Under Ask Nitya: the two smaller actions side by side, same height and corners as it.
+                    const SizedBox(height: 8),
                     Row(
                       children: [
                         Expanded(
-                          child: _SmallAction(
-                            icon: Icons.person_add_alt_1_outlined,
-                            label: 'Save contact',
-                            onTap: _saveToPhone,
-                          ),
+                          child: _SmallAction(icon: AppIcons.userPlus, label: 'Save contact', onTap: _saveToPhone),
                         ),
                         if (_c.email != null && _c.cardId != null) ...[
-                          const SizedBox(width: 10),
+                          const SizedBox(width: 8),
                           Expanded(
-                            child: _SmallAction(
-                              icon: Icons.forward_to_inbox_rounded,
-                              label: 'Template email',
-                              onTap: _sendTemplate,
-                            ),
+                            child: _SmallAction(icon: AppIcons.mail, label: 'Email template', onTap: _sendTemplate),
                           ),
                         ],
                       ],
@@ -394,19 +418,26 @@ class _ContactScreenState extends State<ContactScreen> {
                 runSpacing: 8,
                 children: [
                   for (final t in tagChoices)
-                    PillChip(
-                      t,
-                      selected: _tags.contains(t),
-                      tone: tagTone(t),
-                      onTap: () => _saving ? null : _toggleTag(t),
-                    ),
+                    PillChip(t, selected: _tags.contains(t), tone: tagTone(t), onTap: () => _saving ? null : _toggleTag(t)),
                 ],
               ),
-              const SectionHeader('Conversation note'),
-              VoiceNoteField(controller: _note),
+              const SizedBox(height: 16),
+              VoiceNoteField(controller: _note, hint: 'Add a conversation note'),
+              _detailsHeading(context),
+              Panel(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Column(
+                  children: [
+                    for (final (i, (label, value)) in _detailRows().indexed) ...[
+                      if (i > 0) const Divider(height: 1, indent: 14, endIndent: 14),
+                      _DetailRow(label: label, value: value, contact: _c),
+                    ],
+                  ],
+                ),
+              ),
               if (_c['Card'] != null || _c['Card Back'] != null) ...[
-                const SectionHeader('Card'),
-                _CardPhotos(
+                const SizedBox(height: 16),
+                _CardPhotoRow(
                   photos: [
                     if (_c['Card'] != null) (_c['Card']!, 'Front'),
                     if (_c['Card Back'] != null) (_c['Card Back']!, 'Back'),
@@ -417,16 +448,6 @@ class _ContactScreenState extends State<ContactScreen> {
                 SectionHeader('Emails (${_emails!.length})'),
                 EmailList(emails: _emails!),
               ],
-              const SectionHeader('Details'),
-              Panel(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Column(
-                  children: [
-                    for (final col in detailColumns)
-                      if (_c[col] != null) _DetailRow(label: col, value: _c[col]!, contact: _c),
-                  ],
-                ),
-              ),
             ],
           ),
         ),
@@ -435,150 +456,65 @@ class _ContactScreenState extends State<ContactScreen> {
   }
 }
 
-/// The card's photos (front, and back if scanned): swipe between them; tap one for full screen.
-class _CardPhotos extends StatefulWidget {
-  const _CardPhotos({required this.photos});
+/// The card's photos as one row: a small picture of the front; tap for full screen, and swipe there for the back.
+class _CardPhotoRow extends StatefulWidget {
+  const _CardPhotoRow({required this.photos});
 
   /// (Drive link, "Front" / "Back")
   final List<(String, String)> photos;
 
   @override
-  State<_CardPhotos> createState() => _CardPhotosState();
+  State<_CardPhotoRow> createState() => _CardPhotoRowState();
 }
 
-class _CardPhotosState extends State<_CardPhotos> {
-  final _pages = PageController();
-  int _index = 0;
-
-  @override
-  void dispose() {
-    _pages.dispose();
-    super.dispose();
-  }
-
-  // openPage keeps the app state reachable in the new page (the gallery loads the photos through it).
-  void _open(int index) =>
-      openPhotoViewer(context, [for (final (link, label) in widget.photos) ViewerPhoto.drive(link, label: label)], initial: index);
+class _CardPhotoRowState extends State<_CardPhotoRow> {
+  late Future<Uint8List> _bytes = AppScope.read(context).photo(widget.photos.first.$1);
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     final photos = widget.photos;
-    if (photos.length == 1) return _CardPhoto(link: photos[0].$1, label: photos[0].$2, onOpen: () => _open(0));
-    return Column(
-      children: [
-        AspectRatio(
-          aspectRatio: 1.6,
-          child: PageView.builder(
-            controller: _pages,
-            itemCount: photos.length,
-            onPageChanged: (i) => setState(() => _index = i),
-            itemBuilder: (context, i) => Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 2),
-              child: _CardPhoto(link: photos[i].$1, label: photos[i].$2, onOpen: () => _open(i)),
+    return Panel(
+      padding: const EdgeInsets.all(12),
+      onTap: () => openPhotoViewer(context, [for (final (link, label) in photos) ViewerPhoto.drive(link, label: label)]),
+      child: Row(
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: Container(
+              width: 104,
+              height: 64,
+              color: const Color(0xFFE9ECF2),
+              child: FutureBuilder<Uint8List>(
+                future: _bytes,
+                builder: (context, snap) {
+                  if (snap.hasData) return Image.memory(snap.data!, fit: BoxFit.cover);
+                  if (snap.hasError) {
+                    return IconButton(
+                      tooltip: "Couldn't load · tap to retry",
+                      icon: const Icon(AppIcons.imageOff, color: AppColors.muted),
+                      onPressed: () => setState(() => _bytes = AppScope.read(context).photo(photos.first.$1)),
+                    );
+                  }
+                  return const Center(
+                    child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+                  );
+                },
+              ),
             ),
           ),
-        ),
-        const SizedBox(height: 10),
-        // Dots, with the side's name; tap a dot to jump to it.
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            for (var i = 0; i < photos.length; i++)
-              GestureDetector(
-                onTap: () => _pages.animateToPage(i, duration: const Duration(milliseconds: 250), curve: Curves.easeOut),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 200),
-                  margin: const EdgeInsets.symmetric(horizontal: 4),
-                  width: i == _index ? 22 : 8,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    color: i == _index ? AppColors.primary : AppColors.border,
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                ),
-              ),
-            const SizedBox(width: 8),
-            Text('${photos[_index].$2} · swipe for ${photos[(_index + 1) % photos.length].$2.toLowerCase()}',
-                style: Theme.of(context).textTheme.bodySmall),
-          ],
-        ),
-      ],
-    );
-  }
-}
-
-/// A card photo from Google Drive, shown in place; tap for full screen.
-class _CardPhoto extends StatefulWidget {
-  const _CardPhoto({required this.link, required this.label, required this.onOpen});
-  final String link;
-  final String label;
-  final VoidCallback onOpen;
-
-  @override
-  State<_CardPhoto> createState() => _CardPhotoState();
-}
-
-class _CardPhotoState extends State<_CardPhoto> {
-  late Future<Uint8List> _bytes = AppScope.read(context).photo(widget.link);
-
-  @override
-  Widget build(BuildContext context) {
-    return AspectRatio(
-      aspectRatio: 1.6,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(14),
-        child: Material(
-          color: const Color(0xFFE9ECF2),
-          child: FutureBuilder<Uint8List>(
-            future: _bytes,
-            builder: (context, snap) {
-              if (snap.hasError) {
-                return InkWell(
-                  onTap: () => setState(() => _bytes = AppScope.read(context).photo(widget.link)),
-                  child: Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.broken_image_outlined, color: AppColors.muted),
-                        const SizedBox(height: 4),
-                        Text("Couldn't load · tap to retry", style: Theme.of(context).textTheme.bodySmall),
-                      ],
-                    ),
-                  ),
-                );
-              }
-              if (!snap.hasData) {
-                return const Center(
-                  child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5)),
-                );
-              }
-              return InkWell(
-                onTap: widget.onOpen,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    Image.memory(snap.data!, fit: BoxFit.cover),
-                    Positioned(
-                      left: 8,
-                      bottom: 8,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.6),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          widget.label,
-                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12.5),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              );
-            },
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Card photo', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
+                Text(photos.length > 1 ? 'Front and back' : '${photos.first.$2} side', style: theme.textTheme.bodySmall),
+              ],
+            ),
           ),
-        ),
+          const Icon(AppIcons.chevronRight, color: AppColors.muted),
+        ],
       ),
     );
   }
@@ -611,16 +547,13 @@ class _Action extends StatelessWidget {
               Container(
                 width: 46,
                 height: 46,
-                decoration: BoxDecoration(
-                  color: enabled ? tone.soft : const Color(0xFFF0F1F4),
-                  borderRadius: BorderRadius.circular(14),
-                ),
+                decoration: BoxDecoration(color: enabled ? tone.soft : const Color(0xFFF0F1F4), shape: BoxShape.circle),
                 child: Center(
                   child: busy
                       ? SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.5, color: tone.strong))
-                      : IconTheme.merge(
-                          data: IconThemeData(color: enabled ? tone.strong : AppColors.muted),
-                          child: icon,
+                      : Opacity(
+                          opacity: enabled ? 1 : 0.35,
+                          child: IconTheme.merge(data: IconThemeData(color: tone.strong), child: icon),
                         ),
                 ),
               ),
@@ -648,18 +581,18 @@ class _DetailRow extends StatelessWidget {
   (Uri, IconData)? _link() {
     switch (label) {
       case 'Email1' || 'Email2':
-        return value.contains('@') ? (emailUri(value.trim()), Icons.mail_outline_rounded) : null;
+        return value.contains('@') ? (emailUri(value.trim()), AppIcons.mail) : null;
       case 'Contact1' || 'Contact2' || 'Contact3':
-        return whatsappNumber(value).length >= 6 ? (phoneUri(value), Icons.call_outlined) : null;
+        return whatsappNumber(value).length >= 6 ? (phoneUri(value), AppIcons.phone) : null;
       case 'Website':
         final uri = _web(value);
-        return uri == null ? null : (uri, Icons.open_in_new_rounded);
+        return uri == null ? null : (uri, AppIcons.externalLink);
       case 'Address':
         // The whole address (street, city, state, country, zip) on the map.
         final where = ['Address', 'City', 'State', 'Zip Code', 'Country'].map((c) => contact[c]).whereType<String>().join(', ');
         return (
           Uri.parse('https://www.google.com/maps/search/?api=1&query=${Uri.encodeQueryComponent(where)}'),
-          Icons.map_outlined,
+          AppIcons.map,
         );
       default:
         return null;
@@ -675,7 +608,7 @@ class _DetailRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final link = _link();
     final isPhone = label.startsWith('Contact') && link != null;
-    const linkStyle = TextStyle(fontSize: 14.5, color: AppColors.primary, fontWeight: FontWeight.w600);
+    const valueStyle = TextStyle(fontSize: 14, fontWeight: FontWeight.w500);
 
     Widget valueView;
     if (label == 'Social Media') {
@@ -690,57 +623,82 @@ class _DetailRow extends StatelessWidget {
               InkWell(
                 onTap: () => openLink(context, uri),
                 onLongPress: () => _copy(context, p),
-                child: Text(p, style: linkStyle),
+                child: Text(p, style: valueStyle.copyWith(color: AppColors.primary)),
               )
             else
-              Text(p, style: const TextStyle(fontSize: 14.5)),
+              Text(p, style: valueStyle),
         ],
       );
     } else if (link != null) {
       valueView = InkWell(
-        borderRadius: BorderRadius.circular(6),
         onTap: () => openLink(context, link.$1),
         onLongPress: () => _copy(context, value),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Flexible(child: Text(value, style: linkStyle)),
-            const SizedBox(width: 6),
-            Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: Icon(link.$2, size: 16, color: AppColors.primary),
-            ),
-          ],
-        ),
+        child: Text(value, style: valueStyle),
       );
     } else {
-      valueView = SelectableText(value, style: const TextStyle(fontSize: 14.5));
+      valueView = SelectableText(value, style: valueStyle);
     }
 
+    Widget action(String tip, Widget icon, Tone tone, VoidCallback onTap) => IconButton(
+          tooltip: tip,
+          style: IconButton.styleFrom(backgroundColor: tone.soft, foregroundColor: tone.strong, fixedSize: const Size(36, 36)),
+          padding: EdgeInsets.zero,
+          onPressed: onTap,
+          icon: icon,
+        );
+
     return Padding(
-      padding: EdgeInsets.fromLTRB(16, isPhone ? 2 : 10, isPhone ? 4 : 16, isPhone ? 2 : 10),
+      padding: const EdgeInsets.fromLTRB(14, 8, 8, 8),
       child: Row(
-        crossAxisAlignment: isPhone ? CrossAxisAlignment.center : CrossAxisAlignment.start,
         children: [
-          SizedBox(
-            width: 110,
-            child: Text(label, style: Theme.of(context).textTheme.bodySmall?.copyWith(fontSize: 13)),
+          Icon(_icon, size: 19, color: AppColors.primary),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [valueView, Text(_name, style: Theme.of(context).textTheme.bodySmall?.copyWith(fontSize: 11.5))],
+            ),
           ),
-          Expanded(child: valueView),
-          // Phones: WhatsApp too.
-          if (isPhone)
-            IconButton(
-              tooltip: 'WhatsApp',
-              onPressed: () => openLink(context, whatsappUri(value)),
-              icon: const FaIcon(FontAwesomeIcons.whatsapp, size: 20, color: Color(0xFF25D366)),
+          if (isPhone) ...[
+            action('Call', const BrandIcon.call(), callTone, () => openLink(context, link.$1)),
+            action('WhatsApp', const BrandIcon.whatsapp(), whatsappTone,
+                () => openLink(context, whatsappUri(value))),
+          ] else if (link != null)
+            action(
+              'Open',
+              switch (label) {
+                'Website' => const BrandIcon.globe(),
+                'Address' => const BrandIcon.pin(),
+                _ => const BrandIcon.gmail(size: 17),
+              },
+              label == 'Website' ? amberTone : emailTone,
+              () => openLink(context, link.$1),
             ),
         ],
       ),
     );
   }
+
+  String get _name => switch (label) {
+        'Contact1' => 'Mobile 1',
+        'Contact2' => 'Mobile 2',
+        'Contact3' => 'Mobile 3',
+        'Email1' => 'Email',
+        'Email2' => 'Email 2',
+        _ => label,
+      };
+
+  IconData get _icon => switch (label) {
+        'Contact1' || 'Contact2' || 'Contact3' => AppIcons.phone,
+        'Email1' || 'Email2' => AppIcons.mail,
+        'Website' || 'Social Media' => AppIcons.globe,
+        'Address' || 'City' || 'State' || 'Country' || 'Zip Code' => AppIcons.mapPin,
+        'Event' || 'Date' => AppIcons.calendar,
+        _ => AppIcons.text,
+      };
 }
 
-/// A light button under Ask Nitya ("Save contact", "Template email"): 48 high with 14 corners, like Ask Nitya.
+/// An outlined pill under Ask Nitya ("Save contact", "Email template").
 class _SmallAction extends StatelessWidget {
   const _SmallAction({required this.icon, required this.label, required this.onTap});
   final IconData icon;
@@ -748,37 +706,12 @@ class _SmallAction extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: AppColors.primarySoft,
-      borderRadius: BorderRadius.circular(14),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(14),
-        onTap: onTap,
-        child: SizedBox(
-          height: 48,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(icon, size: 19, color: AppColors.primary),
-                const SizedBox(width: 8),
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: AppColors.primary, fontWeight: FontWeight.w700, fontSize: 14),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => OutlinedButton.icon(
+        style: OutlinedButton.styleFrom(minimumSize: const Size(0, 42), padding: const EdgeInsets.symmetric(horizontal: 10)),
+        onPressed: onTap,
+        icon: Icon(icon, size: 18),
+        label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
+      );
 }
 
 /// "Ask Nitya": opens the AI chat about this card (answers from the card and the web).
@@ -790,13 +723,13 @@ class _AskNityaButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return DecoratedBox(
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(14),
-        gradient: const LinearGradient(colors: [AppColors.primary, Color(0xFF7C3AED)]),
+        borderRadius: BorderRadius.circular(99),
+        color: AppColors.primary,
       ),
       child: Material(
         type: MaterialType.transparency,
         child: InkWell(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(99),
           onTap: onTap,
           child: const SizedBox(
             height: 48,
@@ -804,11 +737,15 @@ class _AskNityaButton extends StatelessWidget {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(Icons.auto_awesome, color: Colors.white, size: 20),
+                BrandIcon.sparkles(color: Colors.white, size: 20),
                 SizedBox(width: 8),
-                Text('Ask Nitya', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 15)),
-                SizedBox(width: 6),
-                Text('· AI about this card', style: TextStyle(color: Color(0xDDFFFFFF), fontWeight: FontWeight.w500, fontSize: 13)),
+                Flexible(
+                  child: Text(
+                    'Ask Nitya about this card',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 14),
+                  ),
+                ),
               ],
             ),
           ),

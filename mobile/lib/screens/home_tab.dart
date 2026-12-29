@@ -1,3 +1,4 @@
+import '../app_icons.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -15,6 +16,7 @@ import '../theme.dart';
 import 'auth_layout.dart';
 import '../ui.dart';
 import '../user_sheet.dart';
+import 'chat_tab.dart';
 import 'contact_screen.dart';
 import 'delete_account_screen.dart';
 import 'email_templates_screen.dart';
@@ -36,14 +38,17 @@ class HomeTab extends StatelessWidget {
     final s = AppScope.of(context);
     final theme = Theme.of(context);
     final due = s.dueFollowUps;
-    final hot = s.contacts.where((c) => c.isHot).length;
     final recent = s.contacts.take(10).toList();
+    final plan = s.plan;
+    // Only what needs attention gets a strip; free scans left are in the header's pill.
+    final warn = plan != null &&
+        !s.unlimited &&
+        (!plan.canScan || (plan.expiresAt != null && plan.expiresAt!.difference(DateTime.now()).inDays < 15));
     return RefreshIndicator(
       onRefresh: s.reload,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
+        padding: withNavBar(context, const EdgeInsets.fromLTRB(24, 14, 24, 28)),
         children: [
-          // Hello, and the bell (follow-ups due).
           Row(
             children: [
               const MyAvatar(size: 46), // the account options are in the Profile tab
@@ -52,29 +57,48 @@ class HomeTab extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(greeting(), style: theme.textTheme.bodySmall?.copyWith(fontSize: 13)),
                     Text(
-                      s.session.displayName,
-                      style: theme.textTheme.titleLarge,
+                      '👋 Hi, ${s.session.displayName}',
+                      style: theme.textTheme.titleMedium,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
+                    Text(greeting(), style: theme.textTheme.bodySmall),
                   ],
                 ),
               ),
-              _RoundButton(
-                icon: Icons.notifications_none_rounded,
-                dot: due.isNotEmpty,
-                tooltip: 'Follow-ups due',
-                onTap: () => onGo(2),
-              ),
+              if (plan != null && !s.unlimited) _PlanPill(plan: plan),
             ],
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 18),
           _SearchBar(onTap: () => onGo(1, focusSearch: true)),
-          const SizedBox(height: 16),
-          _EventHero(onQr: () => openPage(context, const MyCardScreen())),
-          if (s.plan != null && !s.unlimited) _PlanStrip(plan: s.plan!),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              _QuickAction(
+                icon: AppIcons.idCard,
+                label: 'Share\nmy card',
+                onTap: () => openPage(context, const MyCardScreen()),
+              ),
+              const SizedBox(width: 8),
+              _QuickAction(
+                icon: AppIcons.network,
+                label: 'My\nnetwork',
+                onTap: () => openPage(context, const NetworkScreen()),
+              ),
+              const SizedBox(width: 8),
+              _QuickAction(
+                icon: AppIcons.mailCheck,
+                label: 'Email\ntemplate',
+                onTap: () => openPage(context, const EmailTemplatesScreen()),
+              ),
+              const SizedBox(width: 8),
+              _QuickAction(icon: AppIcons.fileSpreadsheet, label: 'Google\nSheet', onTap: () => openMySheet(context)),
+            ],
+          ),
+          const SizedBox(height: 14),
+          _SavingBanner(onGo: onGo),
+          if (warn) _PlanStrip(plan: plan),
           if (s.restoring)
             const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()))
           else ...[
@@ -82,116 +106,63 @@ class HomeTab extends StatelessWidget {
               const Padding(padding: EdgeInsets.only(top: 16), child: ConnectGooglePanel())
             else if (s.toSync > 0)
               const Padding(padding: EdgeInsets.only(top: 16), child: SyncBanner()),
-            const SizedBox(height: 16),
-            // The numbers, each opening its list.
-            Row(
-              children: [
-                _Stat(
-                  value: s.contacts.length,
-                  label: 'Contacts',
-                  icon: Icons.people_alt_rounded,
-                  tone: blueTone,
-                  onTap: () => onGo(1),
-                ),
-                const SizedBox(width: 10),
-                _Stat(
-                  value: hot,
-                  label: 'Hot leads',
-                  icon: Icons.local_fire_department_rounded,
-                  tone: redTone,
-                  onTap: () => onGo(1, filter: 'hot'),
-                ),
-                const SizedBox(width: 10),
-                _Stat(
-                  value: due.length,
-                  label: 'To follow up',
-                  icon: Icons.schedule_send_rounded,
-                  tone: followUpTone,
-                  onTap: () => onGo(2),
-                ),
-              ],
-            ),
-            SectionHeader('Follow up today', action: due.isEmpty ? null : 'See all', onAction: () => onGo(2)),
+            SectionHeader('Follow up today', action: due.isEmpty ? null : 'View All', onAction: () => onGo(2)),
             if (s.loading && s.contacts.isEmpty)
               const _LoadingRow('Loading your cards…')
             else if (s.loadError != null && s.contacts.isEmpty)
               Panel(child: Text("Couldn't load your cards: ${s.loadError}"))
             else if (due.isEmpty)
-              _EmptyNote(
-                icon: s.contacts.isEmpty ? Icons.style_outlined : Icons.celebration_outlined,
-                text: s.contacts.isEmpty
-                    ? 'No cards yet. Open Chat and send a card photo to add your first contact.'
-                    : 'All caught up. Nobody is waiting on you.',
-              )
+              _NothingDue(noCards: s.contacts.isEmpty)
             else
-              Panel(
-                padding: EdgeInsets.zero,
-                child: Column(
-                  children: [
-                    for (final (i, c) in due.take(4).indexed) ...[
-                      if (i > 0) const Divider(height: 1, indent: 72, endIndent: 16),
-                      _PriorityRow(contact: c),
-                    ],
-                  ],
-                ),
-              ),
+              for (final c in due.take(3))
+                Padding(padding: const EdgeInsets.only(bottom: 8), child: _PriorityRow(contact: c)),
             if (recent.isNotEmpty) ...[
-              SectionHeader('Recently added', action: 'See all', onAction: () => onGo(1)),
+              SectionHeader('Recently added', action: 'View All', onAction: () => onGo(1)),
               SizedBox(
                 height: 128,
                 child: ListView.separated(
                   scrollDirection: Axis.horizontal,
                   clipBehavior: Clip.none,
                   itemCount: recent.length,
-                  separatorBuilder: (_, _) => const SizedBox(width: 10),
+                  separatorBuilder: (_, _) => const SizedBox(width: 8),
                   itemBuilder: (context, i) => _RecentCard(contact: recent[i]),
                 ),
               ),
             ],
-            const SectionHeader('Quick actions'),
-            GridView.count(
-              crossAxisCount: 2,
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              mainAxisSpacing: 10,
-              crossAxisSpacing: 10,
-              childAspectRatio: 2.3,
-              children: [
-                _QuickAction(
-                  icon: Icons.qr_code_2_rounded,
-                  label: 'My card',
-                  tone: blueTone,
-                  onTap: () => openPage(context, const MyCardScreen()),
-                ),
-                _QuickAction(
-                  icon: Icons.travel_explore_rounded,
-                  label: 'My network',
-                  tone: greenTone,
-                  onTap: () => openPage(context, const NetworkScreen()),
-                ),
-                _QuickAction(
-                  icon: Icons.mark_email_read_outlined,
-                  label: 'Email templates',
-                  tone: emailTone,
-                  onTap: () => openPage(context, const EmailTemplatesScreen()),
-                ),
-                s.connected || s.unlimited
-                    ? _QuickAction(
-                        icon: Icons.table_chart_outlined,
-                        label: 'Google Sheet',
-                        tone: amberTone,
-                        onTap: () => openMySheet(context),
-                      )
-                    : _QuickAction(
-                        icon: Icons.workspace_premium_outlined,
-                        label: 'My plan',
-                        tone: amberTone,
-                        onTap: () => openPage<void>(context, const PlansScreen()),
-                      ),
-              ],
-            ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+/// Top right: "Pro" on a plan, otherwise the free scans left. Tap for the plans.
+class _PlanPill extends StatelessWidget {
+  const _PlanPill({required this.plan});
+  final PlanStatus plan;
+
+  @override
+  Widget build(BuildContext context) {
+    final left = plan.scansLeft ?? 0;
+    final label = plan.onPlan && plan.canScan ? 'Pro' : '$left ${left == 1 ? 'scan' : 'scans'} left';
+    return Material(
+      color: AppColors.primarySoft,
+      shape: const StadiumBorder(side: BorderSide(color: Color(0x337C5CFF))),
+      child: InkWell(
+        customBorder: const StadiumBorder(),
+        onTap: () => openPage<void>(context, const PlansScreen()),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          child: Row(
+            children: [
+              if (plan.onPlan && plan.canScan) ...[
+                const Icon(AppIcons.crown, size: 16, color: AppColors.primary),
+                const SizedBox(width: 4),
+              ],
+              Text(label, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -206,25 +177,24 @@ class _SearchBar extends StatelessWidget {
   Widget build(BuildContext context) {
     return Material(
       color: AppColors.surface,
-      shape: StadiumBorder(side: BorderSide(color: AppColors.border)),
+      shape: const StadiumBorder(side: BorderSide(color: AppColors.border)),
       child: InkWell(
         customBorder: const StadiumBorder(),
         onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+        child: const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 16, vertical: 13),
           child: Row(
             children: [
-              const Icon(Icons.search_rounded, color: AppColors.muted, size: 22),
-              const SizedBox(width: 10),
-              const Expanded(
+              Icon(AppIcons.search, color: AppColors.text, size: 20),
+              SizedBox(width: 10),
+              Expanded(
                 child: Text(
-                  'Search contacts, companies, notes…',
+                  'Search with name, status, tag, etc...',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: AppColors.muted, fontSize: 15),
+                  style: TextStyle(color: AppColors.muted, fontSize: 13.5),
                 ),
               ),
-              Icon(Icons.auto_awesome, color: aiTone.strong, size: 18),
             ],
           ),
         ),
@@ -233,124 +203,110 @@ class _SearchBar extends StatelessWidget {
   }
 }
 
-/// The dark card at the top: the event new cards are saved to (tap to change it) and how many cards you have from
-/// it, today and this week; and Share my QR.
-class _EventHero extends StatelessWidget {
-  const _EventHero({required this.onQr});
-  final VoidCallback onQr;
+/// One of the four shortcuts under the search box.
+class _QuickAction extends StatelessWidget {
+  const _QuickAction({required this.icon, required this.label, required this.onTap});
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(14),
+      side: const BorderSide(color: AppColors.border),
+    );
+    return Expanded(
+      child: Material(
+        color: AppColors.surface,
+        shape: shape,
+        child: InkWell(
+          customBorder: shape,
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
+            child: Column(
+              children: [
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    const Positioned(right: -3, bottom: -2, child: CircleAvatar(radius: 6, backgroundColor: AppColors.lime)),
+                    Icon(icon, size: 24, color: AppColors.primary),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  label,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, height: 1.2),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The purple strip: the event new cards are saved to (tap to change it) and the Scan button.
+class _SavingBanner extends StatelessWidget {
+  const _SavingBanner({required this.onGo});
+  final GoToTab onGo;
+
+  /// The same camera as the Chat's: the photo is sent there and read in the background.
+  Future<void> _scan(BuildContext context) async {
+    final s = AppScope.read(context);
+    if (!await ensureCanScan(context) || !context.mounted) return;
+    final photo = await takeCardPhoto();
+    if (photo == null) return;
+    await s.queue.add([photo.path]);
+    if (!context.mounted) return;
+    onGo(4);
+    snack(context, 'Card sent. It is read in the background.', kind: Toast.info);
+  }
 
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
-    final event = s.currentEvent;
-    final atEvent = event == null ? 0 : s.contacts.where((c) => c.event?.trim() == event).length;
-    final big = event == null ? s.savedToday : atEvent;
-    final bigLabel = event == null
-        ? (big == 1 ? 'card today' : 'cards today')
-        : (big == 1 ? 'card from this event' : 'cards from this event');
     return Container(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(22),
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [AppColors.navy, Color(0xFF22306A)],
-        ),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Stack(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(color: AppColors.banner, borderRadius: BorderRadius.circular(14)),
+      child: Row(
         children: [
-          Positioned(
-            right: -46,
-            top: -46,
-            child: Container(
-              width: 160,
-              height: 160,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(color: const Color(0x1AFFFFFF), width: 20),
-              ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'SAVING NEW CARDS TO',
-                  style: TextStyle(color: Color(0xFF93A8F5), fontWeight: FontWeight.w800, fontSize: 11.5, letterSpacing: 1.1),
-                ),
-                const SizedBox(height: 8),
-                // The event: tap to pick another (the same menu as in the Chat).
-                Builder(
-                  builder: (chipContext) => Material(
-                    color: const Color(0x1FFFFFFF),
-                    shape: const StadiumBorder(),
-                    child: InkWell(
-                      customBorder: const StadiumBorder(),
-                      onTap: () => chooseEvent(chipContext, dropdown: true),
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(12, 7, 8, 7),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(Icons.calendar_month_outlined, color: Colors.white, size: 18),
-                            const SizedBox(width: 8),
-                            Flexible(
-                              child: Text(
-                                event ?? 'No event',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 15),
-                              ),
-                            ),
-                            const Icon(Icons.keyboard_arrow_down_rounded, color: Colors.white, size: 20),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 18),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
+          Expanded(
+            child: Builder(
+              builder: (chip) => InkWell(
+                onTap: () => chooseEvent(chip),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      '$big',
-                      style: const TextStyle(color: Colors.white, fontSize: 40, fontWeight: FontWeight.w800, height: 1),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.only(bottom: 4),
-                        child: Text(bigLabel, style: const TextStyle(color: Color(0xFFC5CDE0), fontSize: 14.5)),
-                      ),
+                    const Text('Saving cards in', style: TextStyle(color: Colors.white, fontSize: 13)),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            s.currentEvent ?? 'No event',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        const Icon(AppIcons.chevronDown, color: Colors.white, size: 20),
+                      ],
                     ),
                   ],
                 ),
-                const SizedBox(height: 6),
-                Text(
-                  '${s.savedToday} today  ·  ${s.savedThisWeek} this week',
-                  style: const TextStyle(color: Color(0xFF93A8F5), fontSize: 13, fontWeight: FontWeight.w600),
-                ),
-                const SizedBox(height: 18),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton.icon(
-                    onPressed: onQr,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: Colors.white,
-                      foregroundColor: AppColors.navy,
-                      minimumSize: const Size(0, 48),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                    ),
-                    icon: const Icon(Icons.qr_code_2_rounded, size: 20),
-                    label: const Text('Share my QR', style: TextStyle(fontWeight: FontWeight.w800)),
-                  ),
-                ),
-              ],
+              ),
             ),
+          ),
+          const SizedBox(width: 10),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(minimumSize: const Size(0, 42), padding: const EdgeInsets.symmetric(horizontal: 16)),
+            onPressed: () => _scan(context),
+            icon: const Icon(AppIcons.scanLine, size: 18),
+            label: const Text('Scan'),
           ),
         ],
       ),
@@ -358,52 +314,61 @@ class _EventHero extends StatelessWidget {
   }
 }
 
-/// A number in a coloured tile (Contacts, Hot leads, To follow up); tap for the list.
-class _Stat extends StatelessWidget {
-  const _Stat({required this.value, required this.label, required this.icon, required this.tone, this.onTap});
-  final int value;
-  final String label;
-  final IconData icon;
-  final Tone tone;
-  final VoidCallback? onTap;
+/// Nobody is waiting: two clipped sheets of paper and a line of text.
+class _NothingDue extends StatelessWidget {
+  const _NothingDue({required this.noCards});
+  final bool noCards;
+
+  static Widget _sheet(double angle) => Transform.rotate(
+        angle: angle,
+        child: SizedBox(
+          width: 74,
+          height: 100,
+          child: Stack(
+            alignment: Alignment.topCenter,
+            children: [
+              Container(
+                margin: const EdgeInsets.only(top: 7),
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: const Color(0x66000000)),
+                ),
+              ),
+              Container(
+                width: 36,
+                height: 14,
+                decoration: BoxDecoration(color: AppColors.primary, borderRadius: BorderRadius.circular(4)),
+              ),
+            ],
+          ),
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
-    return Expanded(
-      child: Material(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(18),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(18),
-          onTap: onTap,
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: AppColors.border),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 16),
+      child: Column(
+        children: [
+          SizedBox(
+            width: 130,
+            height: 120,
+            child: Stack(
               children: [
-                Container(
-                  width: 34,
-                  height: 34,
-                  decoration: BoxDecoration(color: tone.soft, borderRadius: BorderRadius.circular(10)),
-                  child: Icon(icon, size: 19, color: tone.strong),
-                ),
-                const SizedBox(height: 10),
-                Text('$value', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: AppColors.text)),
-                const SizedBox(height: 2),
-                Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: AppColors.muted, fontSize: 12.5, fontWeight: FontWeight.w600),
-                ),
+                Positioned(left: 8, top: 0, child: _sheet(-0.25)),
+                Positioned(right: 8, top: 16, child: _sheet(0)),
               ],
             ),
           ),
-        ),
+          const SizedBox(height: 12),
+          Text(noCards ? 'No cards yet.' : 'No follow-ups today.', style: const TextStyle(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 4),
+          Text(
+            noCards ? 'Scan a card to add your first contact.' : 'Add a contact to stay in touch.',
+            style: const TextStyle(color: AppColors.muted, fontSize: 13),
+          ),
+        ],
       ),
     );
   }
@@ -442,7 +407,7 @@ class _RecentCard extends StatelessWidget {
                       const Positioned(
                         right: -4,
                         bottom: -2,
-                        child: Icon(Icons.local_fire_department_rounded, color: Color(0xFFDC2626), size: 18),
+                        child: Icon(AppIcons.flame, color: Color(0xFFDC2626), size: 18),
                       ),
                   ],
                 ),
@@ -471,73 +436,7 @@ class _RecentCard extends StatelessWidget {
   }
 }
 
-/// A shortcut tile under Quick actions.
-class _QuickAction extends StatelessWidget {
-  const _QuickAction({required this.icon, required this.label, required this.tone, required this.onTap});
-  final IconData icon;
-  final String label;
-  final Tone tone;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: AppColors.surface,
-      borderRadius: BorderRadius.circular(16),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: AppColors.border),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 38,
-                height: 38,
-                decoration: BoxDecoration(color: tone.soft, borderRadius: BorderRadius.circular(12)),
-                child: Icon(icon, size: 20, color: tone.strong),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  label,
-                  maxLines: 2,
-                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, height: 1.2),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// A quiet line when a section has nothing in it.
-class _EmptyNote extends StatelessWidget {
-  const _EmptyNote({required this.icon, required this.text});
-  final IconData icon;
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Panel(
-      child: Row(
-        children: [
-          Icon(icon, color: AppColors.muted),
-          const SizedBox(width: 12),
-          Expanded(child: Text(text, style: const TextStyle(color: AppColors.muted, fontSize: 14))),
-        ],
-      ),
-    );
-  }
-}
-
-/// Under the hero: free scans left, or no scans left, or the plan ending soon.
+/// Under the banner: no scans left, or the plan ending soon.
 /// Nothing while a plan is running (its scan limit is soft, so it never runs low).
 class _PlanStrip extends StatelessWidget {
   const _PlanStrip({required this.plan});
@@ -570,7 +469,7 @@ class _PlanStrip extends StatelessWidget {
         child: Row(
           children: [
             Icon(
-              warn ? Icons.error_outline_rounded : Icons.bolt_rounded,
+              warn ? AppIcons.circleAlert : AppIcons.zap,
               color: warn ? AppColors.hot : AppColors.primary,
               size: 20,
             ),
@@ -590,7 +489,7 @@ class _PlanStrip extends StatelessWidget {
                 fontSize: 13.5,
               ),
             ),
-            Icon(Icons.chevron_right_rounded, color: warn ? AppColors.hot : AppColors.primary),
+            Icon(AppIcons.chevronRight, color: warn ? AppColors.hot : AppColors.primary),
           ],
         ),
       ),
@@ -598,54 +497,7 @@ class _PlanStrip extends StatelessWidget {
   }
 }
 
-class _RoundButton extends StatelessWidget {
-  const _RoundButton({required this.icon, required this.onTap, this.dot = false, this.tooltip});
-  final IconData icon;
-  final VoidCallback onTap;
-  final bool dot;
-  final String? tooltip;
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip ?? '',
-      child: InkWell(
-        customBorder: const CircleBorder(),
-        onTap: onTap,
-        child: Container(
-          width: 44,
-          height: 44,
-          decoration: BoxDecoration(
-            color: AppColors.surface,
-            shape: BoxShape.circle,
-            border: Border.all(color: AppColors.border),
-          ),
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              Icon(icon, color: AppColors.navy),
-              if (dot)
-                Positioned(
-                  top: 10,
-                  right: 11,
-                  child: Container(
-                    width: 9,
-                    height: 9,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFF59E0B),
-                      shape: BoxShape.circle,
-                      border: Border.all(color: Colors.white, width: 1.5),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
+/// One person to follow up today, with the send button.
 class _PriorityRow extends StatelessWidget {
   const _PriorityRow({required this.contact});
   final Contact contact;
@@ -653,54 +505,37 @@ class _PriorityRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = contact;
-    final sub = c.note ?? c.roleLine;
-    return InkWell(
+    final sub = c.roleLine.isNotEmpty ? c.roleLine : (c.note ?? '');
+    return Panel(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
       onTap: () => openPage(context, ContactScreen(contact: c)),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
-        child: Row(
-          children: [
-            Initials(c.initials),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          c.title,
-                          style: Theme.of(context).textTheme.titleMedium,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      if (c.isHot) ...[const SizedBox(width: 8), const StatusBadge('Hot')],
-                    ],
-                  ),
-                  if (sub.isNotEmpty)
-                    Text(
-                      sub,
-                      style: Theme.of(context).textTheme.bodySmall,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                ],
-              ),
+      child: Row(
+        children: [
+          Initials(c.initials),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  c.title,
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(fontSize: 15),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                if (sub.isNotEmpty)
+                  Text(sub, style: Theme.of(context).textTheme.bodySmall, maxLines: 1, overflow: TextOverflow.ellipsis),
+              ],
             ),
-            const SizedBox(width: 8),
-            IconButton.filled(
-              tooltip: 'Follow up',
-              style: IconButton.styleFrom(
-                backgroundColor: followUpTone.strong,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-              onPressed: () => openPage(context, FollowUpScreen(contact: c)),
-              icon: const Icon(Icons.schedule_send_rounded, color: Colors.white, size: 20),
-            ),
-          ],
-        ),
+          ),
+          const SizedBox(width: 8),
+          IconButton.filled(
+            tooltip: 'Follow up',
+            style: IconButton.styleFrom(backgroundColor: AppColors.limeSoft, fixedSize: const Size(44, 44)),
+            onPressed: () => openPage(context, FollowUpScreen(contact: c)),
+            icon: const Icon(AppIcons.send, color: AppColors.text, size: 20),
+          ),
+        ],
       ),
     );
   }
@@ -754,7 +589,7 @@ class _ConnectGooglePanelState extends State<ConnectGooglePanel> {
     final collapsed = widget.collapsible && !_open;
     final title = Row(
       children: [
-        const Icon(Icons.add_to_drive_outlined, color: AppColors.primary),
+        const Icon(AppIcons.hardDriveUpload, color: AppColors.primary),
         const SizedBox(width: 8),
         const Expanded(
           child: Text('Connect Google Drive', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
@@ -763,7 +598,7 @@ class _ConnectGooglePanelState extends State<ConnectGooglePanel> {
           AnimatedRotation(
             turns: _open ? 0.5 : 0,
             duration: const Duration(milliseconds: 200),
-            child: const Icon(Icons.keyboard_arrow_down_rounded, color: AppColors.primary),
+            child: const Icon(AppIcons.chevronDown, color: AppColors.primary),
           ),
       ],
     );
@@ -842,7 +677,7 @@ Future<void> askToSync(BuildContext context, AppState s) async {
           ' will be removed from the Sheet. ';
   final ok = await confirm(
     context,
-    icon: Icons.cloud_upload_outlined,
+    icon: AppIcons.cloudUpload,
     title: 'Sync ${n + deleted == 1 ? 'this card' : '${n + deleted} cards'} to Google Drive?',
     message: '$cards$removed'
         'Update "$sheetName" in your Google Drive now?\n\n'
@@ -870,7 +705,7 @@ class SyncBanner extends StatelessWidget {
       color: amberTone.soft,
       child: Row(
         children: [
-          Icon(Icons.cloud_off_rounded, color: amberTone.strong),
+          Icon(AppIcons.cloudOff, color: amberTone.strong),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
@@ -923,7 +758,7 @@ class NotSyncedBadge extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(Icons.cloud_off_rounded, size: 13, color: amberTone.strong),
+        Icon(AppIcons.cloudOff, size: 13, color: amberTone.strong),
         const SizedBox(width: 4),
         Text('Not synced', style: TextStyle(color: amberTone.strong, fontWeight: FontWeight.w700, fontSize: 12.5)),
       ],
@@ -963,71 +798,70 @@ class AccountMenu extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
+    Widget group(List<Widget> rows) => Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Panel(padding: const EdgeInsets.symmetric(vertical: 6), child: Column(children: rows)),
+        );
     return Column(
-      mainAxisSize: MainAxisSize.min,
       children: [
+        group([
         if (!s.unlimited) ...[
-          ListTile(
-            leading: const Icon(Icons.workspace_premium_outlined),
+          _MenuRow(
+            leading: const Icon(AppIcons.crown),
             title: const Text('My plan'),
             subtitle: s.plan == null ? null : Text(_planLine(s.plan!)),
             onTap: () {
               openPage<void>(context, const PlansScreen());
             },
           ),
-          ListTile(
-            leading: const Icon(Icons.receipt_long_outlined),
+          _MenuRow(
+            leading: const Icon(AppIcons.receiptText),
             title: const Text('Purchase history'),
             onTap: () {
               openPage<void>(context, const PurchaseHistoryScreen());
             },
           ),
         ],
-        ListTile(
-          leading: const Icon(Icons.file_download_outlined),
-          title: const Text('Export cards'),
-          subtitle: const Text('Excel, CSV or a contacts file'),
-          onTap: () => exportCards(context, s.contacts),
-        ),
-        ListTile(
-          leading: const Icon(Icons.qr_code_2),
+        _MenuRow(
+          leading: const Icon(AppIcons.qrCode),
           title: const Text('My card'),
           onTap: () {
             openPage(context, const MyCardScreen());
           },
         ),
-        ListTile(
-          leading: const Icon(Icons.travel_explore_rounded),
+        _MenuRow(
+          leading: const Icon(AppIcons.globe),
           title: const Text('My network'),
           subtitle: const Text('NoKard users near you, on a map'),
           onTap: () {
             openPage(context, const NetworkScreen());
           },
         ),
-        ListTile(
-          leading: const Icon(Icons.mark_email_read_outlined),
+        ]),
+        group([
+        _MenuRow(
+          leading: const Icon(AppIcons.mailCheck),
           title: const Text('Email templates'),
-          subtitle: const Text('Emails sent to the people you meet'),
           onTap: () {
             openPage(context, const EmailTemplatesScreen());
           },
         ),
         if (s.connected)
-          ListTile(
-            leading: const Icon(Icons.table_chart_outlined),
+          _MenuRow(
+            leading: const Icon(AppIcons.fileSpreadsheet),
             title: const Text('Open my Google Sheet'),
             onTap: () {
                 openMySheet(context);
             },
           ),
         if (s.connected)
-          ListTile(
-            leading: const Icon(Icons.link_off),
+          _MenuRow(
+            leading: const Icon(AppIcons.unlink),
             title: const Text('Disconnect Google'),
             onTap: () async {
                 final ok = await confirm(
                 context,
-                icon: Icons.link_off_rounded,
+                icon: AppIcons.unlink,
                 title: 'Disconnect Google?',
                 message: 'NoKard will stop saving cards to your Google Sheet and sending template emails from '
                     'this Gmail. Your sheet and photos stay in ${s.googleEmail}, and you can connect again any time.',
@@ -1041,31 +875,21 @@ class AccountMenu extends StatelessWidget {
           ),
         // Staff (made in the admin panel) can send people the link to the latest app.
         if (s.session.appLink != null)
-          ListTile(
-            leading: const Icon(Icons.share_outlined),
+          _MenuRow(
+            leading: const Icon(AppIcons.share2),
             title: const Text('Share app'),
-            subtitle: const Text('Send the download link on WhatsApp'),
+            subtitle: const Text('Send the link on WhatsApp'),
             onTap: () {
                 shareAppOnWhatsApp(context, s.session.appLink!);
             },
           ),
-        ListTile(
-          leading: const Icon(Icons.gavel_outlined),
-          title: const Text('Terms & Conditions'),
-          onTap: () => openLegalPage(context, LegalPage.terms),
-        ),
-        ListTile(
-          leading: const Icon(Icons.privacy_tip_outlined),
-          title: const Text('Privacy Policy'),
-          onTap: () => openLegalPage(context, LegalPage.privacy),
-        ),
-        ListTile(
-          leading: const Icon(Icons.logout),
-          title: const Text('Log out'),
+        _MenuRow(
+          leading: const Icon(AppIcons.logOut, color: AppColors.danger),
+          title: const Text('Log out', style: TextStyle(color: AppColors.danger)),
           onTap: () async {
             final ok = await confirm(
               context,
-              icon: Icons.logout_rounded,
+              icon: AppIcons.logOut,
               title: 'Log out?',
               message: 'Your cards stay saved. Log in again any time to see them.',
               confirmLabel: 'Log out',
@@ -1077,13 +901,81 @@ class AccountMenu extends StatelessWidget {
             goToLogin(context); // sends it before the login is cleared
           },
         ),
-        ListTile(
-          leading: const Icon(Icons.delete_forever_outlined, color: Color(0xFFDC2626)),
+        ]),
+        group([
+        _MenuRow(
+          leading: const Icon(AppIcons.download),
+          title: const Text('Export cards'),
+          subtitle: const Text('Excel, CSV or a contacts file'),
+          onTap: () => exportCards(context, s.contacts),
+        ),
+        _MenuRow(
+          leading: const Icon(AppIcons.gavel),
+          title: const Text('Terms & Conditions'),
+          onTap: () => openLegalPage(context, LegalPage.terms),
+        ),
+        _MenuRow(
+          leading: const Icon(AppIcons.shieldCheck),
+          title: const Text('Privacy Policy'),
+          onTap: () => openLegalPage(context, LegalPage.privacy),
+        ),
+        _MenuRow(
+          leading: const Icon(AppIcons.trash, color: Color(0xFFDC2626)),
           title: const Text('Delete account', style: TextStyle(color: Color(0xFFDC2626))),
           subtitle: const Text('Erase your account and its data'),
           onTap: () => openPage<void>(context, const DeleteAccountScreen()),
         ),
+        ]),
       ],
+    );
+  }
+}
+
+/// One account option: a purple icon in a lilac circle, the label and a chevron.
+class _MenuRow extends StatelessWidget {
+  const _MenuRow({required this.leading, required this.title, required this.onTap, this.subtitle});
+  final Icon leading;
+  final Widget title;
+  final Widget? subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = leading.color ?? AppColors.primary;
+    // Every row is the same height, with a line under its name or without (taller only for large system text).
+    return InkWell(
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 44),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+          child: Row(
+            children: [
+              CircleAvatar(
+                radius: 16,
+                backgroundColor: color.withValues(alpha: 0.1),
+                child: Icon(leading.icon, size: 17, color: color),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    DefaultTextStyle.merge(style: const TextStyle(fontSize: 13.5, height: 1.25), child: title),
+                    if (subtitle != null)
+                      DefaultTextStyle.merge(
+                        style: const TextStyle(fontSize: 11, height: 1.25, color: AppColors.muted),
+                        child: subtitle!,
+                      ),
+                  ],
+                ),
+              ),
+              const Icon(AppIcons.chevronRight, size: 16, color: AppColors.muted),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

@@ -1,6 +1,8 @@
+import '../app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
+import '../theme.dart';
 import '../validators.dart';
 import 'auth_layout.dart';
 
@@ -69,7 +71,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     return AuthLayout(
       title: 'Forgot password',
       subtitle: _sent ? 'If that account exists, a code is on its way to its email.' : "We'll email you a code.",
-      topLeft: HeaderButton(icon: Icons.arrow_back_rounded, tooltip: 'Back', onTap: () => Navigator.pop(context)),
+      topLeft: HeaderButton(icon: AppIcons.arrowLeft, tooltip: 'Back', onTap: () => Navigator.pop(context)),
       children: [
         TextField(
           controller: _login,
@@ -79,7 +81,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
           keyboardType: TextInputType.emailAddress,
           autofillHints: const [AutofillHints.username, AutofillHints.email],
           onSubmitted: (_) => _busy || _sent ? null : _sendCode(),
-          decoration: const InputDecoration(labelText: 'Username or email', prefixIcon: Icon(Icons.alternate_email)),
+          decoration: const InputDecoration(labelText: 'Username or email', prefixIcon: Icon(AppIcons.atSign)),
         ),
         if (_sent) ...[
           const SizedBox(height: 14),
@@ -88,7 +90,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
             keyboardType: TextInputType.number,
             maxLength: 6,
             autofillHints: const [AutofillHints.oneTimeCode],
-            decoration: const InputDecoration(labelText: '6-digit code', prefixIcon: Icon(Icons.pin_outlined), counterText: ''),
+            decoration: const InputDecoration(labelText: '6-digit code', prefixIcon: Icon(AppIcons.keyRound), counterText: ''),
           ),
           const SizedBox(height: 14),
           TextField(
@@ -101,10 +103,10 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
             decoration: InputDecoration(
               labelText: 'New password',
               helperText: 'At least 8 characters',
-              prefixIcon: const Icon(Icons.lock_outline),
+              prefixIcon: const Icon(AppIcons.lock),
               suffixIcon: IconButton(
                 tooltip: _showPassword ? 'Hide password' : 'Show password',
-                icon: Icon(_showPassword ? Icons.visibility_off : Icons.visibility),
+                icon: Icon(_showPassword ? AppIcons.eyeOff : AppIcons.eye),
                 onPressed: () => setState(() => _showPassword = !_showPassword),
               ),
             ),
@@ -116,7 +118,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
           style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(54)),
           onPressed: _busy ? null : (_sent ? _reset : _sendCode),
           child: _busy
-              ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))
+              ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: AppColors.text))
               : Text(_sent ? 'Set new password' : 'Email me a code'),
         ),
         if (_sent)

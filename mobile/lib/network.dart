@@ -1,4 +1,4 @@
-/// My network: app users who turn it on share where they are, and see the others who did within 1–30 km.
+/// My network: app users who turn it on share where they are, and see the others who did within 1–50 km.
 /// The server keeps who is on (the same on every phone); turning it off forgets the location. The location is sent
 /// while the app is open (opening it, coming back to it, and every minute on the map), never in the background.
 library;
@@ -14,7 +14,7 @@ import 'activity.dart';
 import 'push.dart';
 
 const minKm = 1;
-const maxKm = 30;
+const maxKm = 50;
 const defaultKm = 5;
 
 class NearbyPerson {

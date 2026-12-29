@@ -27,6 +27,10 @@ export type UserRecord = {
   roleId?: string;
   /** When the password was last set; logins from before then are signed out. */
   passwordChanged?: string;
+  /** The username was made from the email (email-only or Google sign-up). */
+  usernameAuto?: boolean;
+  /** The username picked later, in Complete your profile: another way to log in. */
+  loginName?: string;
   /** The linked Google account ("Continue with Google"). */
   googleSub?: string;
   /** Set when the admin removed the user (soft delete), or the user deleted their account. */
@@ -87,6 +91,8 @@ function toUser(r: Row): UserRecord {
     ...(r.role_id != null ? { roleId: r.role_id } : {}),
     ...(r.password_changed != null ? { passwordChanged: isoOrUndef(r.password_changed) } : {}),
     ...(r.google_sub != null ? { googleSub: r.google_sub } : {}),
+    ...(r.username_auto ? { usernameAuto: true } : {}),
+    ...(r.login_name != null ? { loginName: r.login_name } : {}),
     ...(r.removed_at != null ? { removedAt: iso(r.removed_at) } : {}),
     ...(r.self_deleted_at != null ? { deletedByUser: true } : {}),
   };
@@ -140,13 +146,51 @@ export class UserStore {
     ]);
   }
 
+  /** The active user with this picked login name. */
+  async findByLoginName(name: string): Promise<UserRecord | undefined> {
+    const [r] = await this.db.query("select * from users where login_name = $1 and removed_at is null", [normalizeUsername(name)]);
+    return r ? toUser(r) : undefined;
+  }
+
+  /** The active user someone means when logging in: by username, picked login name or email. */
+  async findByLogin(login: string): Promise<UserRecord | undefined> {
+    return (
+      (await this.find(login)) ??
+      (await this.findByLoginName(login)) ??
+      (login.includes("@") ? await this.findByEmail(login) : undefined)
+    );
+  }
+
+  /** True if someone has this as their username or login name (removed users' names stay reserved). */
+  async nameTaken(name: string, except?: string): Promise<boolean> {
+    const n = normalizeUsername(name);
+    const rows = await this.db.query("select username from users where username = $1 or login_name = $1", [n]);
+    return rows.some((r) => r.username !== except);
+  }
+
+  /** The login name the user picked. False if someone else has it. */
+  async setLoginName(username: string, name: string): Promise<boolean> {
+    if (await this.nameTaken(name, username)) return false;
+    try {
+      await this.db.query("update users set login_name = $2 where username = $1", [username, normalizeUsername(name)]);
+    } catch (e) {
+      if (isDuplicate(e)) return false;
+      throw e;
+    }
+    return true;
+  }
+
+  async markUsernameAuto(username: string) {
+    await this.db.query("update users set username_auto = true where username = $1", [normalizeUsername(username)]);
+  }
+
   /** A free username made from an email: "asha.patel@gmail.com" → "asha.patel", or "asha.patel2" if taken. */
   async freeUsername(email: string): Promise<string> {
     let base = email.split("@")[0].toLowerCase().replace(/[^a-z0-9._-]/g, "").replace(/^[^a-z0-9]+/, "").slice(0, 40);
     if (base.length < 2) base = `user${base}`;
     for (let n = 1; n < 1000; n++) {
       const name = n === 1 ? base : `${base}${n}`;
-      if (validUsername(name) && !(await this.findAny(name))) return name; // removed users' names stay reserved
+      if (validUsername(name) && !(await this.nameTaken(name))) return name; // removed users' names stay reserved
     }
     return `${base}${Date.now() % 100000}`;
   }
@@ -171,7 +215,7 @@ export class UserStore {
 
   /** Returns the user if the password matches, else null. Takes the same time either way. Accepts the email too. */
   async verify(username: string, password: string): Promise<UserRecord | null> {
-    const user = (await this.find(username)) ?? (username.includes("@") ? await this.findByEmail(username) : undefined);
+    const user = await this.findByLogin(username);
     const salt = user ? Buffer.from(user.salt, "base64") : randomBytes(16);
     const hash = await hashPassword(password, salt);
     if (!user) return null;
@@ -298,6 +342,7 @@ export class UserStore {
       await q.query("delete from email_outbox where user_id = $1", [u.id]); // clicks go with them
       await q.query("delete from email_templates where user_id = $1", [u.id]); // attachments go with them
       await q.query("delete from events where user_id = $1", [u.id]);
+      await q.query("delete from event_responses where user_id = $1", [u.id]);
       await q.query("delete from network where user_id = $1", [u.id]);
       await q.query("delete from nitya_messages where user_id = $1", [u.id]);
       await q.query("delete from nitya_research where user_id = $1", [u.id]);
@@ -308,7 +353,7 @@ export class UserStore {
         u.username,
       ]);
       await q.query(
-        `update users set name = null, email = null, phone = null, removed_email = null, google_sub = null, role_id = null,
+        `update users set name = null, email = null, phone = null, login_name = null, removed_email = null, google_sub = null, role_id = null,
            salt = $2, hash = $3, password_changed = now(), removed_at = now(), self_deleted_at = now()
          where id = $1`,
         [u.id, randomBytes(16).toString("hex"), randomBytes(32).toString("hex")],

@@ -11,7 +11,7 @@ const ALERT_AFTER = 5;
 
 /** The account a username or email means, so both names share one limit. */
 async function accountFor(login: string): Promise<UserRecord | undefined> {
-  return (await deps.users.find(login)) ?? (login.includes("@") ? await deps.users.findByEmail(login) : undefined);
+  return await deps.users.findByLogin(login);
 }
 
 /**

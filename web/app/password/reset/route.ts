@@ -16,7 +16,7 @@ export const POST = route(async (req) => {
   const { login, code, password } = parsed.data;
   if (!(await deps.security.take([{ key: `reset-ip:${clientIp(req)}`, limit: 30, minutes: 15 }])))
     throw new HttpError(429, "Too many tries. Wait 15 minutes and try again.");
-  const user = (await deps.users.find(login)) ?? (login.includes("@") ? await deps.users.findByEmail(login) : undefined);
+  const user = await deps.users.findByLogin(login);
   if (!user?.email || !(await deps.emailCodes.check("password", user.email, code, deps.sessionSecret))) throw new HttpError(400, WRONG_CODE);
   await deps.users.setPassword(user.username, { password, create: false });
   await deps.users.markEmailVerified(user.username);

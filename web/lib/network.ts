@@ -1,12 +1,12 @@
 /**
  * "My network" in the app: users who turn it on share where they are, and see the others who did within a distance
- * they choose (1–30 km). Only someone who is on can see the others. A location older than SEEN_WITHIN_HOURS isn't
+ * they choose (1–50 km). Only someone who is on can see the others. A location older than SEEN_WITHIN_HOURS isn't
  * shown (the app updates it whenever it's opened while on), and removed users never are.
  */
 import type { Db } from "./db";
 
 export const MIN_KM = 1;
-export const MAX_KM = 30;
+export const MAX_KM = 50;
 export const DEFAULT_KM = 5;
 
 /** A location this old isn't shown to anyone: that person hasn't opened the app here since. */

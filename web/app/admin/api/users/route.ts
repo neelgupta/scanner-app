@@ -49,7 +49,7 @@ export const POST = route(async (req) => {
   const parsed = NewUserIn.safeParse(await readJson(req, 5 * 1024 * 1024));
   if (!parsed.success) throw new HttpError(400, firstIssue(parsed.error));
   const { username, name, email, phone, password, photo } = parsed.data;
-  if (await deps.users.findAny(username)) throw new HttpError(409, `The username "${username}" is taken.`);
+  if (await deps.users.nameTaken(username)) throw new HttpError(409, `The username "${username}" is taken.`);
   if (await deps.users.emailTaken(email)) throw new HttpError(409, "Another account already uses this email.");
   let jpeg: Buffer | undefined;
   try {

@@ -1,4 +1,6 @@
+import '../app_icons.dart';
 import 'package:flutter/services.dart';
+import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
@@ -63,32 +65,25 @@ class _MyCardScreenState extends State<MyCardScreen> {
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
-    final theme = Theme.of(context);
     final card = s.myCard;
     final link = card == null || (_server ?? '').isEmpty ? null : card.link(_server!, username: s.session.username);
 
+    final event = s.currentEvent;
     return Scaffold(
-      appBar: AppBar(
-        actions: [
-          if (card != null) TextButton.icon(onPressed: _edit, icon: const Icon(Icons.edit_outlined, size: 18), label: const Text('Edit')),
-        ],
+      appBar: PageHeader(
+        'My card',
+        actions: [if (card != null) CircleButton(icon: AppIcons.pencil, tooltip: 'Edit', color: AppColors.primary, onPressed: _edit)],
       ),
       body: ListView(
-        padding: withNavBar(context, const EdgeInsets.fromLTRB(20, 0, 20, 24)),
+        padding: withNavBar(context, const EdgeInsets.fromLTRB(20, 4, 20, 24)),
         children: [
-          Text('My card', style: theme.textTheme.headlineMedium),
-          const SizedBox(height: 4),
-          Text('No paper. They scan your QR, your details land on their phone.',
-              style: theme.textTheme.bodySmall?.copyWith(fontSize: 14)),
-          const SizedBox(height: 16),
           if (card == null)
             Panel(
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     children: [
-                      _PhotoButton(size: 56),
+                      const _PhotoButton(size: 56),
                       const SizedBox(width: 14),
                       const Expanded(child: Text('Add your photo and details to create your card.')),
                     ],
@@ -99,52 +94,53 @@ class _MyCardScreenState extends State<MyCardScreen> {
               ),
             )
           else ...[
-            Container(
-              decoration: BoxDecoration(color: AppColors.navy, borderRadius: BorderRadius.circular(22)),
-              clipBehavior: Clip.antiAlias,
-              child: Stack(
+            // The pass: who you are on purple, a tear line, then the QR on ink.
+            ClipRRect(
+              borderRadius: BorderRadius.circular(22),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Positioned(
-                    left: -50,
-                    bottom: -50,
-                    child: Container(
-                      width: 150,
-                      height: 150,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        border: Border.all(color: const Color(0xFF223154), width: 18),
-                      ),
+                  Container(
+                    color: AppColors.primary,
+                    padding: const EdgeInsets.fromLTRB(20, 22, 20, 18),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (event != null)
+                                Text(
+                                  '${event.toUpperCase()} PASS',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(color: AppColors.lime, fontSize: 11, fontWeight: FontWeight.w700),
+                                ),
+                              Text(card.name,
+                                  style: const TextStyle(
+                                      fontFamily: headingFont, color: Colors.white, fontWeight: FontWeight.w700, fontSize: 23)),
+                              Text(card.roleLine.isEmpty ? "Let's connect, no paper needed" : card.roleLine,
+                                  style: const TextStyle(color: Color(0xFFEDE9FF), fontSize: 13)),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        const _PhotoButton(size: 54),
+                      ],
                     ),
                   ),
-                  Padding(
+                  Container(
+                    color: AppColors.navy,
                     padding: const EdgeInsets.all(20),
                     child: Column(
                       children: [
-                        Row(
-                          children: [
-                            const _PhotoButton(size: 56),
-                            const SizedBox(width: 14),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(card.name,
-                                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 19)),
-                                  if (card.roleLine.isNotEmpty)
-                                    Text(card.roleLine, style: const TextStyle(color: Color(0xFFC5CDE0), fontSize: 13.5)),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 20),
                         if (link != null)
                           Container(
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18)),
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
                             child: QrImageView(
                               data: link,
-                              size: 210,
+                              size: 200,
                               padding: EdgeInsets.zero,
                               backgroundColor: Colors.white,
                               eyeStyle: const QrEyeStyle(eyeShape: QrEyeShape.square, color: AppColors.navy),
@@ -160,10 +156,22 @@ class _MyCardScreenState extends State<MyCardScreen> {
                             child: Text('Set the server address first.', style: TextStyle(color: Colors.white)),
                           ),
                         const SizedBox(height: 14),
+                        const Text('Scan to save my contact',
+                            style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 15)),
+                        const SizedBox(height: 2),
                         const Text(
-                          'Scanning opens your contact page with a Save contact button',
+                          'Opens your contact page with a Save contact button',
                           textAlign: TextAlign.center,
-                          style: TextStyle(color: Color(0xFFC5CDE0), fontSize: 13),
+                          style: TextStyle(color: Color(0xFFAEADB6), fontSize: 12),
+                        ),
+                        const SizedBox(height: 14),
+                        Container(
+                          width: double.infinity,
+                          alignment: Alignment.center,
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          decoration: BoxDecoration(color: AppColors.lime, borderRadius: BorderRadius.circular(99)),
+                          child: const Text('SCAN · SAVE · CONNECT · FOLLOW UP',
+                              style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700)),
                         ),
                       ],
                     ),
@@ -179,8 +187,8 @@ class _MyCardScreenState extends State<MyCardScreen> {
                     onPressed: link == null
                         ? null
                         : () => openLink(context, Uri.parse('https://wa.me/?text=${Uri.encodeComponent('My contact card: $link')}')),
-                    icon: const Icon(Icons.chat_outlined, size: 20),
-                    label: const Text('Send on WhatsApp'),
+                    icon: const FaIcon(FontAwesomeIcons.whatsapp, size: 18),
+                    label: const Text('WhatsApp'),
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -192,30 +200,26 @@ class _MyCardScreenState extends State<MyCardScreen> {
                             await Clipboard.setData(ClipboardData(text: link));
                             if (context.mounted) snack(context, 'Link copied.');
                           },
-                    icon: const Icon(Icons.link, size: 20),
+                    icon: const Icon(AppIcons.link, size: 20),
                     label: const Text('Copy link'),
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 14),
-            Panel(
+            const Panel(
               child: Row(
                 children: [
-                  Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(color: AppColors.primarySoft, borderRadius: BorderRadius.circular(12)),
-                    child: const Icon(Icons.swap_horiz, color: AppColors.primary),
+                  CircleAvatar(
+                    radius: 18,
+                    backgroundColor: AppColors.primarySoft,
+                    child: Icon(AppIcons.share2, size: 18, color: AppColors.primary),
                   ),
-                  const SizedBox(width: 12),
-                  const Expanded(
-                    child: Text.rich(
-                      TextSpan(children: [
-                        TextSpan(text: 'Tip: ', style: TextStyle(fontWeight: FontWeight.w700)),
-                        TextSpan(text: 'when they share their card back, scan it to add them to your contacts too.'),
-                      ]),
-                      style: TextStyle(fontSize: 14, height: 1.35),
+                  SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      'When they share their card back, scan it to add them to your contacts.',
+                      style: TextStyle(fontSize: 13, height: 1.35),
                     ),
                   ),
                 ],
@@ -356,7 +360,6 @@ class _EditMyCardState extends State<_EditMyCard> {
     required int max,
     String? Function(String?)? check,
     List<TextInputFormatter> only = const [],
-    String? hint,
     IconData? icon,
   }) =>
       Padding(
@@ -373,8 +376,7 @@ class _EditMyCardState extends State<_EditMyCard> {
             if (ok != _valid) setState(() => _valid = ok);
           },
           decoration: InputDecoration(
-            labelText: label,
-            hintText: hint,
+            hintText: label,
             prefixIcon: icon == null ? null : Icon(icon),
             errorMaxLines: 2,
           ),
@@ -392,15 +394,11 @@ class _EditMyCardState extends State<_EditMyCard> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text('My card', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
-              const SizedBox(height: 4),
-              const Text('This is what people see when they scan your QR.', style: TextStyle(color: AppColors.muted)),
-              const SizedBox(height: 16),
               const _PhotoField(),
-              const SizedBox(height: 14),
-              _field(_name, 'Full name *', max: 60, check: _checkName, icon: Icons.person_outline),
-              _field(_title, 'Job title', max: 60, icon: Icons.work_outline),
-              _field(_company, 'Company', max: 80, icon: Icons.business_outlined),
+              const SizedBox(height: 16),
+              _field(_name, 'Full name *', max: 60, check: _checkName, icon: AppIcons.user),
+              _field(_title, 'Job title', max: 60, icon: AppIcons.briefcase),
+              _field(_company, 'Company', max: 80, icon: AppIcons.building2),
               _field(
                 _phone,
                 'Mobile',
@@ -408,8 +406,7 @@ class _EditMyCardState extends State<_EditMyCard> {
                 max: 20, // with spaces; the digits are limited by _phoneInput
                 check: _checkPhone,
                 only: [FilteringTextInputFormatter.allow(RegExp(r'[0-9+ ]')), _phoneInput],
-                hint: '98765 43210 or +91 98765 43210',
-                icon: Icons.phone_outlined,
+                icon: AppIcons.phone,
               ),
               _field(
                 _email,
@@ -418,8 +415,7 @@ class _EditMyCardState extends State<_EditMyCard> {
                 max: 100,
                 check: _checkEmail,
                 only: [_noSpaces],
-                hint: 'name@company.com',
-                icon: Icons.mail_outline,
+                icon: AppIcons.mail,
               ),
               _field(
                 _website,
@@ -428,8 +424,7 @@ class _EditMyCardState extends State<_EditMyCard> {
                 max: 100,
                 check: _checkWebsite,
                 only: [_noSpaces],
-                hint: 'company.com',
-                icon: Icons.language,
+                icon: AppIcons.globe,
               ),
               const SizedBox(height: 4),
               FilledButton(onPressed: _valid ? _save : null, child: const Text('Save')),
@@ -449,33 +444,15 @@ class _PhotoField extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final has = AppScope.of(context).session.photoUrl != null;
-    return InkWell(
-      borderRadius: BorderRadius.circular(14),
-      onTap: () => changeMyPhoto(context),
-      child: Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          border: Border.all(color: AppColors.border),
-          borderRadius: BorderRadius.circular(14),
-        ),
-        child: Row(
+    return Center(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: () => changeMyPhoto(context),
+        child: Column(
           children: [
-            const MyAvatar(size: 56, showEditBadge: true),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('Photo', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-                  const SizedBox(height: 2),
-                  Text(
-                    has ? 'Tap to change or remove it' : 'Tap to take or choose a photo',
-                    style: const TextStyle(color: AppColors.muted, fontSize: 13),
-                  ),
-                ],
-              ),
-            ),
-            Icon(has ? Icons.edit_outlined : Icons.add_a_photo_outlined, color: AppColors.primary),
+            const MyAvatar(size: 72, showEditBadge: true),
+            const SizedBox(height: 8),
+            Text(has ? 'Change your photo' : 'Add your photo', style: const TextStyle(color: AppColors.muted, fontSize: 13)),
           ],
         ),
       ),

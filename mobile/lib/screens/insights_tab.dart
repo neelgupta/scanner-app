@@ -1,3 +1,4 @@
+import '../app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../app_state.dart';
@@ -41,17 +42,17 @@ class InsightsTab extends StatelessWidget {
                 _Tile(
                   value: hot,
                   label: 'Hot leads',
-                  icon: Icons.local_fire_department_rounded,
+                  icon: AppIcons.flame,
                   tone: redTone,
                   onTap: () => onGo(1, filter: 'hot'),
                 ),
                 const SizedBox(width: 10),
                 _Tile(value: followedUp, label: 'Followed up', icon: Icons.check_circle_rounded, tone: greenTone),
                 const SizedBox(width: 10),
-                _Tile(value: due.length, label: 'Waiting', icon: Icons.hourglass_top_rounded, tone: amberTone, onTap: () => onGo(2)),
+                _Tile(value: due.length, label: 'Waiting', icon: AppIcons.hourglass, tone: amberTone, onTap: () => onGo(2)),
               ],
             ),
-            SectionHeader('Next best actions', icon: Icons.auto_awesome_outlined, iconColor: aiTone.strong),
+            SectionHeader('Next best actions', icon: AppIcons.sparkles, iconColor: aiTone.strong),
             _Actions(actions: _nextActions(s, week, due, onGo, context)),
           ],
         ],

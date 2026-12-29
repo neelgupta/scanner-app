@@ -3,7 +3,7 @@ import { HttpError } from "./http";
 import { DEFAULT_KM, MAX_KM, MIN_KM } from "./network";
 import { normalizePhone } from "./users";
 
-/** The distance asked for, in whole km: 1–30 (5 when not given). */
+/** The distance asked for, in whole km: 1–50 (5 when not given). */
 export function radiusKm(raw: unknown): number {
   if (raw == null || raw === "") return DEFAULT_KM;
   const km = Math.round(Number(raw));

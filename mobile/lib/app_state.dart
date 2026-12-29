@@ -52,13 +52,17 @@ class AppState extends ChangeNotifier {
         me.photoUrl != session.photoUrl ||
         me.email != session.email ||
         me.phone != session.phone ||
-        me.appLink != session.appLink) {
+        me.appLink != session.appLink ||
+        me.usernameAuto != session.usernameAuto ||
+        me.loginName != session.loginName) {
       session
         ..name = name
         ..photoUrl = me.photoUrl
         ..email = me.email
         ..phone = me.phone
-        ..appLink = me.appLink;
+        ..appLink = me.appLink
+        ..usernameAuto = me.usernameAuto
+        ..loginName = me.loginName;
       session.save(); // so the next app start shows it too
     }
     notifyListeners();
@@ -689,6 +693,10 @@ class AppState extends ChangeNotifier {
   List<String> events = [];
   String? currentEvent;
 
+  /// The events with a visitor form. Kept on the phone too, so the QR code shows without the internet.
+  List<EventForm> eventForms = [];
+  EventForm? formFor(String? event) => eventForms.where((f) => f.name == event).firstOrNull;
+
   /// saveCard's default: the event chosen now.
   static const _currentEvent = '\u0000current';
   List<String> customTags = [];
@@ -702,6 +710,10 @@ class AppState extends ChangeNotifier {
     final p = await SharedPreferences.getInstance();
     events = p.getStringList(_k('events')) ?? [];
     currentEvent = p.getString(_k('event.current'));
+    try {
+      final raw = p.getString(_k('events.forms'));
+      eventForms = [for (final f in raw == null ? [] : jsonDecode(raw) as List) EventForm.fromJson(f as Map)];
+    } catch (_) {}
     // Never sent (chosen before it was kept on the server): send it, unless there's none.
     _currentEventUnsent = p.getBool(_k('event.current.unsent')) ?? currentEvent != null;
     // Events made on this phone the server may not have yet. Never kept (an older app): all of them, once.
@@ -759,7 +771,7 @@ class AppState extends ChangeNotifier {
       if (choice != _eventChoice) return; // chosen again meanwhile: that one is being sent
       await _markCurrentEventUnsent(false);
       if (currentEvent != null) await _setEventsUnsent(_eventsUnsent.difference({currentEvent}));
-      await _setEvents(r.events);
+      await _setEvents(r);
     } catch (_) {}
   }
 
@@ -790,7 +802,7 @@ class AppState extends ChangeNotifier {
         final p = await SharedPreferences.getInstance();
         server.current == null ? await p.remove(_k('event.current')) : await p.setString(_k('event.current'), server.current!);
       }
-      await _setEvents(server.events);
+      await _setEvents(server);
     } catch (_) {
       // Offline or an older server: what's on this phone is used.
     } finally {
@@ -815,7 +827,7 @@ class AppState extends ChangeNotifier {
       final p = await SharedPreferences.getInstance();
       r.current == null ? await p.remove(_k('event.current')) : await p.setString(_k('event.current'), r.current!);
     }
-    await _setEvents(r.events);
+    await _setEvents(r);
   }
 
   /// Renames an event, and the cards saved under it (in the Sheet and on our server). Needs the internet.
@@ -841,10 +853,18 @@ class AppState extends ChangeNotifier {
     await _takeEvents(await Api.deleteEvent(session, name));
   }
 
-  Future<void> _setEvents(List<String> list) async {
-    events = list.take(_maxEvents).toList();
+  /// Saves an event's visitor form and chooses the event. Needs the internet.
+  Future<void> saveEventForm(String name, List<FormFieldSpec> fields) async {
+    await _setEvents(await Api.saveEventForm(session, name, fields));
+    await setEvent(name);
+  }
+
+  Future<void> _setEvents(EventList r) async {
+    events = r.events.take(_maxEvents).toList();
+    eventForms = r.forms;
     final p = await SharedPreferences.getInstance();
     await p.setStringList(_k('events'), events);
+    await p.setString(_k('events.forms'), jsonEncode([for (final f in eventForms) f.toJson()]));
     notifyListeners();
   }
 

@@ -1,3 +1,4 @@
+import '../app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../records.dart';
@@ -75,7 +76,7 @@ class _DuplicateCompareScreenState extends State<DuplicateCompareScreen> {
                         ],
                       ),
                     ),
-                    const Icon(Icons.chevron_right_rounded, color: AppColors.muted),
+                    const Icon(AppIcons.chevronRight, color: AppColors.muted),
                   ],
                 ),
               ),
@@ -91,14 +92,14 @@ class _DuplicateCompareScreenState extends State<DuplicateCompareScreen> {
                   'Different ($different)',
                   on: _show == _Show.different,
                   tone: amberTone,
-                  icon: Icons.difference_outlined,
+                  icon: AppIcons.diff,
                   onTap: () => setState(() => _show = _Show.different),
                 ),
                 FilterPill(
                   'Same ($same)',
                   on: _show == _Show.same,
                   tone: greenTone,
-                  icon: Icons.check_circle_outline_rounded,
+                  icon: AppIcons.circleCheck,
                   onTap: () => setState(() => _show = _Show.same),
                 ),
               ],

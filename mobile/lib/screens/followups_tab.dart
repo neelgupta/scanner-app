@@ -1,3 +1,4 @@
+import '../app_icons.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -6,109 +7,77 @@ import '../records.dart';
 import '../scheduler.dart';
 import '../theme.dart';
 import '../ui.dart';
-import 'contact_screen.dart';
-import 'follow_up_screen.dart';
+import 'contacts_tab.dart';
+import 'filters_screen.dart';
 import 'home_tab.dart';
 
 /// Everyone still waiting for a message (status New, Hot or Warm), hot leads first.
-class FollowUpsTab extends StatelessWidget {
+class FollowUpsTab extends StatefulWidget {
   const FollowUpsTab({super.key});
+
+  @override
+  State<FollowUpsTab> createState() => _FollowUpsTabState();
+}
+
+class _FollowUpsTabState extends State<FollowUpsTab> {
+  final _search = TextEditingController();
+  ContactFilters _filters = const ContactFilters();
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
     final theme = Theme.of(context);
     final due = s.dueFollowUps;
+    final shown = due.where((c) => _filters.matches(c) && c.matches(_search.text)).toList();
     return RefreshIndicator(
       onRefresh: s.reload,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+        padding: withNavBar(context, const EdgeInsets.fromLTRB(24, 12, 24, 24)),
         children: [
-          Text('Follow-ups', style: theme.textTheme.headlineMedium),
-          const SizedBox(height: 4),
-          Text(
-            due.isEmpty ? 'Nobody is waiting on you.' : '${due.length} ${due.length == 1 ? 'person' : 'people'} to follow up',
-            style: theme.textTheme.bodySmall?.copyWith(fontSize: 14),
+          Row(
+            children: [
+              Expanded(child: Text('Follow-ups', style: theme.textTheme.headlineMedium)),
+              Text('${due.length} to follow up', style: theme.textTheme.bodySmall),
+            ],
+          ),
+          const SizedBox(height: 14),
+          SearchAndFilter(
+            controller: _search,
+            filterCount: _filters.count,
+            onChanged: () => setState(() {}),
+            onFilter: () async {
+              final picked = await openPage<ContactFilters>(
+                context,
+                FiltersScreen(filters: _filters, contacts: due, duplicates: false),
+              );
+              if (picked != null && mounted) setState(() => _filters = picked);
+            },
           ),
           if (s.scheduled.isNotEmpty) ...[
-            SectionHeader('Scheduled', icon: Icons.schedule, iconColor: followUpTone.strong),
+            SectionHeader('Scheduled', icon: AppIcons.clock, iconColor: followUpTone.strong),
             for (final f in s.scheduled) ...[_ScheduledRow(item: f), const SizedBox(height: 10)],
             const SectionHeader('To follow up'),
           ] else
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
           if (s.restoring || (s.loading && s.contacts.isEmpty))
             const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()))
           else if (!s.connected && s.contacts.isEmpty)
             const ConnectGooglePanel()
-          else if (due.isEmpty)
+          else if (shown.isEmpty)
             Panel(
-              child: Text('When you scan a card, the person shows up here until you follow up.',
-                  style: theme.textTheme.bodyMedium?.copyWith(color: AppColors.muted)),
+              child: Text(
+                due.isEmpty ? 'When you scan a card, the person shows up here until you follow up.' : 'No follow-ups match.',
+                style: theme.textTheme.bodyMedium?.copyWith(color: AppColors.muted),
+              ),
             )
           else
-            for (final c in due) ...[_DueRow(contact: c), const SizedBox(height: 10)],
-        ],
-      ),
-    );
-  }
-}
-
-class _DueRow extends StatelessWidget {
-  const _DueRow({required this.contact});
-  final Contact contact;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = contact;
-    final theme = Theme.of(context);
-    final waiting = c.date == null ? null : DateTime.now().difference(c.date!).inDays;
-    return Panel(
-      onTap: () => openPage(context, ContactScreen(contact: c)),
-      child: Row(
-        children: [
-          Initials(c.initials),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Flexible(
-                      child: Text(c.title, style: theme.textTheme.titleMedium, maxLines: 1, overflow: TextOverflow.ellipsis),
-                    ),
-                    const SizedBox(width: 8),
-                    StatusBadge(c.status),
-                  ],
-                ),
-                Text(
-                  c.note ?? (c.roleLine.isEmpty ? 'Met ${c.date == null ? '' : shortDate(c.date!)}' : c.roleLine),
-                  style: theme.textTheme.bodySmall?.copyWith(fontSize: 13),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                if (waiting != null)
-                  Text(
-                    waiting == 0 ? 'Met today' : 'Waiting $waiting ${waiting == 1 ? 'day' : 'days'}',
-                    // Fresh: green; a few days: amber; a week or more: red.
-                    style: TextStyle(
-                      color: waiting >= 7 ? redTone.strong : (waiting >= 3 ? amberTone.strong : greenTone.strong),
-                      fontWeight: FontWeight.w600,
-                      fontSize: 12.5,
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          IconButton.filled(
-            tooltip: 'Follow up',
-            style: IconButton.styleFrom(
-              backgroundColor: followUpTone.strong,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-            ),
-            onPressed: () => openPage(context, FollowUpScreen(contact: c)),
-            icon: const Icon(Icons.schedule_send_rounded, color: Colors.white, size: 20),
-          ),
+            for (final c in shown) ...[ContactCard(contact: c, waiting: true), const SizedBox(height: 10)],
         ],
       ),
     );
@@ -162,7 +131,7 @@ class _ScheduledRow extends StatelessWidget {
                 Row(
                   children: [
                     item.channel == 'email'
-                        ? Icon(Icons.mail_rounded, size: 14, color: channel.strong)
+                        ? Icon(AppIcons.mail, size: 14, color: channel.strong)
                         : FaIcon(FontAwesomeIcons.whatsapp, size: 14, color: channel.strong),
                     const SizedBox(width: 4),
                     Flexible(
@@ -194,7 +163,7 @@ class _ScheduledRow extends StatelessWidget {
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
             ),
             onPressed: () => _send(context),
-            icon: const Icon(Icons.send_rounded, color: Colors.white, size: 20),
+            icon: const Icon(AppIcons.send, color: Colors.white, size: 20),
           ),
         ],
       ),

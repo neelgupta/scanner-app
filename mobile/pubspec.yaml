@@ -58,6 +58,8 @@ dependencies:
   firebase_core: ^4.0.0
   firebase_crashlytics: ^5.0.0
   firebase_messaging: ^16.0.0
+  cupertino_ui: ^1.1.8
+  flutter_svg: ^2.6.0
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -81,7 +83,26 @@ flutter:
   uses-material-design: true
 
   assets:
-    - assets/brand/nokard_mark.png
+    - assets/brand/nokard_logo.png
+    - assets/icons/call.svg
+    - assets/icons/whatsapp.png
+    - assets/icons/gmail.svg
+    - assets/icons/sparkles.svg
+    - assets/icons/globe.svg
+    - assets/icons/pin.svg
+    - assets/icons/Frame.png
+    - assets/icons/contact.png
+
+  fonts:
+    - family: Lucide
+      fonts:
+        - asset: assets/icons/lucide.ttf
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/Inter.ttf
+    - family: Bricolage
+      fonts:
+        - asset: assets/fonts/BricolageGrotesque.ttf
 
   # To add assets to your application, add an assets section, like this:
   # assets:

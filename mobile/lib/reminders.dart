@@ -2,6 +2,7 @@
 /// added to the phone's calendar. The calendar app opens filled in, so no calendar permission is needed.
 library;
 
+import 'app_icons.dart';
 import 'dart:io' show Platform;
 
 import 'package:flutter/services.dart';
@@ -145,9 +146,9 @@ class _ReminderSheetState extends State<_ReminderSheet> {
             ),
             ListTile(
               contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.event_rounded),
+              leading: const Icon(AppIcons.calendar),
               title: Text(_at == null ? 'Pick date and time' : reminderLabel(_at!)),
-              trailing: const Icon(Icons.edit_calendar_outlined),
+              trailing: const Icon(AppIcons.calendarCog),
               onTap: _pick,
             ),
             TextField(
