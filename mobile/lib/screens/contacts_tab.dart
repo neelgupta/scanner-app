@@ -268,6 +268,8 @@ class ContactCard extends StatelessWidget {
               fixedSize: const Size(34, 34),
               minimumSize: const Size(34, 34),
               padding: EdgeInsets.zero,
+              // Without this each button takes 48px, leaving a wide gap between the circles.
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
             onPressed: onTap,
             icon: icon,
@@ -307,6 +309,7 @@ class ContactCard extends StatelessWidget {
                   spacing: 8,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
+                    _SourceBadge(qr: c.fromQr),
                     if (footer.isNotEmpty)
                       Text(footer, style: TextStyle(color: waiting ? AppColors.hot : AppColors.muted, fontSize: 12)),
                     if (!c.synced) const NotSyncedBadge(),
@@ -335,6 +338,29 @@ class ContactCard extends StatelessWidget {
 
 /// One set of duplicates: how many cards, a Compare button (what they share and what differs is there), then the
 /// cards (newest first). Nothing is merged or removed.
+/// How the contact came in: "QR" (filled in by the visitor) or "Scan" (read from their card).
+class _SourceBadge extends StatelessWidget {
+  const _SourceBadge({required this.qr});
+  final bool qr;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = qr ? AppColors.primary : AppColors.good;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(color: qr ? AppColors.primarySoft : AppColors.goodSoft, borderRadius: BorderRadius.circular(99)),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(qr ? AppIcons.qrCode : AppIcons.camera, size: 11, color: color),
+          const SizedBox(width: 3),
+          Text(qr ? 'QR' : 'Scan', style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w700)),
+        ],
+      ),
+    );
+  }
+}
+
 class _DuplicateGroupView extends StatelessWidget {
   const _DuplicateGroupView({required this.group});
   final DuplicateGroup group;

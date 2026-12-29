@@ -21,6 +21,8 @@ async function photo(v: FormDataEntryValue | null): Promise<Buffer | undefined> 
 export const GET = route(async (req) => {
   const user = await requireUser(req);
   const drive = new URL(req.url).searchParams.get("drive");
+  // What visitors sent through an event's QR form shows up among the contacts.
+  await deps.events.makeContacts(user.id).catch((e) => console.warn(`QR responses as contacts: ${(e as Error).message}`));
   const cards = await deps.cards.list(user.id, {
     drive: drive === "synced" || drive === "not_synced" ? drive : undefined,
   });

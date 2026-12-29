@@ -85,13 +85,15 @@ flutter:
   assets:
     - assets/brand/nokard_logo.png
     - assets/icons/call.svg
-    - assets/icons/whatsapp.png
+    - assets/icons/whatsapp.svg
     - assets/icons/gmail.svg
     - assets/icons/sparkles.svg
     - assets/icons/globe.svg
     - assets/icons/pin.svg
-    - assets/icons/Frame.png
-    - assets/icons/contact.png
+    - assets/icons/home.svg
+    - assets/icons/network.svg
+    - assets/icons/email-template.svg
+    - assets/icons/contact.svg
 
   fonts:
     - family: Lucide

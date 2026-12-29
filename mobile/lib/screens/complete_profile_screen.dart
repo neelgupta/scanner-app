@@ -230,7 +230,7 @@ class CompleteProfileCard extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(color: AppColors.primary, borderRadius: BorderRadius.circular(18)),
+      decoration: BoxDecoration(color: AppColors.primary, borderRadius: BorderRadius.circular(18), boxShadow: cardBoxShadow),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

@@ -71,6 +71,8 @@ class FilterSection extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.only(bottom: 8),
         child: Material(
+          elevation: cardElevation,
+          shadowColor: cardShadow,
           color: AppColors.surface,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),

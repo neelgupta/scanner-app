@@ -1,7 +1,7 @@
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// The design's coloured action icons (assets/icons: SVGs, and a PNG for WhatsApp).
+/// The design's coloured action icons (SVGs in assets/icons).
 class BrandIcon extends StatelessWidget {
   const BrandIcon.call({super.key, this.size = 18, this.color}) : _name = 'call';
   const BrandIcon.whatsapp({super.key, this.size = 18, this.color}) : _name = 'whatsapp';
@@ -18,9 +18,7 @@ class BrandIcon extends StatelessWidget {
   final Color? color;
 
   @override
-  Widget build(BuildContext context) => _name == 'whatsapp'
-      ? Image.asset('assets/icons/whatsapp.png', width: size, height: size, color: color, filterQuality: FilterQuality.medium)
-      : SvgPicture.asset(
+  Widget build(BuildContext context) => SvgPicture.asset(
         'assets/icons/$_name.svg',
         width: size,
         height: size,

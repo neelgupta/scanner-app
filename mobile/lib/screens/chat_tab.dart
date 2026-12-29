@@ -65,13 +65,6 @@ class _ReplyMsg extends _Msg {
   int get order => 1;
 }
 
-/// "Reading card…", under a photo that isn't read and saved yet.
-class _ReadingMsg extends _Msg {
-  _ReadingMsg(super.target, super.at);
-  @override
-  int get order => 1;
-}
-
 /// A note you sent.
 class _NoteMsg extends _Msg {
   _NoteMsg(super.target, super.at, this.text);
@@ -99,7 +92,7 @@ List<_Msg> _messages(AppState s) {
     for (final n in i.notes.where((n) => !logged.any((e) => e.text == n))) {
       out.add(_NoteMsg(i, i.created, n));
     }
-    out.add(i.status == QueueStatus.failed ? _ReplyMsg(i, i.failedAt ?? i.created) : _ReadingMsg(i, i.created));
+    if (i.status == QueueStatus.failed) out.add(_ReplyMsg(i, i.failedAt ?? i.created));
   }
 
   // Cards sent in the chat, and those read in the background from the Scan screen ("Keep scanning").
@@ -134,6 +127,21 @@ List<_Msg> _messages(AppState s) {
     return t != 0 ? t : a.order.compareTo(b.order);
   });
   return out;
+}
+
+/// The card whose photo was sent last (read or not): a note typed without replying is for it. Cards read in the same
+/// minute have the same saved time, so it goes by when each photo was sent.
+Object? _lastCard(AppState s) {
+  final sent = <Object, DateTime>{};
+  // Oldest first, so a card's photo comes before its reply.
+  for (final m in _messages(s)) {
+    if (m is! _NoteMsg) sent.putIfAbsent(m.target, () => m.at);
+  }
+  Object? last;
+  for (final e in sent.entries) {
+    if (last == null || !e.value.isBefore(sent[last]!)) last = e.key;
+  }
+  return last;
 }
 
 class ChatTabState extends State<ChatTab> {
@@ -333,7 +341,6 @@ class ChatTabState extends State<ChatTab> {
   String _rowKey(Object row) => switch (row) {
         DateTime d => 'day|${d.toIso8601String()}',
         _PhotoMsg m => 'photo|${_photoId(m.target)}',
-        _ReadingMsg m => 'reading|${_photoId(m.target)}',
         _ReplyMsg m => 'reply|${_photoId(m.target)}',
         _NoteMsg m => 'note|${_photoId(m.target)}|${m.at.microsecondsSinceEpoch}|${m.text.hashCode}',
         _ => '$row',
@@ -374,20 +381,19 @@ class ChatTabState extends State<ChatTab> {
     if (text.isEmpty) return;
     if (_listening) await _speech.stop();
     try {
-      final target = _replyTo;
-      if (target is QueueItem && s.queue.items.contains(target)) {
+      // Replying: that card. Otherwise (or if the replied-to photo is gone): the card sent last.
+      final replied = _replyTo;
+      final target = replied is Contact || (replied is QueueItem && s.queue.items.contains(replied)) ? replied : _lastCard(s);
+      if (target is QueueItem) {
         await s.queue.addNoteToItem(target, text);
       } else if (target is Contact) {
         // The contact may have been reloaded since (new row number): use the current one.
         final current = s.contacts.where((c) => c['Date'] == target['Date'] && c.title == target.title).firstOrNull ?? target;
         await s.queue.addNoteToContact(current, text);
       } else {
-        final to = await s.queue.addNote(text);
-        if (!mounted) return;
-        if (to == null) {
-          snack(context, 'Send a card photo first. The note goes with it.', kind: Toast.info);
-          return;
-        }
+        // The mic may have been stopped just above: the screen can be gone by now.
+        if (mounted) snack(context, 'Send a card photo first. The note goes with it.', kind: Toast.info);
+        return;
       }
       if (!mounted) return;
       _text.clear();
@@ -476,7 +482,6 @@ class ChatTabState extends State<ChatTab> {
           onEmail: t is Contact && t.email != null && t.cardId != null ? () => _email(t) : null,
           emails: t is Contact ? _emails[t.cardId] ?? const [] : const [],
         ),
-      _ReadingMsg() => _ReadingBubble(t as QueueItem),
       _NoteMsg(:final text) => _NoteBubble(target: t, at: m.at, text: text, quote: quote, onShowPhoto: showPhoto),
     };
   }
@@ -844,7 +849,32 @@ class _PhotoBubble extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           photo,
-          stamp,
+          // While it's being read, that's said under the photo, across from the time.
+          if (t is QueueItem && t.status != QueueStatus.failed)
+            SizedBox(
+              width: 220,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Flexible(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(6, 2, 0, 2),
+                      child: Text(
+                        switch (t.status) {
+                          QueueStatus.queued => 'Waiting to read…',
+                          QueueStatus.saving => 'Saving card…',
+                          _ => 'Reading card…',
+                        },
+                        style: const TextStyle(color: AppColors.text, fontSize: 13),
+                      ),
+                    ),
+                  ),
+                  stamp,
+                ],
+              ),
+            )
+          else
+            stamp,
         ],
       ),
     );
@@ -857,20 +887,6 @@ class _PhotoBubble extends StatelessWidget {
       child: bubble,
     );
   }
-}
-
-class _ReadingBubble extends StatelessWidget {
-  const _ReadingBubble(this.item);
-  final QueueItem item;
-
-  @override
-  Widget build(BuildContext context) => _Mine(
-        child: _NoteText(switch (item.status) {
-          QueueStatus.queued => 'Waiting to read…',
-          QueueStatus.saving => 'Saving card…',
-          _ => 'Reading card…',
-        }),
-      );
 }
 
 /// The AI's reply to a photo: what it read (tap to scroll to the photo), or why it couldn't.
@@ -1083,7 +1099,8 @@ ButtonStyle get _smallButton => FilledButton.styleFrom(
       padding: const EdgeInsets.symmetric(horizontal: 8),
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       visualDensity: VisualDensity.standard,
-      elevation: 0,
+      elevation: 2,
+      shadowColor: cardShadow,
       side: const BorderSide(color: _edgeColor),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
       textStyle: const TextStyle(fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w600),

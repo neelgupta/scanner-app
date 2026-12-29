@@ -1,6 +1,7 @@
 import 'dart:ui' show ImageFilter;
 
 import '../app_icons.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../reminders.dart';
@@ -225,7 +226,8 @@ class _BottomBar extends StatelessWidget {
             // A font icon, or one of the design's own images (an asset path), tinted the same way.
             child: icon is IconData
                 ? Icon(icon, color: color, size: size == _chat ? 28 : 23)
-                : Center(child: Image.asset(icon as String, width: 24, height: 24, color: color, filterQuality: FilterQuality.medium)),
+                : Center(
+                    child: SvgPicture.asset(icon as String, width: 23, height: 23, colorFilter: ColorFilter.mode(color, BlendMode.srcIn))),
           ),
         ),
       );
@@ -273,11 +275,11 @@ class _BottomBar extends StatelessWidget {
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        item(0, 'assets/icons/Frame.png', 'Home'),
+                        item(0, 'assets/icons/home.svg', 'Home'),
                         item(1, AppIcons.bookUser, 'Contacts'),
                         item(4, AppIcons.messagesSquare, 'Chat', size: _chat, fill: AppColors.navy, color: AppColors.lime),
                         item(2, AppIcons.clipboardClock, 'Follow-ups'),
-                        item(3, 'assets/icons/contact.png', 'Profile'),
+                        item(3, 'assets/icons/contact.svg', 'Profile'),
                       ],
                     ),
                   ),

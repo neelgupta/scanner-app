@@ -64,3 +64,41 @@ export function scanRecord(f: CardData, now = new Date()): Record<string, string
     Status: "New",
   };
 }
+
+/** The column a text question's answer goes in, by the words of the question. First match wins. */
+const BY_LABEL: [RegExp, string][] = [
+  [/compan|business|organi[sz]ation|firm/i, "Business"],
+  [/designation|job|title|role|position/i, "Designation"],
+  [/city|town/i, "City"],
+  [/state|province/i, "State"],
+  [/country/i, "Country"],
+  [/zip|pin ?code|postal/i, "Zip Code"],
+  [/address/i, "Address"],
+  [/name/i, "Name"],
+];
+
+/**
+ * A visitor's answers from an event's QR form, as a card row: phones, emails and websites by the question's type, other
+ * answers by its words. An answer with no column of its own is kept in Notes as "Question: answer".
+ */
+export function responseRecord(
+  answers: { label: string; type: string; value: string }[],
+  event: string,
+  at: Date,
+): Record<string, string | null> {
+  const record: Record<string, string | null> = { Date: sheetTimestamp(at), Event: event, Status: "New", Source: "QR" };
+  const notes: string[] = [];
+  for (const { label, type, value } of answers) {
+    const columns =
+      type === "phone" ? ["Contact1", "Contact2", "Contact3"]
+      : type === "email" ? ["Email1", "Email2"]
+      : type === "website" ? ["Website"]
+      : type === "number" ? []
+      : BY_LABEL.filter(([words]) => words.test(label)).slice(0, 1).map(([, column]) => column);
+    const free = columns.find((c) => !record[c]);
+    if (free) record[free] = clean(value);
+    else notes.push(`${label}: ${value}`);
+  }
+  if (notes.length) record.Notes = notes.join("\n");
+  return record;
+}

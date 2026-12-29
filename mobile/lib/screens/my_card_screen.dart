@@ -10,6 +10,7 @@ import '../my_card.dart';
 import '../profile_photo.dart';
 import '../theme.dart';
 import '../ui.dart';
+import '../validators.dart' show checkWebsite;
 
 /// "My card": your details as a QR code and link. Scanning it opens a contact page with Save contact.
 class MyCardScreen extends StatefulWidget {
@@ -270,7 +271,6 @@ class _EditMyCardState extends State<_EditMyCard> {
   // ---------- Rules ----------
 
   static final _email$ = RegExp(r'^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$');
-  static final _website$ = RegExp(r'^(https?://)?([A-Za-z0-9-]+\.)+[A-Za-z]{2,}(:\d+)?(/\S*)?$', caseSensitive: false);
 
   /// "98765 43210" → "+919876543210"; "+44 20 7946 0958" → "+442079460958"; null if it isn't a valid number.
   static String? normalizePhone(String raw) {
@@ -323,17 +323,11 @@ class _EditMyCardState extends State<_EditMyCard> {
     return _email$.hasMatch(t) ? null : 'Enter a valid email, e.g. name@company.com.';
   }
 
-  String? _checkWebsite(String? v) {
-    final t = v?.trim() ?? '';
-    if (t.isEmpty) return null;
-    return _website$.hasMatch(t) ? null : 'Enter a valid website, e.g. company.com.';
-  }
-
   bool _allValid() =>
       _checkName(_name.text) == null &&
       _checkPhone(_phone.text) == null &&
       _checkEmail(_email.text) == null &&
-      _checkWebsite(_website.text) == null;
+      checkWebsite(_website.text) == null;
 
   void _save() {
     if (!(_form.currentState?.validate() ?? false)) return;
@@ -394,7 +388,7 @@ class _EditMyCardState extends State<_EditMyCard> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const _PhotoField(),
+              const PhotoField(),
               const SizedBox(height: 16),
               _field(_name, 'Full name *', max: 60, check: _checkName, icon: AppIcons.user),
               _field(_title, 'Job title', max: 60, icon: AppIcons.briefcase),
@@ -422,7 +416,7 @@ class _EditMyCardState extends State<_EditMyCard> {
                 'Website',
                 type: TextInputType.url,
                 max: 100,
-                check: _checkWebsite,
+                check: checkWebsite,
                 only: [_noSpaces],
                 icon: AppIcons.globe,
               ),
@@ -438,8 +432,8 @@ class _EditMyCardState extends State<_EditMyCard> {
 
 /// The photo on your card, first in the form: tap to take one, pick one from the gallery, or remove it. It's saved
 /// straight away (it's your profile photo, shown in the app too), not with the form's Save.
-class _PhotoField extends StatelessWidget {
-  const _PhotoField();
+class PhotoField extends StatelessWidget {
+  const PhotoField({super.key});
 
   @override
   Widget build(BuildContext context) {

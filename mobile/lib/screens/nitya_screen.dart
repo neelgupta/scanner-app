@@ -256,6 +256,8 @@ class _NityaScreenState extends State<NityaScreen> {
                       Padding(
                         padding: const EdgeInsets.only(top: 8),
                         child: Material(
+                          elevation: cardElevation,
+                          shadowColor: cardShadow,
                           color: AppColors.surface,
                           borderRadius: BorderRadius.circular(12),
                           child: InkWell(

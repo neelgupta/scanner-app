@@ -233,21 +233,6 @@ class ScanQueue extends ChangeNotifier {
     pump();
   }
 
-  /// A note for the latest card: the newest one still in the queue, or else the newest saved contact.
-  /// Returns who it went to, or null when there's no card yet.
-  Future<String?> addNote(String text) async {
-    final note = text.trim();
-    if (note.isEmpty) return null;
-    if (items.isNotEmpty) {
-      await addNoteToItem(items.last, note);
-      return 'the card you just sent';
-    }
-    final c = _state.contacts.where((c) => c.fromChat).firstOrNull;
-    if (c == null) return null;
-    await addNoteToContact(c, note);
-    return c.title;
-  }
-
   /// A reply on a card still in the queue: saved with it once it's read.
   Future<void> addNoteToItem(QueueItem item, String text) async {
     final note = _oneLine(text);
