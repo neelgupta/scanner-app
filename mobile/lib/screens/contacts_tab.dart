@@ -304,15 +304,23 @@ class ContactCard extends StatelessWidget {
           const SizedBox(height: 4),
           Row(
             children: [
+              // Always two lines (the badge, then the date or waiting time), however many buttons are beside them.
               Expanded(
-                child: Wrap(
-                  spacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _SourceBadge(qr: c.fromQr),
-                    if (footer.isNotEmpty)
-                      Text(footer, style: TextStyle(color: waiting ? AppColors.hot : AppColors.muted, fontSize: 12)),
-                    if (!c.synced) const NotSyncedBadge(),
+                    Wrap(
+                      spacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [_SourceBadge(qr: c.fromQr), if (!c.synced) const NotSyncedBadge()],
+                    ),
+                    if (footer.isNotEmpty) ...[
+                      const SizedBox(height: 3),
+                      Text(footer,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: waiting ? AppColors.hot : AppColors.muted, fontSize: 12)),
+                    ],
                   ],
                 ),
               ),
