@@ -1,4 +1,5 @@
-import '../app_icons.dart';
+import 'dart:async';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -6,12 +7,15 @@ import 'package:material_ui/material_ui.dart';
 import '../api.dart';
 import '../app_state.dart';
 import '../main.dart';
+import '../models.dart';
 import '../records.dart';
 import '../theme.dart';
 import '../ui.dart';
-import 'chat_tab.dart';
 
-/// Ask Nitya: a chat about one card. Questions are answered from the card and the web; the server keeps the chat.
+/// Ask Nitya: opening it researches the card on the web by itself (no questions, no chat): the business in full
+/// (what they do, products and brands, size, people, hours, ratings, social pages, news) and the person on the card
+/// (role, background, LinkedIn). The result is kept on the server, so opening it again shows it at once; "Research
+/// again" looks again.
 class NityaScreen extends StatefulWidget {
   const NityaScreen({super.key, required this.contact});
   final Contact contact;
@@ -20,107 +24,206 @@ class NityaScreen extends StatefulWidget {
   State<NityaScreen> createState() => _NityaScreenState();
 }
 
+/// Which research a card has on the server: its id, or for a card not on the server, who it is.
+String _researchKey(Contact c) =>
+    c.cardId ?? 'local:${c.title}|${c.business ?? ''}|${c.phone ?? c.email ?? ''}'.toLowerCase();
+
+/// Research done while the app is open (shown at once on coming back).
+final _done = <String, NityaResearch>{};
+
+/// Research still running, by card: leaving the screen and opening it again follows the same one (never a second).
+final _running = <String, _Job>{};
+
+/// One research as it streams in: the parts that are ready, then the whole (or an error).
+class _Job extends ChangeNotifier {
+  NityaReply? business;
+  NityaReply? person;
+  NityaResearch? result;
+  Object? error;
+  bool get finished => result != null || error != null;
+
+  void run(Stream<NityaStep> steps) {
+    steps.listen(
+      (s) {
+        if (s.done != null) {
+          result = s.done;
+        } else if (s.part == 'business') {
+          business = s.reply;
+        } else if (s.part == 'person') {
+          person = s.reply;
+        }
+        notifyListeners();
+      },
+      onError: (Object e) {
+        error = e;
+        notifyListeners();
+      },
+      onDone: () {
+        if (!finished) error = ApiException('The connection was lost. Try again.');
+        notifyListeners();
+      },
+      cancelOnError: true,
+    );
+  }
+}
+
 const _violet = AppColors.primary;
 
-/// One message: the user's question, or Nitya's answer.
-typedef _Turn = ({bool user, String text});
-
 class _NityaScreenState extends State<NityaScreen> {
-  final _input = TextEditingController();
+  late final String _key = _researchKey(widget.contact);
+  NityaResearch? _research;
+  bool _checking = true;
+  String? _error;
+
+  /// The research streaming in now (null: none).
+  _Job? _job;
+
+  /// Parts that arrived while this screen was open and haven't been typed out yet. A part is typed once: taken off
+  /// when its typing starts, so scrolling it away and back (the list rebuilds it) shows it whole, not typed again.
+  final _live = <String>{};
+
+  /// The parts in the order they arrived ("person" may come before "business"): they stay in that order on screen,
+  /// so one arriving never pushes the other down. Empty: business, then person.
+  final _order = <String>[];
+
+  /// The report is long: past a screen or so down, a button brings you back to the top.
   final _scroll = ScrollController();
-  final _turns = <_Turn>[];
-  bool _loading = true;
-  bool _thinking = false;
+  bool _showTop = false;
+
+  void _onScroll() {
+    final show = _scroll.offset > 400;
+    if (show != _showTop) setState(() => _showTop = show);
+  }
 
   Contact get _c => widget.contact;
-
-  /// Which chat this is on the server: the card's id, or for a card not on the server, who it is.
-  String get _key => _c.cardId ?? 'local:${_c.title}|${_c.business ?? ''}|${_c.phone ?? _c.email ?? ''}'.toLowerCase();
+  bool get _working => _job != null && !_job!.finished;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+    _research = _done[_key];
+    _scroll.addListener(_onScroll);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _open());
   }
 
   @override
   void dispose() {
-    _input.dispose();
+    _job?.removeListener(_onJob);
     _scroll.dispose();
     super.dispose();
   }
 
-  Future<void> _load() async {
-    try {
-      final saved = await Api.nityaChat(AppScope.read(context).session, _key);
-      if (mounted) setState(() => _turns.insertAll(0, [for (final m in saved) (user: m.fromUser, text: m.reply.answer)]));
-    } on SessionExpired catch (e) {
-      if (mounted) await goToLogin(context, message: e.message);
-    } on ApiException {
-      // Offline: start empty; asking says what's wrong.
-    } finally {
-      if (mounted) {
-        setState(() => _loading = false);
-        _toEnd();
-      }
+  /// Shows what she found before; if she hasn't looked yet (or is looking now), the research.
+  Future<void> _open() async {
+    final running = _running[_key];
+    if (running != null) {
+      setState(() => _checking = false);
+      return _follow(running);
     }
-  }
-
-  void _toEnd() => WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (_scroll.hasClients) {
-          _scroll.animateTo(_scroll.position.maxScrollExtent, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+    if (_research == null) {
+      try {
+        final saved = await Api.nityaResearch(AppScope.read(context).session, _key);
+        if (!mounted) return;
+        if (saved != null) {
+          _done[_key] = saved;
+          setState(() => (_research = saved, _checking = false));
+          return;
         }
-      });
-
-  Future<void> _ask(String question) async {
-    final q = question.trim();
-    if (q.isEmpty || _thinking || _loading) return;
-    final s = AppScope.read(context);
-    final history = [
-      for (final t in _turns.skip(_turns.length > 40 ? _turns.length - 40 : 0))
-        {'role': t.user ? 'user' : 'nitya', 'text': t.text},
-    ];
-    setState(() {
-      _turns.add((user: true, text: q));
-      _thinking = true;
-    });
-    _input.clear();
-    _toEnd();
-    try {
-      final reply = await Api.askNitya(s.session, cardKey: _key, card: _card, history: history, question: q);
-      if (mounted) setState(() => _turns.add((user: false, text: reply.answer)));
-    } on SessionExpired catch (e) {
-      if (mounted) await goToLogin(context, message: e.message);
-    } on ApiException catch (e) {
-      if (!mounted) return;
-      // Not answered: the question goes back into the box to send again.
-      setState(() => _turns.removeLast());
-      _input.text = q;
-      await showError(context, "Nitya couldn't answer", e.message);
-    } finally {
-      if (mounted) {
-        setState(() => _thinking = false);
-        _toEnd();
+      } on SessionExpired catch (e) {
+        if (mounted) await goToLogin(context, message: e.message);
+        return;
+      } catch (_) {
+        // Offline or an older server: try researching (it says what's wrong if that fails too).
       }
     }
+    if (!mounted) return;
+    setState(() => _checking = false);
+    if (_research == null) _start();
   }
 
-  Future<void> _clear() async {
+  void _start() {
+    if (_working) return;
+    final job = _Job();
+    _running[_key] = job;
+    void tidy() {
+      if (!job.finished) return;
+      if (job.result != null) _done[_key] = job.result!;
+      if (identical(_running[_key], job)) _running.remove(_key);
+      job.removeListener(tidy);
+    }
+
+    job.addListener(tidy);
+    job.run(Api.researchCardStream(AppScope.read(context).session, cardKey: _key, card: _card));
+    _live.clear();
+    _order.clear();
+    setState(() => _error = null);
+    _follow(job);
+  }
+
+  void _follow(_Job job) {
+    _job?.removeListener(_onJob);
+    _job = job;
+    job.addListener(_onJob);
+    _onJob(initial: true);
+  }
+
+  void _onJob({bool initial = false}) {
+    final job = _job;
+    if (job == null || !mounted) return;
+    for (final (part, reply) in [('business', job.business), ('person', job.person)]) {
+      if (reply == null || _order.contains(part)) continue;
+      _order.add(part);
+      if (!initial) _live.add(part);
+    }
+    final e = job.error;
+    if (e is SessionExpired) {
+      goToLogin(context, message: e.message);
+      return;
+    }
+    setState(() {
+      if (job.result != null) _research = job.result;
+      if (e != null) _error = e is ApiException ? e.message : '$e';
+    });
+  }
+
+  Future<void> _again() async {
     final ok = await confirm(
       context,
-      icon: AppIcons.trash2,
-      title: 'Clear this chat?',
-      message: 'Your questions about ${_c.title} and the answers are deleted.',
-      confirmLabel: 'Clear',
-      danger: true,
+      icon: Icons.travel_explore_rounded,
+      title: 'Research again?',
+      message: 'Nitya looks into ${_c.title} again and replaces this report. It takes about a minute.',
+      confirmLabel: 'Research again',
     );
-    if (!ok || !mounted) return;
-    try {
-      await Api.clearNityaChat(AppScope.read(context).session, _key);
-      if (mounted) setState(_turns.clear);
-    } catch (e) {
-      if (mounted) await showError(context, "Couldn't clear the chat", e);
-    }
+    if (ok && mounted) _start();
+  }
+
+  static NityaReply? _reply(String part, NityaReply? business, NityaReply? person) =>
+      part == 'business' ? business : person;
+
+  /// A part of the report in its card, keyed so it keeps its place (and its typing) as the list changes.
+  Widget _part(String part, NityaReply reply) {
+    final business = part == 'business';
+    return Padding(
+      key: ValueKey('part-$part'),
+      padding: const EdgeInsets.only(bottom: 12),
+      child: _Section(
+        icon: business ? Icons.business_rounded : Icons.person_rounded,
+        title: business ? (_c.business ?? 'The business') : 'About ${_c['Name'] ?? 'them'}',
+        child: _Typed(reply.answer, animate: _live.contains(part), onStart: () => _live.remove(part)),
+      ),
+    );
+  }
+
+  void _copy() {
+    final r = _research;
+    if (r == null) return;
+    final text = [
+      _c.title,
+      r.business.answer,
+      if (r.person != null) 'About ${_c['Name']}:\n${r.person!.answer}',
+    ].join('\n\n');
+    Clipboard.setData(ClipboardData(text: text));
+    snack(context, 'Copied.', kind: Toast.info);
   }
 
   Map<String, Object?> get _card => {
@@ -142,221 +245,431 @@ class _NityaScreenState extends State<NityaScreen> {
         'conversationNote': _c.note,
       };
 
-  List<String> get _suggestions {
-    final business = _c.business;
-    final name = _c['Name'];
-    return [
-      business == null ? 'What do they do?' : 'What does $business do?',
-      if (name != null) 'Who is $name?',
-      if (business != null) 'Any recent news about $business?',
-      'What products or services do they offer?',
-      'How should I approach them for business?',
-    ];
-  }
-
-  Widget _bubble(Widget child, {required bool user}) => Align(
-        alignment: user ? Alignment.centerRight : Alignment.centerLeft,
-        child: Container(
-          margin: const EdgeInsets.only(top: 10),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-          constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.82),
-          decoration: BoxDecoration(
-            color: user ? const Color(0xFFE9FFC0) : AppColors.surface,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: child,
-        ),
-      );
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final role = [_c.designation, _c.business].whereType<String>().join(' · ');
-    final place = [_c['Website'], _c['City'], _c['Country']].whereType<String>().join(' · ');
+    final r = _research;
+    final person = _c['Name'];
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: AppColors.surface,
         titleSpacing: 0,
         title: Row(
           children: [
-            const CircleAvatar(radius: 18, backgroundColor: _violet, child: Icon(AppIcons.sparkles, color: Colors.white, size: 19)),
+            const _NityaAvatar(size: 36),
             const SizedBox(width: 10),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Nitya', style: theme.textTheme.titleMedium),
-                  Text('About ${_c.title}', maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall),
+                  const Text('Nitya', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
+                  Text(
+                    'Research on ${_c.title}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(color: AppColors.muted),
+                  ),
                 ],
               ),
             ),
           ],
         ),
         actions: [
-          if (_turns.isNotEmpty && !_thinking)
-            IconButton(tooltip: 'Clear chat', onPressed: _clear, icon: const Icon(AppIcons.trash2)),
+          if (r != null && !_working) ...[
+            IconButton(tooltip: 'Copy', onPressed: _copy, icon: const Icon(Icons.copy_rounded)),
+            IconButton(tooltip: 'Research again', onPressed: _again, icon: const Icon(Icons.refresh_rounded)),
+          ],
         ],
       ),
-      body: CustomPaint(
-        painter: const ChatWallpaper(),
-        child: Column(
-          children: [
-            Expanded(
-              child: ListView(
-                controller: _scroll,
-                padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
-                children: [
-                  // The card being asked about.
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(14),
-                      gradient: const LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [Color(0xFFF2FFD6), Colors.white],
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        Initials(_c.initials),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(_c.title, style: theme.textTheme.titleMedium?.copyWith(fontSize: 15)),
-                              if (role.isNotEmpty) Text(role, style: theme.textTheme.bodySmall),
-                              if (place.isNotEmpty) Text(place, style: theme.textTheme.bodySmall),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (_loading)
-                    const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()))
-                  else if (_turns.isEmpty) ...[
-                    _bubble(
-                      user: false,
-                      const Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('Ask me anything about them', style: TextStyle(fontWeight: FontWeight.w700)),
-                          SizedBox(height: 4),
-                          Text(
-                            'I search the web for this person and their company: what they do, news, products, and '
-                            'how to follow up. I only answer questions about this card.',
-                            style: TextStyle(color: AppColors.muted, fontSize: 13, height: 1.4),
-                          ),
-                        ],
-                      ),
-                    ),
-                    for (final q in _suggestions)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 8),
-                        child: Material(
-                          elevation: cardElevation,
-                          shadowColor: cardShadow,
-                          color: AppColors.surface,
-                          borderRadius: BorderRadius.circular(12),
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(12),
-                            onTap: () => _ask(q),
-                            child: Padding(
-                              padding: const EdgeInsets.fromLTRB(12, 11, 8, 11),
-                              child: Row(
-                                children: [
-                                  const Icon(AppIcons.sparkles, size: 16, color: _violet),
-                                  const SizedBox(width: 10),
-                                  Expanded(child: Text(q, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500))),
-                                  const Icon(AppIcons.chevronRight, size: 18, color: AppColors.muted),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                  for (final (i, t) in _turns.indexed)
-                    KeyedSubtree(
-                      key: ValueKey('turn-$i'),
-                      child: _bubble(
-                        user: t.user,
-                        t.user
-                            ? Text(t.text, style: const TextStyle(height: 1.4))
-                            : GestureDetector(
-                                onLongPress: () {
-                                  Clipboard.setData(ClipboardData(text: t.text));
-                                  snack(context, 'Copied.', kind: Toast.info);
-                                },
-                                child: _LinkedText(t.text),
-                              ),
-                      ),
-                    ),
-                  if (_thinking)
-                    _bubble(
-                      user: false,
-                      const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
-                          SizedBox(width: 10),
-                          Text('Thinking', style: TextStyle(color: AppColors.muted)),
-                        ],
-                      ),
-                    ),
-                ],
-              ),
+      floatingActionButton: AnimatedScale(
+        scale: _showTop ? 1 : 0,
+        duration: const Duration(milliseconds: 180),
+        child: FloatingActionButton.small(
+          heroTag: null,
+          tooltip: 'Back to top',
+          onPressed: () => _scroll.animateTo(0, duration: const Duration(milliseconds: 350), curve: Curves.easeOutCubic),
+          child: const Icon(Icons.arrow_upward_rounded),
+        ),
+      ),
+      body: ListView(
+        controller: _scroll,
+        padding: EdgeInsets.fromLTRB(16, 4, 16, 24 + MediaQuery.paddingOf(context).bottom),
+        children: [
+          _CardHeader(contact: _c),
+          const SizedBox(height: 14),
+          if (_working) ...[
+            // Streaming in: each part as soon as it's ready (typed out), in the order they came; the progress card
+            // until the first one is in, then a small "still working" line for the other.
+            if (_job!.business == null && _job!.person == null)
+              _Researching(contact: _c, again: r != null)
+            else ...[
+              for (final part in _order)
+                if (_reply(part, _job!.business, _job!.person) case final reply?) _part(part, reply),
+              if (_job!.business == null || (person != null && _job!.person == null))
+                const _StillWorking(key: ValueKey('still')),
+            ],
+          ] else if (_checking && r == null)
+            const Padding(
+              padding: EdgeInsets.only(top: 40),
+              child: Center(child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5))),
+            )
+          else if (_error != null && r == null)
+            _Failed(message: _error!, onRetry: _start),
+          if (r != null && !_working) ...[
+            if (_error != null) ...[_Failed(message: _error!, onRetry: _start), const SizedBox(height: 12)],
+            for (final part in [..._order, ...['business', 'person'].where((x) => !_order.contains(x))])
+              if (_reply(part, r.business, r.person) case final reply?) _part(part, reply),
+            const SizedBox(height: 2),
+            Text(
+              'Updated ${timeAgo(r.at)}. Check anything important before you rely on it.',
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: AppColors.muted, fontSize: 12.5),
             ),
-            SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _input,
-                        minLines: 1,
-                        maxLines: 4,
-                        maxLength: 500,
-                        textCapitalization: TextCapitalization.sentences,
-                        textInputAction: TextInputAction.send,
-                        onSubmitted: _ask,
-                        decoration: InputDecoration(
-                          hintText: 'Ask about this card...',
-                          counterText: '',
-                          fillColor: AppColors.surface,
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
-                          enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
-                          focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    IconButton.filled(
-                      tooltip: 'Ask',
-                      style: IconButton.styleFrom(
-                        backgroundColor: AppColors.lime,
-                        foregroundColor: AppColors.text,
-                        fixedSize: const Size(48, 48),
-                      ),
-                      onPressed: _thinking || _loading ? null : () => _ask(_input.text),
-                      icon: const Icon(AppIcons.send, size: 21),
-                    ),
-                  ],
-                ),
+            Center(
+              child: TextButton.icon(
+                onPressed: _again,
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: const Text('Research again'),
               ),
             ),
           ],
-        ),
+        ],
       ),
     );
   }
 }
 
+/// "3 min ago", "today at 14:05", "2 Dec".
+String timeAgo(DateTime t) {
+  final d = DateTime.now().difference(t);
+  if (d.inMinutes < 1) return 'just now';
+  if (d.inMinutes < 60) return '${d.inMinutes} min ago';
+  if (d.inHours < 24) return '${d.inHours} h ago';
+  if (d.inDays < 7) return '${d.inDays} ${d.inDays == 1 ? 'day' : 'days'} ago';
+  return 'on ${shortDate(t)}';
+}
+
+/// One part of the research (the business, or the person), in a white card with a heading.
+class _Section extends StatelessWidget {
+  const _Section({required this.icon, required this.title, required this.child});
+  final IconData icon;
+  final String title;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Panel(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(color: aiTone.soft, borderRadius: BorderRadius.circular(10)),
+                child: Icon(icon, size: 18, color: _violet),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16.5),
+                ),
+              ),
+            ],
+          ),
+          const Divider(height: 22),
+          child,
+        ],
+      ),
+    );
+  }
+}
+
+/// A part of the report typed out as it arrives (when [animate]), a few seconds whatever its length; else all at once.
+class _Typed extends StatefulWidget {
+  const _Typed(this.text, {this.animate = false, this.onStart});
+  final String text;
+  final bool animate;
+
+  /// Typing started: it's never typed again (see _NityaScreenState._live).
+  final VoidCallback? onStart;
+
+  @override
+  State<_Typed> createState() => _TypedState();
+}
+
+class _TypedState extends State<_Typed> with SingleTickerProviderStateMixin {
+  late final AnimationController _a = AnimationController(
+    vsync: this,
+    duration: Duration(milliseconds: (widget.text.length * 6).clamp(900, 3500)),
+  )..addListener(() => setState(() {}));
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.animate) {
+      widget.onStart?.call();
+      _a.forward();
+    } else {
+      _a.value = 1;
+    }
+  }
+
+  @override
+  void dispose() {
+    _a.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = widget.text;
+    if (_a.value >= 1) return _LinkedText(t);
+    // Up to the end of a word, so links and words never show half-typed.
+    var n = (t.length * Curves.easeOut.transform(_a.value)).round();
+    final space = t.indexOf(RegExp(r'\s'), n);
+    n = space < 0 ? t.length : space;
+    return _LinkedText(t.substring(0, n));
+  }
+}
+
+/// Under a part that's in: the other is still coming.
+class _StillWorking extends StatelessWidget {
+  const _StillWorking({super.key});
+
+  @override
+  Widget build(BuildContext context) => const Panel(
+        child: Row(
+          children: [
+            SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2.2, color: _violet)),
+            SizedBox(width: 12),
+            Text('Still working on the rest…', style: TextStyle(color: AppColors.muted, fontWeight: FontWeight.w600)),
+          ],
+        ),
+      );
+}
+
+/// While Nitya researches: what she's doing, step by step (it takes a minute or so).
+class _Researching extends StatefulWidget {
+  const _Researching({required this.contact, this.again = false});
+  final Contact contact;
+  final bool again;
+
+  @override
+  State<_Researching> createState() => _ResearchingState();
+}
+
+class _ResearchingState extends State<_Researching> {
+  late final List<String> _steps = [
+    'Getting to know ${widget.contact.business ?? widget.contact.title}',
+    if (widget.contact['Name'] != null) 'Learning about ${widget.contact['Name']}',
+    'Collecting products, services and brands',
+    'Checking ratings and reviews',
+    'Looking for recent news',
+    'Making sure it is the right business',
+    'Putting it all together',
+  ];
+  int _step = 0;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(seconds: 7), (_) {
+      if (_step < _steps.length - 1) setState(() => _step++);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Panel(
+      padding: const EdgeInsets.fromLTRB(18, 18, 18, 18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: _violet)),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  widget.again ? 'Updating the report…' : 'Nitya is preparing the report…',
+                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          for (final (i, s) in _steps.indexed)
+            if (i <= _step)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Row(
+                  children: [
+                    Icon(
+                      i < _step ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
+                      size: 18,
+                      color: i < _step ? AppColors.good : _violet,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        s,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: i < _step ? AppColors.muted : AppColors.text,
+                          fontWeight: i < _step ? FontWeight.w500 : FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          const SizedBox(height: 4),
+          const Text(
+            'This takes about a minute. You can leave this page: the research keeps going and shows here when you come back.',
+            style: TextStyle(color: AppColors.muted, fontSize: 12.5, height: 1.4),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The research didn't work: why, and Try again.
+class _Failed extends StatelessWidget {
+  const _Failed({required this.message, required this.onRetry});
+  final String message;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Panel(
+      color: const Color(0xFFFDE8E8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.error_outline_rounded, size: 18, color: Color(0xFFDC2626)),
+              SizedBox(width: 8),
+              Text("Couldn't research this card", style: TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF991B1B))),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(message, style: const TextStyle(color: Color(0xFF991B1B))),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              style: TextButton.styleFrom(foregroundColor: const Color(0xFFDC2626), padding: EdgeInsets.zero),
+              onPressed: onRetry,
+              icon: const Icon(Icons.refresh_rounded, size: 18),
+              label: const Text('Try again'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A small "✨ Ask Nitya" button, for the contact cards in lists.
+class AskNityaPill extends StatelessWidget {
+  const AskNityaPill({super.key, required this.onTap});
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(99),
+          gradient: const LinearGradient(colors: [AppColors.primary, _violet]),
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(99),
+            onTap: onTap,
+            child: const Padding(
+              padding: EdgeInsets.fromLTRB(9, 6, 11, 6),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.auto_awesome, color: Colors.white, size: 14),
+                  SizedBox(width: 4),
+                  Text('Ask Nitya', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12)),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+}
+
+class _NityaAvatar extends StatelessWidget {
+  const _NityaAvatar({this.size = 28});
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: size,
+        height: size,
+        decoration: const BoxDecoration(
+          shape: BoxShape.circle,
+          gradient: LinearGradient(colors: [AppColors.primary, _violet], begin: Alignment.topLeft, end: Alignment.bottomRight),
+        ),
+        child: Icon(Icons.auto_awesome, color: Colors.white, size: size * 0.52),
+      );
+}
+
+/// The card being asked about, at the top of the chat.
+class _CardHeader extends StatelessWidget {
+  const _CardHeader({required this.contact});
+  final Contact contact;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = contact;
+    final where = [c['City'], c['Country']].whereType<String>().join(', ');
+    return Panel(
+      padding: const EdgeInsets.all(14),
+      child: Row(
+        children: [
+          Initials(c.initials, size: 46),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(c.title, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+                if (c.roleLine.isNotEmpty) Text(c.roleLine, style: const TextStyle(color: AppColors.muted, fontSize: 13)),
+                if (c['Website'] != null || where.isNotEmpty)
+                  Text(
+                    [c['Website'], where].whereType<String>().where((s) => s.isNotEmpty).join(' · '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: AppColors.muted, fontSize: 12.5),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// An answer's text laid out as a briefing (headings, bullets), with its websites, emails and phone numbers tappable.
 class _LinkedText extends StatefulWidget {
   const _LinkedText(this.text);
   final String text;
