@@ -5,6 +5,7 @@
  * only the list to pick from and the choice.
  */
 import { randomBytes } from "node:crypto";
+import { responseRecord } from "./cardRecord";
 import type { Db } from "./db";
 
 export const MAX_EVENT_NAME = 200;
@@ -83,6 +84,29 @@ export class EventStore {
       [userId, name],
     );
     return rows.map((r) => ({ id: r.id, created: new Date(r.created).toISOString(), answers: r.answers as Answer[] }));
+  }
+
+  /**
+   * Makes a contact (a saved card, not yet in the Google Sheet) of each of the user's responses that isn't one yet.
+   * Claiming and saving are one transaction, so two requests at once can't make the same contact twice.
+   */
+  async makeContacts(userId: string): Promise<void> {
+    await this.db.tx(async (q) => {
+      const rows = await q.query<{ answers: Answer[]; created: string; name: string }>(
+        `update event_responses r set carded = true from events e
+         where r.user_id = $1 and not r.carded and e.form_id = r.form_id
+         returning r.answers, r.created, e.name`,
+        [userId],
+      );
+      for (const r of rows) {
+        const at = new Date(r.created);
+        await q.query("insert into cards (user_id, record, created, saved_at) values ($1, $2, $3, $3)", [
+          userId,
+          JSON.stringify(responseRecord(r.answers, r.name, at)),
+          at.toISOString(),
+        ]);
+      }
+    });
   }
 
   /** Adds the event, or marks it as just used. */

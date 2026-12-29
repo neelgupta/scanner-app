@@ -1,4 +1,5 @@
 import '../app_icons.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -20,6 +21,7 @@ import 'chat_tab.dart';
 import 'contact_screen.dart';
 import 'delete_account_screen.dart';
 import 'email_templates_screen.dart';
+import 'exhibitor_events_screen.dart';
 import 'follow_up_screen.dart';
 import 'my_card_screen.dart';
 import 'network_screen.dart';
@@ -82,13 +84,13 @@ class HomeTab extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               _QuickAction(
-                icon: AppIcons.network,
+                icon: 'assets/icons/network.svg',
                 label: 'My\nnetwork',
                 onTap: () => openPage(context, const NetworkScreen()),
               ),
               const SizedBox(width: 8),
               _QuickAction(
-                icon: AppIcons.mailCheck,
+                icon: 'assets/icons/email-template.svg',
                 label: 'Email\ntemplate',
                 onTap: () => openPage(context, const EmailTemplatesScreen()),
               ),
@@ -176,6 +178,8 @@ class _SearchBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
+      elevation: cardElevation,
+      shadowColor: cardShadow,
       color: AppColors.surface,
       shape: const StadiumBorder(side: BorderSide(color: AppColors.border)),
       child: InkWell(
@@ -206,7 +210,8 @@ class _SearchBar extends StatelessWidget {
 /// One of the four shortcuts under the search box.
 class _QuickAction extends StatelessWidget {
   const _QuickAction({required this.icon, required this.label, required this.onTap});
-  final IconData icon;
+  /// A font icon, or one of the design's own images (an SVG asset path).
+  final Object icon;
   final String label;
   final VoidCallback onTap;
 
@@ -218,6 +223,8 @@ class _QuickAction extends StatelessWidget {
     );
     return Expanded(
       child: Material(
+        elevation: cardElevation,
+        shadowColor: cardShadow,
         color: AppColors.surface,
         shape: shape,
         child: InkWell(
@@ -231,7 +238,10 @@ class _QuickAction extends StatelessWidget {
                   clipBehavior: Clip.none,
                   children: [
                     const Positioned(right: -3, bottom: -2, child: CircleAvatar(radius: 6, backgroundColor: AppColors.lime)),
-                    Icon(icon, size: 24, color: AppColors.primary),
+                    icon is IconData
+                        ? Icon(icon as IconData, size: 24, color: AppColors.primary)
+                        : SvgPicture.asset(icon as String,
+                            width: 24, height: 24, colorFilter: const ColorFilter.mode(AppColors.primary, BlendMode.srcIn)),
                   ],
                 ),
                 const SizedBox(height: 8),
@@ -386,6 +396,8 @@ class _RecentCard extends StatelessWidget {
     return SizedBox(
       width: 120,
       child: Material(
+        elevation: cardElevation,
+        shadowColor: cardShadow,
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(18),
         child: InkWell(
@@ -669,8 +681,7 @@ Future<void> askToSync(BuildContext context, AppState s) async {
   final names = s.unsynced.take(3).map((c) => c.title).join(', ');
   final cards = n == 0
       ? ''
-      : '$names${n > 3 ? ' and ${n - 3} more' : ''} ${n == 1 ? 'was' : 'were'} saved or changed while Google Drive '
-          "wasn't connected. ";
+      : '$names${n > 3 ? ' and ${n - 3} more' : ''} ${n == 1 ? "isn't" : "aren't"} up to date in your Google Sheet. ';
   final removed = deleted == 0
       ? ''
       : '${deleted == 1 ? '1 card was' : '$deleted cards were'} deleted then; ${deleted == 1 ? 'it' : 'they'}'
@@ -836,6 +847,28 @@ class AccountMenu extends StatelessWidget {
           onTap: () {
             openPage(context, const NetworkScreen());
           },
+        ),
+        ]),
+        // For those with a stall at an event: visitors scan its QR code and send their details.
+        const Align(
+          alignment: Alignment.centerLeft,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(4, 2, 4, 6),
+            child: Text('Exhibitor', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.muted)),
+          ),
+        ),
+        group([
+        _MenuRow(
+          leading: const Icon(AppIcons.qrCode),
+          title: const Text('QR code'),
+          subtitle: const Text("Your events' QR codes"),
+          onTap: () => openPage<void>(context, const ExhibitorEventsScreen()),
+        ),
+        _MenuRow(
+          leading: const Icon(AppIcons.receiptText),
+          title: const Text('Responses'),
+          subtitle: const Text('What visitors sent'),
+          onTap: () => openPage<void>(context, const ExhibitorEventsScreen(responses: true)),
         ),
         ]),
         group([

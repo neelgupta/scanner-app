@@ -185,6 +185,8 @@ class CircleButton extends StatelessWidget {
           backgroundColor: AppColors.surface,
           side: const BorderSide(color: AppColors.border),
           fixedSize: const Size(42, 42),
+          elevation: cardElevation,
+          shadowColor: cardShadow,
         ),
         onPressed: onPressed,
         icon: Icon(icon, size: 21, color: color ?? AppColors.text),

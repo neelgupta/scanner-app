@@ -36,6 +36,15 @@ String? normalizePhone(String raw) {
   return null;
 }
 
+/// Optional: blank is fine.
+String? checkWebsite(String? v) {
+  final t = (v ?? '').trim();
+  if (t.isEmpty) return null;
+  return _website.hasMatch(t) ? null : 'Enter a valid website, e.g. company.com.';
+}
+
+final _website = RegExp(r'^(https?://)?([A-Za-z0-9-]+\.)+[A-Za-z]{2,}(:\d+)?(/\S*)?$', caseSensitive: false);
+
 String? checkPhone(String? v) {
   final t = (v ?? '').trim();
   if (t.isEmpty) return 'Enter your mobile number.';

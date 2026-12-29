@@ -165,6 +165,9 @@ class Contact {
   /// Sent in the Chat tab (shown there), rather than scanned with the camera.
   bool get fromChat => _v('Source') == 'Chat';
 
+  /// A visitor filled it in through an event's QR code (everything else was scanned).
+  bool get fromQr => _v('Source') == 'QR';
+
   /// Its id on our server (cards saved before this existed have none).
   String? get cardId => _v(cardIdColumn);
 

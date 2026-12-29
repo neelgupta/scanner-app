@@ -27,6 +27,11 @@ class AppColors {
   static const scanGreen = lime;
 }
 
+/// The soft shadow under cards: a Material's [cardElevation] and [cardShadow], or [cardBoxShadow] on a box.
+const cardElevation = 3.0;
+const cardShadow = Color(0x40403070);
+const cardBoxShadow = [BoxShadow(color: Color(0x14403070), blurRadius: 10, offset: Offset(0, 3))];
+
 /// The headings' typeface; everything else is in Inter.
 const headingFont = 'Bricolage';
 
@@ -176,6 +181,8 @@ class Panel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
+      elevation: cardElevation,
+      shadowColor: cardShadow,
       color: color ?? AppColors.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(18),

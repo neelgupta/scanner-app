@@ -178,7 +178,7 @@ class _CurrentPlan extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
       padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(color: AppColors.primary, borderRadius: BorderRadius.circular(12)),
+      decoration: BoxDecoration(color: AppColors.primary, borderRadius: BorderRadius.circular(12), boxShadow: cardBoxShadow),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -215,6 +215,8 @@ class _PurchaseCard extends StatelessWidget {
     final p = purchase;
     final method = _methodLabel(p);
     return Material(
+      elevation: cardElevation,
+      shadowColor: cardShadow,
       color: AppColors.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(10),

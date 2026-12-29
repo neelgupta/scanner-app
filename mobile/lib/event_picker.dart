@@ -49,7 +49,9 @@ Future<void> chooseEvent(BuildContext context) async {
         return Padding(
           padding: const EdgeInsets.only(bottom: 10),
           child: Material(
-            color: on ? AppColors.primarySoft.withValues(alpha: 0.6) : AppColors.surface,
+            elevation: cardElevation,
+            shadowColor: cardShadow,
+            color: on ? Color.alphaBlend(AppColors.primarySoft.withValues(alpha: 0.6), AppColors.surface) : AppColors.surface,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(14),
               side: BorderSide(color: on ? AppColors.primary : AppColors.border),

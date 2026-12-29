@@ -696,6 +696,10 @@ export const MIGRATIONS: string[] = [
   alter table payments add column method text;
   alter table payments add column refunded boolean not null default false;
   `,
+  // Whether a visitor's answers have been made into a contact (a card) yet.
+  `
+  alter table event_responses add column carded boolean not null default false;
+  `,
 ];
 
 /** Applies the migrations that haven't run yet. Safe if two servers start at once (advisory lock). */
