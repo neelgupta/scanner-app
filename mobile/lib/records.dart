@@ -184,6 +184,7 @@ class Contact {
   String? get phone => _v('Contact1') ?? _v('Contact2') ?? _v('Contact3');
   String? get email => _v('Email1') ?? _v('Email2');
   String? get event => _v('Event');
+  String? get city => _v('City');
   String? get note => _v('Conversation Note');
   String get status => _v('Status') ?? 'New';
   List<String> get tags => splitTags(_v('Tags'));

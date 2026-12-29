@@ -247,6 +247,8 @@ export const limits = {
   ask: rateLimiter(() => 100, 60 * 60 * 1000), // Ask Nitya questions (each one searches the web)
   register: rateLimiter(() => 5, 60 * 60 * 1000), // per address: slows fake sign-ups for free scans
   network: rateLimiter(() => 1500, 60 * 60 * 1000), // per user: My network map (reloads every 5 s, plus location updates)
+  // Per address, for the public event forms: high, as a venue's Wi-Fi puts many visitors behind one.
+  visitor: rateLimiter(() => 100, 60 * 60 * 1000),
 };
 
 export function resetLimits() {

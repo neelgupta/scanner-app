@@ -1,7 +1,9 @@
+import '../app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
 import '../legal_links.dart';
+import '../theme.dart';
 import 'auth_layout.dart';
 import 'forgot_password_screen.dart';
 import 'google_login.dart';
@@ -78,16 +80,11 @@ class _LoginScreenState extends State<LoginScreen> {
   Widget build(BuildContext context) {
     return AuthLayout(
       title: 'Welcome back',
-      subtitle: 'Log in with your username or email.',
-      pills: const [
-        HeaderPill(Icons.document_scanner_outlined, 'Scan cards'),
-        HeaderPill(Icons.auto_awesome_outlined, 'AI follow-ups'),
-        HeaderPill(Icons.table_chart_outlined, 'Google Sheets'),
-      ],
+      subtitle: "Let's grow your network effortless",
       topRight: ServerConfig.isBuiltIn
           ? null
           : HeaderButton(
-              icon: Icons.settings_outlined,
+              icon: AppIcons.settings,
               tooltip: 'Server settings',
               onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen())),
             ),
@@ -102,7 +99,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 textInputAction: TextInputAction.next,
                 autofillHints: const [AutofillHints.username, AutofillHints.email],
                 keyboardType: TextInputType.emailAddress,
-                decoration: const InputDecoration(labelText: 'Username or email', prefixIcon: Icon(Icons.alternate_email)),
+                decoration: const InputDecoration(hintText: 'Username or email', prefixIcon: Icon(AppIcons.user)),
               ),
               const SizedBox(height: 14),
               TextField(
@@ -114,11 +111,11 @@ class _LoginScreenState extends State<LoginScreen> {
                 autofillHints: const [AutofillHints.password],
                 onSubmitted: (_) => _busy ? null : _login(),
                 decoration: InputDecoration(
-                  labelText: 'Password',
-                  prefixIcon: const Icon(Icons.lock_outline),
+                  hintText: 'Password',
+                  prefixIcon: const Icon(AppIcons.lock),
                   suffixIcon: IconButton(
                     tooltip: _showPassword ? 'Hide password' : 'Show password',
-                    icon: Icon(_showPassword ? Icons.visibility_off : Icons.visibility),
+                    icon: Icon(_showPassword ? AppIcons.eyeOff : AppIcons.eye),
                     onPressed: () => setState(() => _showPassword = !_showPassword),
                   ),
                 ),
@@ -133,33 +130,23 @@ class _LoginScreenState extends State<LoginScreen> {
         if (_error != null) AuthError(_error!),
         const SizedBox(height: 10),
         FilledButton(
-          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(54)),
           onPressed: _busy || _google ? null : _login,
           child: _busy
-              ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))
-              : const Text('Log in'),
-        ),
-        const SizedBox(height: 16),
-        const OrDivider('or'),
-        const SizedBox(height: 16),
-        GoogleButton(onPressed: _busy ? null : _withGoogle, busy: _google),
-        const SizedBox(height: 22),
-        Row(
-          children: [
-            const Expanded(child: Divider()),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Text('New to NoKard?', style: Theme.of(context).textTheme.bodySmall),
-            ),
-            const Expanded(child: Divider()),
-          ],
+              ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: AppColors.text))
+              : const Text('Login'),
         ),
         const SizedBox(height: 14),
-        OutlinedButton.icon(
-          style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52)),
-          onPressed: _busy ? null : () => Navigator.push(context, MaterialPageRoute(builder: (_) => const RegisterScreen())),
-          icon: const Icon(Icons.person_add_alt_1_outlined),
-          label: const Text('Create a free account'),
+        GoogleButton(onPressed: _busy ? null : _withGoogle, busy: _google),
+        const SizedBox(height: 14),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Flexible(child: Text("I don't have an account.")),
+            TextButton(
+              onPressed: _busy ? null : () => Navigator.push(context, MaterialPageRoute(builder: (_) => const RegisterScreen())),
+              child: const Text('Sign up'),
+            ),
+          ],
         ),
         const SizedBox(height: 18),
         const LegalLinks(),

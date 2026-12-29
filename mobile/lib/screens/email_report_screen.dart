@@ -1,3 +1,4 @@
+import '../app_icons.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -53,16 +54,29 @@ class _EmailReportScreenState extends State<EmailReportScreen> {
     final theme = Theme.of(context);
     final report = _report;
     return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.templateId == null || report == null || report.length != 1 ? 'Clicks report' : report.first.title),
-      ),
+      appBar: PageHeader(widget.templateId == null || report == null || report.length != 1 ? 'Clicks report' : report.first.title),
       body: RefreshIndicator(
         onRefresh: _load,
         child: ListView(
           padding: withNavBar(context, const EdgeInsets.fromLTRB(20, 4, 20, 32)),
           children: [
             if (_error != null)
-              Panel(child: Text(_error!, style: TextStyle(color: theme.colorScheme.error)))
+              Padding(
+                padding: const EdgeInsets.only(top: 100),
+                child: Column(
+                  children: [
+                    const CircleAvatar(
+                      radius: 36,
+                      backgroundColor: AppColors.primary,
+                      child: Icon(AppIcons.x, color: Colors.white, size: 36),
+                    ),
+                    const SizedBox(height: 18),
+                    Text('Something went wrong.', style: theme.textTheme.titleMedium),
+                    const SizedBox(height: 4),
+                    Text(_error!, textAlign: TextAlign.center, style: theme.textTheme.bodySmall),
+                  ],
+                ),
+              )
             else if (report == null)
               const Padding(padding: EdgeInsets.all(40), child: Center(child: CircularProgressIndicator()))
             else if (report.isEmpty && (widget.templateId != null || (_overall?.sent ?? 0) == 0))
@@ -139,7 +153,7 @@ class _TemplateReport extends StatelessWidget {
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Row(
                   children: [
-                    const Icon(Icons.smart_button_outlined, size: 18, color: AppColors.primary),
+                    const Icon(AppIcons.rectangleHorizontal, size: 18, color: AppColors.primary),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Column(
@@ -181,7 +195,7 @@ class _PersonRow extends StatelessWidget {
     return ListTile(
       contentPadding: EdgeInsets.zero,
       dense: true,
-      leading: const Icon(Icons.person_outline_rounded),
+      leading: const Icon(AppIcons.user),
       title: Text(p.name ?? p.email, overflow: TextOverflow.ellipsis),
       subtitle: Text(
         [for (final b in p.buttons) b.clicks == 1 ? b.label : '${b.label} ×${b.clicks}'].join(' · '),
@@ -219,11 +233,11 @@ class OverallStrip extends StatelessWidget {
         children: [
           Row(
             children: [
-              const Icon(Icons.insights_rounded, size: 18, color: AppColors.primary),
+              const Icon(AppIcons.chartLine, size: 18, color: AppColors.primary),
               const SizedBox(width: 6),
               Expanded(child: Text('Overall', style: theme.textTheme.titleSmall)),
               Text('Clicks report', style: theme.textTheme.bodySmall?.copyWith(color: AppColors.primary, fontWeight: FontWeight.w700)),
-              const Icon(Icons.chevron_right_rounded, size: 18, color: AppColors.primary),
+              const Icon(AppIcons.chevronRight, size: 18, color: AppColors.primary),
             ],
           ),
           const SizedBox(height: 10),
@@ -303,7 +317,7 @@ class _OverallReport extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(vertical: 6),
                     child: Row(
                       children: [
-                        Icon(Icons.event_outlined, size: 18, color: e.event == null ? AppColors.muted : AppColors.primary),
+                        Icon(AppIcons.calendar, size: 18, color: e.event == null ? AppColors.muted : AppColors.primary),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Column(
@@ -359,7 +373,7 @@ class _OverallReport extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(vertical: 5),
                     child: Row(
                       children: [
-                        const Icon(Icons.smart_button_outlined, size: 18, color: AppColors.primary),
+                        const Icon(AppIcons.rectangleHorizontal, size: 18, color: AppColors.primary),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Column(
@@ -396,7 +410,7 @@ class _OverallReport extends StatelessWidget {
                     return ListTile(
                       contentPadding: EdgeInsets.zero,
                       dense: true,
-                      leading: const Icon(Icons.ads_click_rounded),
+                      leading: const Icon(AppIcons.mousePointerClick),
                       title: Text(r.name ?? r.email, overflow: TextOverflow.ellipsis),
                       subtitle: Text(
                         '${r.label} · ${r.template ?? 'Deleted template'}',

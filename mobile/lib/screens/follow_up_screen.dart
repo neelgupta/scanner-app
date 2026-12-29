@@ -1,3 +1,5 @@
+import '../app_icons.dart';
+import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
@@ -23,12 +25,12 @@ class FollowUpScreen extends StatefulWidget {
 
 class _FollowUpScreenState extends State<FollowUpScreen> {
   late Contact _contact = widget.contact;
-  late String _channel = widget.channel ?? (_contact.phone == null && _contact.email != null ? 'email' : 'whatsapp');
+  /// One draft for both buttons: written as an email (it has a subject) when there's an address.
+  late final String _channel = widget.channel ?? (_contact.email != null ? 'email' : 'whatsapp');
   final _message = TextEditingController();
   final _subject = TextEditingController();
   bool _drafting = false;
   bool _fromTemplate = false;
-  final _drafts = <String, (String?, String)>{}; // per channel, so switching back keeps edits
   late final List<SendTime> _times = sendTimes();
   int _when = 0; // index into _times, or -1 for _customAt
   DateTime? _customAt;
@@ -64,13 +66,7 @@ class _FollowUpScreenState extends State<FollowUpScreen> {
     return (null, '$hi, great meeting you$where! Happy to help with anything you need. Could we do a quick call this week?');
   }
 
-  Future<void> _draft({bool force = false}) async {
-    final saved = _drafts[_channel];
-    if (saved != null && !force) {
-      _subject.text = saved.$1 ?? '';
-      _message.text = saved.$2;
-      return;
-    }
+  Future<void> _draft() async {
     final s = AppScope.read(context);
     setState(() => _drafting = true);
     try {
@@ -104,13 +100,6 @@ class _FollowUpScreenState extends State<FollowUpScreen> {
     }
   }
 
-  void _switch(String channel) {
-    if (channel == _channel) return;
-    _drafts[_channel] = (_subject.text, _message.text);
-    setState(() => _channel = channel);
-    _draft();
-  }
-
   Future<void> _pickTime() async {
     final now = DateTime.now();
     final day = await showDatePicker(
@@ -130,7 +119,7 @@ class _FollowUpScreenState extends State<FollowUpScreen> {
     setState(() => (_when = -1, _customAt = at));
   }
 
-  Future<void> _schedule(DateTime at) async {
+  Future<void> _schedule(String channel, DateTime at) async {
     final text = _message.text.trim();
     if (text.isEmpty) return;
     final s = AppScope.read(context);
@@ -138,9 +127,9 @@ class _FollowUpScreenState extends State<FollowUpScreen> {
       id: '${DateTime.now().microsecondsSinceEpoch}',
       title: _contact.title,
       contactDate: _contact['Date'],
-      channel: _channel,
-      to: _channel == 'whatsapp' ? _contact.phone! : _contact.email!,
-      subject: _channel == 'email' ? _subject.text.trim() : null,
+      channel: channel,
+      to: channel == 'whatsapp' ? _contact.phone! : _contact.email!,
+      subject: channel == 'email' ? _subject.text.trim() : null,
       message: text,
       at: at,
     ));
@@ -149,10 +138,10 @@ class _FollowUpScreenState extends State<FollowUpScreen> {
     Navigator.pop(context);
   }
 
-  Future<void> _send() async {
+  Future<void> _send(String channel) async {
     final text = _message.text.trim();
     if (text.isEmpty) return;
-    final uri = _channel == 'whatsapp'
+    final uri = channel == 'whatsapp'
         ? whatsappUri(_contact.phone!, text)
         : emailUri(_contact.email!, subject: _subject.text.trim(), body: text);
     if (!await openLink(context, uri) || !mounted) return;
@@ -184,220 +173,181 @@ class _FollowUpScreenState extends State<FollowUpScreen> {
     }
   }
 
+  /// Sends now, or schedules it when a later time is chosen. Null when it can't be used.
+  VoidCallback? _action(String channel, bool possible) {
+    if (!possible || _drafting) return null;
+    final at = _sendAt;
+    return at == null ? () => _send(channel) : () => _schedule(channel, at);
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final canWhatsApp = _contact.phone != null;
     final canEmail = _contact.email != null;
-    final canSend = _channel == 'whatsapp' ? canWhatsApp : canEmail;
+    OutlineInputBorder outline(Color color) =>
+        OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: color));
+    InputDecoration box(String? hint) => InputDecoration(
+          hintText: hint,
+          fillColor: AppColors.surface,
+          contentPadding: const EdgeInsets.all(14),
+          border: outline(AppColors.border),
+          enabledBorder: outline(AppColors.border),
+          focusedBorder: outline(AppColors.primary),
+        );
+    final small = theme.textTheme.bodySmall;
+    final times = [
+      for (final (i, t) in _times.indexed) _TimeOption(t.label, on: _when == i, onTap: () => setState(() => _when = i)),
+      _TimeOption(_customAt == null ? 'Pick date and time' : timeLabel(_customAt!), on: _when == -1, onTap: _pickTime),
+    ];
     return Scaffold(
-      body: SafeArea(
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-              child: Row(
-                children: [
-                  IconButton(
-                    tooltip: 'Back',
-                    style: IconButton.styleFrom(
-                      backgroundColor: AppColors.surface,
-                      side: const BorderSide(color: AppColors.border),
-                      fixedSize: const Size(46, 46),
-                    ),
-                    onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.chevron_left),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Follow up', style: theme.textTheme.titleLarge),
-                        Text(
-                          [_contact.title, if (_contact['Name'] != null) _contact.business].whereType<String>().join(' · '),
-                          style: theme.textTheme.bodySmall?.copyWith(fontSize: 13),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
+      appBar: PageHeader(
+        'Follow up',
+        subtitle: [_contact.title, if (_contact['Name'] != null) _contact.business].whereType<String>().join(' · '),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
+        children: [
+          Row(
+            children: [
+              const Icon(AppIcons.sparkles, size: 15, color: AppColors.primary),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  _drafting
+                      ? 'Writing a draft…'
+                      : _fromTemplate
+                          ? 'Template · AI draft unavailable'
+                          : 'AI draft from your note and tags',
+                  style: const TextStyle(color: AppColors.primary, fontWeight: FontWeight.w600, fontSize: 13),
+                ),
               ),
-            ),
-            Expanded(
-              child: ListView(
-                padding: withNavBar(context, const EdgeInsets.fromLTRB(20, 8, 20, 16)),
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(4),
-                    decoration: BoxDecoration(color: const Color(0xFFE6E8EF), borderRadius: BorderRadius.circular(14)),
-                    child: Row(
-                      children: [
-                        _Segment('WhatsApp', on: _channel == 'whatsapp', onTap: () => _switch('whatsapp')),
-                        _Segment('Email', on: _channel == 'email', onTap: () => _switch('email')),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      const Icon(Icons.auto_awesome, size: 16, color: AppColors.primary),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          _drafting
-                              ? 'Writing a draft…'
-                              : _fromTemplate
-                                  ? 'Template · AI draft unavailable'
-                                  : 'AI draft · from your note and tags',
-                          style: const TextStyle(color: AppColors.primary, fontWeight: FontWeight.w700, fontSize: 13.5),
-                        ),
-                      ),
-                      TextButton(
-                        onPressed: _drafting ? null : () => _draft(force: true),
-                        child: const Text('Rewrite'),
-                      ),
-                    ],
-                  ),
-                  if (_channel == 'email') ...[
-                    TextField(
-                      controller: _subject,
-                      decoration: const InputDecoration(labelText: 'Subject'),
-                      textCapitalization: TextCapitalization.sentences,
-                    ),
-                    const SizedBox(height: 10),
-                  ],
-                  Stack(
-                    children: [
-                      TextField(
-                        controller: _message,
-                        minLines: 6,
-                        maxLines: 14,
-                        textCapitalization: TextCapitalization.sentences,
-                        style: const TextStyle(fontSize: 15.5, height: 1.45),
-                        decoration: const InputDecoration(contentPadding: EdgeInsets.all(16)),
-                      ),
-                      if (_drafting)
-                        const Positioned.fill(
-                          child: Center(child: CircularProgressIndicator()),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  if (!canSend)
-                    Text(
-                      _channel == 'whatsapp' ? 'No phone number on this card.' : 'No email address on this card.',
-                      style: const TextStyle(color: AppColors.hot, fontWeight: FontWeight.w600),
-                    )
-                  else
-                    Text(
-                      _channel == 'whatsapp'
-                          ? 'Opens WhatsApp to ${_contact.phone} with this message. Tap Send there.'
-                          : 'Opens your email app to ${_contact.email} with this message.',
-                      style: theme.textTheme.bodySmall?.copyWith(fontSize: 13),
-                    ),
-                  const SizedBox(height: 22),
-                  Text('When to send', style: theme.textTheme.titleMedium?.copyWith(fontSize: 17)),
-                  const SizedBox(height: 10),
-                  for (final (i, t) in _times.indexed)
-                    _TimeOption(t.label, on: _when == i, onTap: () => setState(() => _when = i)),
-                  _TimeOption(
-                    _customAt == null ? 'Pick a date and time…' : timeLabel(_customAt!),
-                    on: _when == -1,
-                    icon: Icons.event_outlined,
-                    onTap: _pickTime,
-                  ),
-                  const SizedBox(height: 6),
-                  if (_sendAt != null)
-                    Text(
-                      "You'll get a reminder at that time with the message ready; tap Send in WhatsApp/email then.",
-                      style: theme.textTheme.bodySmall?.copyWith(fontSize: 12.5),
-                    ),
-                ],
-              ),
-            ),
+              TextButton(onPressed: _drafting ? null : _draft, child: const Text('Rewrite')),
+            ],
+          ),
+          if (canEmail) ...[
+            TextField(controller: _subject, decoration: box('Subject'), textCapitalization: TextCapitalization.sentences),
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-              child: _sendAt != null
-                  ? FilledButton.icon(
-                      onPressed: canSend && !_drafting ? () => _schedule(_sendAt!) : null,
-                      icon: const Icon(Icons.schedule),
-                      label: Text(
-                        'Schedule for ${_when >= 0 ? _times[_when].short : timeLabel(_customAt!).toLowerCase()}',
-                      ),
-                    )
-                  : FilledButton.icon(
-                      onPressed: canSend && !_drafting ? _send : null,
-                      icon: Icon(_channel == 'whatsapp' ? Icons.chat : Icons.email_outlined),
-                      label: Text(_channel == 'whatsapp' ? 'Send on WhatsApp' : 'Send email'),
-                    ),
+              padding: const EdgeInsets.fromLTRB(2, 4, 2, 10),
+              child: Text('Subject is used for email only, not WhatsApp', style: small?.copyWith(fontSize: 11.5)),
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class _Segment extends StatelessWidget {
-  const _Segment(this.label, {required this.on, required this.onTap});
-  final String label;
-  final bool on;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Expanded(
-      child: GestureDetector(
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
-          padding: const EdgeInsets.symmetric(vertical: 12),
-          decoration: BoxDecoration(
-            color: on ? AppColors.surface : Colors.transparent,
-            borderRadius: BorderRadius.circular(11),
-            boxShadow: on ? const [BoxShadow(color: Color(0x14000000), blurRadius: 6, offset: Offset(0, 2))] : null,
-          ),
-          alignment: Alignment.center,
-          child: Text(label,
-              style: TextStyle(fontWeight: FontWeight.w700, color: on ? AppColors.text : AppColors.muted, fontSize: 15)),
-        ),
-      ),
-    );
-  }
-}
-
-class _TimeOption extends StatelessWidget {
-  const _TimeOption(this.label, {required this.on, required this.onTap, this.icon});
-  final String label;
-  final bool on;
-  final VoidCallback onTap;
-  final IconData? icon;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Material(
-        color: on ? AppColors.primarySoft : AppColors.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: BorderSide(color: on ? AppColors.primary : AppColors.border, width: on ? 1.2 : 1),
-        ),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-            child: Row(
-              children: [
-                Expanded(child: Text(label, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15))),
-                if (icon != null) Icon(icon, size: 20, color: AppColors.muted),
-              ],
+          if (_drafting)
+            const _Writing()
+          else
+            TextField(
+              controller: _message,
+              minLines: 8,
+              maxLines: 16,
+              textCapitalization: TextCapitalization.sentences,
+              style: const TextStyle(fontSize: 14, height: 1.45),
+              decoration: box(null),
             ),
+          const SizedBox(height: 18),
+          Text('When to send', style: theme.textTheme.titleMedium?.copyWith(fontSize: 15)),
+          const SizedBox(height: 10),
+          for (var i = 0; i < times.length; i += 2)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  Expanded(child: times[i]),
+                  const SizedBox(width: 8),
+                  Expanded(child: i + 1 < times.length ? times[i + 1] : const SizedBox()),
+                ],
+              ),
+            ),
+        ],
+      ),
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 10),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: _action('whatsapp', canWhatsApp),
+                      icon: const FaIcon(FontAwesomeIcons.whatsapp, size: 18),
+                      label: const Text('WhatsApp'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(backgroundColor: AppColors.primary, foregroundColor: Colors.white),
+                      onPressed: _action('email', canEmail),
+                      icon: const Icon(AppIcons.mail, size: 19),
+                      label: const Text('Email'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                !canWhatsApp && !canEmail
+                    ? 'No phone number or email on this card.'
+                    : _sendAt == null
+                        ? 'Opens the app with this message. Tap send there.'
+                        : "You'll get a reminder then, with the message ready.",
+                textAlign: TextAlign.center,
+                style: small,
+              ),
+            ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Grey lines where the draft will appear.
+class _Writing extends StatelessWidget {
+  const _Writing();
+
+  @override
+  Widget build(BuildContext context) => Panel(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final width in [0.4, 0.95, 1.0, 0.8, 0.9, 0.3, 0.35])
+              FractionallySizedBox(
+                widthFactor: width,
+                child: Container(
+                  height: 10,
+                  margin: const EdgeInsets.symmetric(vertical: 6),
+                  decoration: BoxDecoration(color: AppColors.primarySoft, borderRadius: BorderRadius.circular(5)),
+                ),
+              ),
+          ],
+        ),
+      );
+}
+
+/// One "when to send" choice.
+class _TimeOption extends StatelessWidget {
+  const _TimeOption(this.label, {required this.on, required this.onTap});
+  final String label;
+  final bool on;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: on ? AppColors.primarySoft : AppColors.surface,
+      shape: StadiumBorder(side: BorderSide(color: on ? AppColors.primary : AppColors.border)),
+      child: InkWell(
+        customBorder: const StadiumBorder(),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+          child: Text(label,
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: FontWeight.w500, fontSize: 13)),
         ),
       ),
     );

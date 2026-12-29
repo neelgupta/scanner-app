@@ -25,6 +25,8 @@ export const POST = route(async (req) => {
       name: user.name ?? null,
       email: user.email ?? null,
       phone: user.phone ?? null,
+      usernameAuto: !!user.usernameAuto,
+      loginName: user.loginName ?? null,
       admin: !!user.admin,
       ...(await appLinkFor(req, user)),
       photoUrl: photo ? avatarUrl(publicOrigin(req), user.username, photo.v, deps.sessionSecret) : null,

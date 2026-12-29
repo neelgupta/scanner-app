@@ -72,6 +72,7 @@ export const POST = route(async (req) => {
         create: true,
       });
       await deps.users.linkGoogle(username, g.sub, g.email);
+      await deps.users.markUsernameAuto(username);
       user = (await deps.users.find(username))!;
       created = true;
       console.log(`google: new sign-up ${username} (${g.email})`);
@@ -98,6 +99,8 @@ export const POST = route(async (req) => {
         name: user.name ?? null,
         email: user.email ?? g.email,
         phone: user.phone ?? null,
+        usernameAuto: !!user.usernameAuto,
+        loginName: user.loginName ?? null,
         admin: !!user.admin,
         photoUrl: photo ? avatarUrl(publicOrigin(req), user.username, photo.v, deps.sessionSecret) : null,
       },

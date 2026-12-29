@@ -25,6 +25,7 @@ export type PaymentProvider = {
   keyId: string;
   createLink: (req: LinkRequest) => Promise<{ id: string; url: string }>;
   fetchLink: (id: string) => Promise<LinkState>;
+  fetchPayment: (id: string) => Promise<{ method?: string; refunded: boolean }>;
   /** Tries the keys with a harmless read (lists one payment): "ok", or Razorpay's reason. */
   check: () => Promise<{ ok: boolean; message: string }>;
   /** Checks the signature on the redirect back from Razorpay. */
@@ -78,6 +79,11 @@ export function razorpay(keyId: string, keySecret: string): PaymentProvider {
       const d = await call("GET", `/payment_links/${encodeURIComponent(id)}`);
       const paid = (d.payments as { payment_id: string; status: string }[] | null)?.find((p) => p.status === "captured");
       return { status: d.status, amountPaid: Number(d.amount_paid ?? 0), paymentId: paid?.payment_id };
+    },
+
+    async fetchPayment(id) {
+      const d = await call("GET", `/payments/${encodeURIComponent(id)}`);
+      return { method: d.method as string | undefined, refunded: Number(d.amount_refunded ?? 0) > 0 };
     },
 
     async check() {

@@ -1,3 +1,4 @@
+import '../app_icons.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' show ImageFilter;
@@ -234,16 +235,49 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
 
   Future<void> _chooseEvent() => chooseEvent(context);
 
+  /// The settings button: "Keep scanning" and which camera.
+  Future<void> _openSettings() => showModalBottomSheet<void>(
+        context: context,
+        showDragHandle: true,
+        builder: (sheet) => StatefulBuilder(
+          builder: (sheet, update) => SafeArea(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // The back side alone is always handed straight back.
+                if (!widget.backOnly)
+                  SwitchListTile(
+                    secondary: const Icon(AppIcons.zap),
+                    title: const Text('Keep scanning'),
+                    subtitle: const Text('Cards are read in the background. Off: check each one right away.'),
+                    value: _background,
+                    // Not between a card's two sides.
+                    onChanged: _waitingForBack
+                        ? null
+                        : (v) {
+                            _setBackground(v);
+                            update(() {});
+                          },
+                  ),
+                if (_hasFrontCamera)
+                  ListTile(
+                    leading: const Icon(AppIcons.switchCamera),
+                    title: Text(_lens == CameraLensDirection.back ? 'Use front camera' : 'Use back camera'),
+                    onTap: () {
+                      Navigator.pop(sheet);
+                      _switchCamera();
+                    },
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
-    final title = widget.backOnly ? 'Back side' : 'Quick scan';
-    final today = s.savedToday;
-    final status = widget.backOnly || _waitingForBack
-        ? 'Now the back side · hold steady'
-        : _frontBack
-            ? 'Front + back · hold steady'
-            : 'Front side · hold steady';
+    final back = widget.backOnly || _waitingForBack;
 
     return Scaffold(
       backgroundColor: AppColors.navy,
@@ -253,34 +287,49 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
             Column(
               children: [
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
                   child: Row(
                     children: [
-                      _DarkCircle(icon: Icons.close, tooltip: 'Close', onTap: () => Navigator.pop(context)),
+                      _DarkCircle(icon: AppIcons.x, tooltip: 'Close', onTap: () => Navigator.pop(context)),
+                      const SizedBox(width: 8),
                       Expanded(
-                        child: Column(
-                          children: [
-                            Text(title, style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w700)),
-                            if (!widget.backOnly)
-                              Text(
-                                '$today ${today == 1 ? 'card' : 'cards'} saved today',
-                                style: const TextStyle(color: Color(0xFF93A8F5), fontSize: 12.5),
-                              ),
-                          ],
+                        child: Center(
+                          child: widget.backOnly
+                              ? const Text('Back side', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600))
+                              : Material(
+                                  color: AppColors.navySoft,
+                                  shape: const StadiumBorder(),
+                                  child: InkWell(
+                                    customBorder: const StadiumBorder(),
+                                    onTap: _chooseEvent,
+                                    child: Padding(
+                                      padding: const EdgeInsets.fromLTRB(14, 9, 10, 9),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(AppIcons.calendar, color: AppColors.lime, size: 16),
+                                          const SizedBox(width: 8),
+                                          Flexible(
+                                            child: Text(
+                                              s.currentEvent ?? 'No event',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13),
+                                            ),
+                                          ),
+                                          const Icon(AppIcons.chevronDown, color: Colors.white, size: 18),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
                         ),
                       ),
-                      if (_hasFrontCamera) ...[
-                        _DarkCircle(
-                          icon: Icons.cameraswitch_outlined,
-                          tooltip: _lens == CameraLensDirection.back ? 'Use front camera' : 'Use back camera',
-                          onTap: _switchCamera,
-                        ),
-                        const SizedBox(width: 8),
-                      ],
+                      const SizedBox(width: 8),
                       // Front cameras have no flash.
                       if (_lens == CameraLensDirection.back)
                         _DarkCircle(
-                          icon: _flash ? Icons.flash_on : Icons.flash_off,
+                          icon: _flash ? AppIcons.zap : AppIcons.zapOff,
                           tooltip: _flash ? 'Flash off' : 'Flash on',
                           onTap: _toggleFlash,
                         )
@@ -289,162 +338,81 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
                     ],
                   ),
                 ),
-                if (!widget.backOnly)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                    child: Material(
-                      color: AppColors.navySoft,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                        side: const BorderSide(color: Color(0xFF2E3A57)),
+                if (!widget.backOnly) _QueueChip(onOpen: () => Navigator.pop(context, 'chat')),
+                const SizedBox(height: 14),
+                Expanded(flex: 4, child: Center(child: AspectRatio(aspectRatio: 1.55, child: _viewfinder()))),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(32, 0, 32, 0),
+                  child: Column(
+                    children: [
+                      Text(
+                        _waitingForBack ? 'Now turn the card over' : 'Fit the card inside the frame',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(fontFamily: headingFont, color: Colors.white, fontSize: 16, fontWeight: FontWeight.w700),
                       ),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(14),
-                        onTap: _chooseEvent,
+                      // Tap: front only, or front and back.
+                      InkWell(
+                        borderRadius: BorderRadius.circular(99),
+                        onTap: back ? null : () => _setFrontBack(!_frontBack),
                         child: Padding(
-                          padding: const EdgeInsets.all(12),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                           child: Row(
+                            mainAxisSize: MainAxisSize.min,
                             children: [
-                              Container(
-                                width: 34,
-                                height: 34,
-                                decoration: BoxDecoration(color: AppColors.primary, borderRadius: BorderRadius.circular(9)),
-                                child: const Icon(Icons.calendar_month_outlined, color: Colors.white, size: 19),
+                              Text(
+                                back ? 'Back side · hold steady' : _frontBack ? 'Front and back scanning' : 'Front side scanning',
+                                style: const TextStyle(color: Color(0xFFAEADB6), fontSize: 12.5),
                               ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    const Text('SAVING TO',
-                                        style: TextStyle(
-                                            color: Color(0xFF93A8F5), fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 0.8)),
-                                    Text(
-                                      s.currentEvent ?? 'No event · tap to choose',
-                                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 15),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const Icon(Icons.keyboard_arrow_down, color: Colors.white),
+                              if (!back) ...[
+                                const SizedBox(width: 6),
+                                const Icon(AppIcons.flipHorizontal2, size: 13, color: Color(0xFFAEADB6)),
+                              ],
                             ],
                           ),
                         ),
                       ),
-                    ),
-                  ),
-                const SizedBox(height: 18),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                  decoration: BoxDecoration(color: const Color(0xFF173B36), borderRadius: BorderRadius.circular(20)),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.circle, color: AppColors.scanGreen, size: 9),
-                      const SizedBox(width: 8),
-                      Text(status, style: const TextStyle(color: AppColors.scanGreen, fontWeight: FontWeight.w700, fontSize: 13)),
+                      if (_waitingForBack)
+                        TextButton.icon(
+                          style: TextButton.styleFrom(foregroundColor: AppColors.lime),
+                          onPressed: () => _done(_frontPath!, null),
+                          icon: const Icon(AppIcons.skipForward, size: 16),
+                          label: const Text('Skip back'),
+                        ),
                     ],
                   ),
                 ),
-                if (!widget.backOnly) _QueueChip(onOpen: () => Navigator.pop(context, 'chat')),
-                const SizedBox(height: 14),
-                Expanded(child: _viewfinder()),
+                // As much room below the words as the design leaves above the buttons.
+                const Spacer(),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(32, 12, 32, 0),
-                  child: Text(
-                    _waitingForBack
-                        ? 'Front saved. Turn the card over and take the back.'
-                        : _background
-                            ? 'Fit the card in the frame and keep going: each card is read and saved in the background.'
-                            : 'Fit the card in the frame. Tags and a note open right after capture.',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(color: Color(0xFFC5CDE0), fontSize: 14, height: 1.4),
-                  ),
-                ),
-                if (!widget.backOnly)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                    child: Container(
-                      padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
-                      decoration: BoxDecoration(color: AppColors.navySoft, borderRadius: BorderRadius.circular(14)),
-                      child: Column(
-                        children: [
-                          Row(
-                            children: [
-                              const Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text('Keep scanning',
-                                        style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 15)),
-                                    Text('Read in the background · off to review each card',
-                                        style: TextStyle(color: Color(0xFFA7B1C8), fontSize: 12.5)),
-                                  ],
-                                ),
-                              ),
-                              Switch(value: _background, onChanged: _waitingForBack ? null : _setBackground),
-                            ],
-                          ),
-                          const Divider(color: Color(0xFF2E3A57), height: 14),
-                          Row(
-                            children: [
-                              const Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text('Front + back',
-                                        style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 15)),
-                                    Text('Capture both sides in one go', style: TextStyle(color: Color(0xFFA7B1C8), fontSize: 12.5)),
-                                  ],
-                                ),
-                              ),
-                              if (_waitingForBack)
-                                TextButton(
-                                  onPressed: () => _done(_frontPath!, null),
-                                  child: const Text('Skip back'),
-                                )
-                              else
-                                Switch(value: _frontBack, onChanged: _setFrontBack),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(32, 18, 32, 16),
+                  padding: const EdgeInsets.fromLTRB(44, 12, 44, 24),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      _DarkSquare(icon: Icons.image_outlined, tooltip: 'Choose a photo', onTap: _busy ? null : _pickPhoto),
+                      _DarkCircle(icon: AppIcons.image, tooltip: 'Choose a photo', onTap: _busy ? null : _pickPhoto),
                       Semantics(
                         button: true,
                         label: 'Take photo',
                         child: GestureDetector(
                           onTap: _capture,
                           child: Container(
-                            width: 78,
-                            height: 78,
-                            padding: const EdgeInsets.all(5),
-                            decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 4)),
+                            width: 74,
+                            height: 74,
+                            padding: const EdgeInsets.all(3),
+                            decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 3)),
                             child: Container(
                               decoration: BoxDecoration(
                                 shape: BoxShape.circle,
-                                color: _camera == null ? const Color(0xFF4A5675) : AppColors.primary,
+                                color: _camera == null ? const Color(0xFF4A494F) : AppColors.lime,
                               ),
                             ),
                           ),
                         ),
                       ),
-                      widget.backOnly
-                          ? const SizedBox(width: 52)
-                          : _DarkSquare(
-                              icon: Icons.people_outline,
-                              tooltip: 'Contacts',
-                              onTap: () => Navigator.pop(context, 'contacts'),
-                            ),
+                      if (!widget.backOnly || _hasFrontCamera)
+                        _DarkCircle(icon: AppIcons.slidersHorizontal, tooltip: 'Scan settings', onTap: _busy ? null : _openSettings)
+                      else
+                        // Keeps the shutter in the middle.
+                        const SizedBox(width: 46),
                     ],
                   ),
                 ),
@@ -480,7 +448,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
       );
     }
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 28),
+      padding: const EdgeInsets.symmetric(horizontal: 20),
       child: Stack(
         fit: StackFit.expand,
         children: [
@@ -544,7 +512,7 @@ class _ReadingOverlayState extends State<_ReadingOverlay> with SingleTickerProvi
                       gradient: LinearGradient(
                         begin: Alignment.topCenter,
                         end: Alignment.bottomCenter,
-                        colors: [Color(0x003459E6), Color(0x553459E6), Color(0xCC7C9BFF), Color(0x003459E6)],
+                        colors: [Color(0x00C6FF3D), Color(0x55C6FF3D), Color(0xCCC6FF3D), Color(0x00C6FF3D)],
                         stops: [0, 0.6, 0.8, 1],
                       ),
                     ),
@@ -567,7 +535,7 @@ class _ReadingOverlayState extends State<_ReadingOverlay> with SingleTickerProvi
           imageFilter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
           child: Image.file(File(widget.front), fit: BoxFit.cover),
         ),
-        const ColoredBox(color: Color(0xB30B1120)),
+        const ColoredBox(color: Color(0xB30E0E10)),
         SafeArea(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 36),
@@ -605,13 +573,13 @@ class _ReadingOverlayState extends State<_ReadingOverlay> with SingleTickerProvi
                   child: Text(
                     _steps[_step],
                     key: ValueKey(_step),
-                    style: const TextStyle(color: Color(0xFFB9C6F7), fontSize: 15),
+                    style: const TextStyle(color: Color(0xFFD6CCFF), fontSize: 15),
                   ),
                 ),
                 const SizedBox(height: 22),
                 const SizedBox(
                   width: 160,
-                  child: LinearProgressIndicator(minHeight: 3, color: Color(0xFF7C9BFF), backgroundColor: Color(0x33FFFFFF)),
+                  child: LinearProgressIndicator(minHeight: 3, color: AppColors.lime, backgroundColor: Color(0x33FFFFFF)),
                 ),
               ],
             ),
@@ -642,7 +610,7 @@ class _QueueChip extends StatelessWidget {
           padding: const EdgeInsets.only(top: 10),
           child: Material(
             color: failed > 0 ? const Color(0xFF4A1D1D) : AppColors.navySoft,
-            shape: const StadiumBorder(side: BorderSide(color: Color(0xFF2E3A57))),
+            shape: const StadiumBorder(side: BorderSide(color: Color(0xFF36353D))),
             child: InkWell(
               customBorder: const StadiumBorder(),
               onTap: onOpen,
@@ -654,11 +622,11 @@ class _QueueChip extends StatelessWidget {
                     if (reading > 0)
                       const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                     else
-                      const Icon(Icons.error_outline_rounded, size: 15, color: Color(0xFFFCA5A5)),
+                      const Icon(AppIcons.circleAlert, size: 15, color: Color(0xFFFCA5A5)),
                     const SizedBox(width: 8),
                     Text(text, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13)),
                     const SizedBox(width: 6),
-                    const Text('See in Chat ›', style: TextStyle(color: Color(0xFF93A8F5), fontSize: 13)),
+                    const Text('See in Chat ›', style: TextStyle(color: Color(0xFFB7A8FF), fontSize: 13)),
                   ],
                 ),
               ),
@@ -676,7 +644,7 @@ class _CornersPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final p = Paint()
-      ..color = AppColors.primary
+      ..color = AppColors.lime
       ..style = PaintingStyle.stroke
       ..strokeWidth = 4
       ..strokeCap = StrokeCap.round;
@@ -726,23 +694,6 @@ class _CornersPainter extends CustomPainter {
 class _DarkCircle extends StatelessWidget {
   const _DarkCircle({required this.icon, required this.onTap, required this.tooltip});
   final IconData icon;
-  final VoidCallback onTap;
-  final String tooltip;
-
-  @override
-  Widget build(BuildContext context) {
-    return IconButton(
-      tooltip: tooltip,
-      onPressed: onTap,
-      style: IconButton.styleFrom(backgroundColor: AppColors.navySoft, fixedSize: const Size(46, 46)),
-      icon: Icon(icon, color: Colors.white),
-    );
-  }
-}
-
-class _DarkSquare extends StatelessWidget {
-  const _DarkSquare({required this.icon, required this.onTap, required this.tooltip});
-  final IconData icon;
   final VoidCallback? onTap;
   final String tooltip;
 
@@ -751,14 +702,7 @@ class _DarkSquare extends StatelessWidget {
     return IconButton(
       tooltip: tooltip,
       onPressed: onTap,
-      style: IconButton.styleFrom(
-        backgroundColor: AppColors.navySoft,
-        fixedSize: const Size(52, 52),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: const BorderSide(color: Color(0xFF2E3A57)),
-        ),
-      ),
+      style: IconButton.styleFrom(backgroundColor: AppColors.navySoft, fixedSize: const Size(46, 46)),
       icon: Icon(icon, color: Colors.white),
     );
   }

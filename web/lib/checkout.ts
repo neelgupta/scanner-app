@@ -47,6 +47,28 @@ export async function syncPayment(p: Payment, now = new Date()): Promise<void> {
   }
 }
 
+/**
+ * Asks Razorpay how the user's latest paid payments were made and whether any was refunded (refunds are made in
+ * Razorpay's dashboard, so the server isn't told). Problems reaching Razorpay are ignored.
+ */
+export async function syncPaymentDetails(userId: string) {
+  if (!deps.payments.configured()) return;
+  const paid = (await deps.billing.payments(userId))
+    .filter((p) => p.status === "paid" && p.providerPaymentId && !p.refunded)
+    .filter((p) => !p.providerKey || p.providerKey === deps.payments.keyId)
+    .slice(-10);
+  await Promise.all(
+    paid.map(async (p) => {
+      try {
+        const d = await deps.payments.fetchPayment(p.providerPaymentId!);
+        await deps.billing.setPaymentDetails(p.id, d.method, d.refunded);
+      } catch (e) {
+        console.warn(`Couldn't check payment ${p.id}: ${(e as Error).message}`);
+      }
+    }),
+  );
+}
+
 const sweep = globalThis as { __nokardPaymentSweep?: number };
 
 /**

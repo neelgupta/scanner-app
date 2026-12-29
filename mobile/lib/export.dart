@@ -2,6 +2,7 @@
 /// Excel/CSV for spreadsheets, or a contacts file (.vcf) that phones, Outlook and Yahoo can import.
 library;
 
+import 'app_icons.dart';
 import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
@@ -77,13 +78,13 @@ Future<void> exportCards(BuildContext context, List<Contact> cards) async {
         children: [
           Text('Export $count', style: Theme.of(c).textTheme.titleMedium),
           ListTile(
-            leading: const Icon(Icons.table_chart_outlined),
+            leading: const Icon(AppIcons.fileSpreadsheet),
             title: const Text('Excel / CSV'),
             subtitle: const Text('Opens in Excel, Google Sheets or Numbers'),
             onTap: () => Navigator.pop(c, false),
           ),
           ListTile(
-            leading: const Icon(Icons.contacts_outlined),
+            leading: const Icon(AppIcons.bookUser),
             title: const Text('Contacts file (.vcf)'),
             subtitle: const Text('Import into your phone, Outlook or Yahoo contacts'),
             onTap: () => Navigator.pop(c, true),

@@ -1,3 +1,6 @@
+import 'dart:ui' show ImageFilter;
+
+import '../app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../reminders.dart';
@@ -21,7 +24,7 @@ import '../ui.dart';
 import 'network_screen.dart';
 import '../activity.dart';
 
-/// The logged-in app: opens on Chat. Bottom bar: Home, Contacts, Chat (raised, in the middle), Follow-ups, Profile.
+/// The logged-in app: opens on Chat. Bottom bar: Home, Contacts, Chat, Follow-ups, Profile.
 class ShellScreen extends StatefulWidget {
   const ShellScreen({super.key, required this.session, this.state, this.initialTab = 4});
   final Session session;
@@ -165,6 +168,8 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
             if (!didPop && _tab == 4) _go(0);
           },
           child: Scaffold(
+            // Pages run on under the floating bar (their lists leave room for it at the end).
+            extendBody: true,
             body: SafeArea(
               // Chat covers the whole screen (no bottom bar), so it keeps clear of the system bar itself.
               bottom: _tab == 4,
@@ -193,98 +198,92 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
   }
 }
 
+/// A floating white pill of icons; the current tab sits in a lime circle. Chat, in the middle, is a bigger black
+/// circle that stands out above and below the pill.
 class _BottomBar extends StatelessWidget {
   const _BottomBar({required this.current, required this.onTab});
   final int current;
   final ValueChanged<int> onTab;
 
+  /// The design's sizes. A narrower phone gets the whole bar scaled down.
+  static const _width = 318.0, _pill = 62.0, _circle = 56.0, _chat = 74.0;
+
   @override
   Widget build(BuildContext context) {
-    Widget item(int i, IconData icon, IconData active, String label) {
+    Widget item(int i, Object icon, String label, {double size = _circle, Color? fill, Color color = AppColors.text}) {
       final on = current == i;
-      final color = on ? AppColors.primary : AppColors.muted;
-      return Expanded(
-        child: InkWell(
-          borderRadius: BorderRadius.circular(16),
+      return Semantics(
+        button: true,
+        selected: on,
+        label: label,
+        child: InkResponse(
           onTap: () => onTab(i),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 10),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(on ? active : icon, color: color, size: 24),
-                const SizedBox(height: 3),
-                Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.fade,
-                  softWrap: false,
-                  style: TextStyle(fontSize: 11, color: color, fontWeight: on ? FontWeight.w700 : FontWeight.w500),
-                ),
-              ],
-            ),
+          child: Container(
+            width: size,
+            height: size,
+            decoration: BoxDecoration(color: fill ?? (on ? AppColors.lime : Colors.transparent), shape: BoxShape.circle),
+            // A font icon, or one of the design's own images (an asset path), tinted the same way.
+            child: icon is IconData
+                ? Icon(icon, color: color, size: size == _chat ? 28 : 23)
+                : Center(child: Image.asset(icon as String, width: 24, height: 24, color: color, filterQuality: FilterQuality.medium)),
           ),
         ),
       );
     }
 
+    final pill = DecoratedBox(
+      decoration: const BoxDecoration(
+        borderRadius: BorderRadius.all(Radius.circular(99)),
+        boxShadow: [BoxShadow(color: Color(0x14000000), blurRadius: 16, offset: Offset(0, 4))],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(99),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+          child: Container(
+            width: _width,
+            height: _pill,
+            decoration: BoxDecoration(
+              color: AppColors.surface.withValues(alpha: 0.75),
+              borderRadius: BorderRadius.circular(99),
+              border: Border.all(color: AppColors.border),
+            ),
+          ),
+        ),
+      ),
+    );
+
     return SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-        child: SizedBox(
-          height: 84,
-          child: Stack(
-            clipBehavior: Clip.none,
-            alignment: Alignment.bottomCenter,
-            children: [
-              Container(
-                height: 70,
-                decoration: BoxDecoration(
-                  color: AppColors.surface,
-                  borderRadius: BorderRadius.circular(24),
-                  border: Border.all(color: AppColors.border),
-                  boxShadow: const [BoxShadow(color: Color(0x14000000), blurRadius: 16, offset: Offset(0, 4))],
-                ),
-                child: Row(
-                  children: [
-                    item(0, Icons.home_outlined, Icons.home_rounded, 'Home'),
-                    item(1, Icons.people_outline, Icons.people_rounded, 'Contacts'),
-                    // Chat, raised above the bar in the middle (scan cards from its camera button).
-                    SizedBox(
-                      width: 66,
-                      child: Center(
-                        child: Transform.translate(
-                          offset: const Offset(0, -16),
-                          child: Semantics(
-                            button: true,
-                            label: 'Chat',
-                            child: GestureDetector(
-                              onTap: () => onTab(4),
-                              child: Container(
-                                width: 62,
-                                height: 62,
-                                decoration: BoxDecoration(
-                                  color: AppColors.primary,
-                                  borderRadius: BorderRadius.circular(20),
-                                  border: Border.all(color: Colors.white, width: 4),
-                                  boxShadow: const [
-                                    BoxShadow(color: Color(0x553459E6), blurRadius: 18, offset: Offset(0, 6)),
-                                  ],
-                                ),
-                                child: const Icon(Icons.forum_rounded, color: Colors.white, size: 28),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 6),
+        child: Center(
+          heightFactor: 1,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: SizedBox(
+              width: _width,
+              height: _chat,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  pill,
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 3),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        item(0, 'assets/icons/Frame.png', 'Home'),
+                        item(1, AppIcons.bookUser, 'Contacts'),
+                        item(4, AppIcons.messagesSquare, 'Chat', size: _chat, fill: AppColors.navy, color: AppColors.lime),
+                        item(2, AppIcons.clipboardClock, 'Follow-ups'),
+                        item(3, 'assets/icons/contact.png', 'Profile'),
+                      ],
                     ),
-                    item(2, Icons.schedule_send_outlined, Icons.schedule_send_rounded, 'Follow-ups'),
-                    item(3, Icons.person_outline_rounded, Icons.person_rounded, 'Profile'),
-                  ],
-                ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ),

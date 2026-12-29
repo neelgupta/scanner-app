@@ -1,3 +1,4 @@
+import '../app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -8,7 +9,6 @@ import '../main.dart';
 import '../theme.dart';
 import '../ui.dart';
 import 'purchase_history_screen.dart';
-import 'scan_screen.dart';
 
 /// With no scans left, shows the plans first. True when the user can scan (now).
 Future<bool> ensureCanScan(BuildContext context) async {
@@ -18,12 +18,6 @@ Future<bool> ensureCanScan(BuildContext context) async {
     if (!context.mounted || s.plan?.canScan == false) return false;
   }
   return true;
-}
-
-/// Opens the scanner, or the plans first when there are no scans left. Returns what ScanScreen returns.
-Future<String?> openScanner(BuildContext context) async {
-  if (!await ensureCanScan(context) || !context.mounted) return null;
-  return openPage<String>(context, const ScanScreen());
 }
 
 /// The user's free scans / plan, and the plans they can buy. Buying opens Razorpay in the browser;
@@ -117,7 +111,7 @@ class _PlansScreenState extends State<PlansScreen> with WidgetsBindingObserver {
     await showDialog<void>(
       context: context,
       builder: (c) => AlertDialog(
-        icon: const Icon(Icons.verified_rounded, color: AppColors.good, size: 40),
+        icon: const Icon(AppIcons.badgeCheck, color: AppColors.good, size: 40),
         title: Text('${plan.planName ?? 'Your plan'} is active'),
         content: Text('Payment received. You have ${parts.join(', ')}.'),
         actions: [FilledButton(onPressed: () => Navigator.pop(c), child: const Text('Start scanning'))],
@@ -133,7 +127,7 @@ class _PlansScreenState extends State<PlansScreen> with WidgetsBindingObserver {
     final status = info?.plan ?? s.plan;
     final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('Plans')),
+      appBar: const PageHeader('Plans'),
       body: RefreshIndicator(
         onRefresh: _load,
         child: ListView(
@@ -146,7 +140,7 @@ class _PlansScreenState extends State<PlansScreen> with WidgetsBindingObserver {
                 color: AppColors.primarySoft,
                 child: Row(
                   children: [
-                    const Icon(Icons.hourglass_top_rounded, color: AppColors.primary),
+                    const Icon(AppIcons.hourglass, color: AppColors.primary),
                     const SizedBox(width: 12),
                     const Expanded(child: Text("Finished paying? Tap Check if your plan hasn't started yet.")),
                     TextButton(onPressed: _loading ? null : _load, child: const Text('Check')),
@@ -188,7 +182,7 @@ class _PlansScreenState extends State<PlansScreen> with WidgetsBindingObserver {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    const Icon(Icons.lock_outline, size: 14, color: AppColors.muted),
+                    const Icon(AppIcons.lock, size: 14, color: AppColors.muted),
                     const SizedBox(width: 6),
                     // Flexible: wraps on narrow phones instead of running off the edge.
                     Flexible(
@@ -202,7 +196,7 @@ class _PlansScreenState extends State<PlansScreen> with WidgetsBindingObserver {
               Center(
                 child: TextButton.icon(
                   onPressed: () => openPage<void>(context, const PurchaseHistoryScreen()),
-                  icon: const Icon(Icons.receipt_long_outlined, size: 18),
+                  icon: const Icon(AppIcons.receiptText, size: 18),
                   label: const Text('Purchase history'),
                 ),
               ),
@@ -249,7 +243,7 @@ class _StatusCard extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Icon(Icons.block_rounded, color: AppColors.hot),
+            const Icon(AppIcons.ban, color: AppColors.hot),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
@@ -280,7 +274,11 @@ class _StatusCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              Icon(status.onPlan ? Icons.verified_rounded : Icons.bolt_rounded, color: status.onPlan ? AppColors.good : AppColors.primary),
+              CircleAvatar(
+                radius: 15,
+                backgroundColor: AppColors.lime,
+                child: Icon(status.onPlan ? AppIcons.badgeCheck : AppIcons.zap, size: 18, color: AppColors.text),
+              ),
               const SizedBox(width: 10),
               Expanded(child: Text(title, style: theme.textTheme.titleMedium)),
             ],
@@ -295,7 +293,7 @@ class _StatusCard extends StatelessWidget {
               child: LinearProgressIndicator(
                 value: left / limit,
                 minHeight: 6,
-                backgroundColor: AppColors.background,
+                backgroundColor: AppColors.primarySoft,
                 color: left / limit <= 0.1 ? AppColors.hot : AppColors.primary,
               ),
             ),
@@ -322,7 +320,7 @@ class _PlanCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: AppColors.primary, width: 1.5),
+        border: Border.all(color: AppColors.border, width: 1.5),
       ),
       padding: const EdgeInsets.all(20),
       child: Column(
@@ -348,7 +346,7 @@ class _PlanCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.baseline,
             textBaseline: TextBaseline.alphabetic,
             children: [
-              Text(rupees(plan.price), style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w800, color: AppColors.text)),
+              Text(rupees(plan.price), style: const TextStyle(fontFamily: headingFont, fontSize: 32, fontWeight: FontWeight.w800, color: AppColors.text)),
               const SizedBox(width: 6),
               Text('+ $gst% GST', style: theme.textTheme.bodyMedium?.copyWith(color: AppColors.muted, fontWeight: FontWeight.w600)),
             ],
@@ -366,7 +364,11 @@ class _PlanCard extends StatelessWidget {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Icon(Icons.check_circle_rounded, size: 20, color: AppColors.good),
+                    const CircleAvatar(
+                      radius: 9,
+                      backgroundColor: AppColors.lime,
+                      child: Icon(AppIcons.check, size: 13, color: AppColors.text),
+                    ),
                     const SizedBox(width: 10),
                     Expanded(child: Text(f, style: theme.textTheme.bodyLarge)),
                   ],
@@ -378,7 +380,7 @@ class _PlanCard extends StatelessWidget {
             child: FilledButton(
               onPressed: enabled ? onBuy : null,
               child: busy
-                  ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))
+                  ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: AppColors.text))
                   : Text(current ? 'Buy again (adds ${_validity(plan.durationDays)})' : 'Buy for ${rupees(plan.total)}'),
             ),
           ),

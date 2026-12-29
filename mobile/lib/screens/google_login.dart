@@ -1,8 +1,10 @@
+import '../app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
 import '../email_api.dart';
 import '../google_account.dart';
+import '../theme.dart';
 import '../validators.dart';
 import 'auth_layout.dart';
 import 'shell_screen.dart';
@@ -74,11 +76,7 @@ class _AddPhoneScreenState extends State<AddPhoneScreen> {
     final s = widget.session;
     return AuthLayout(
       title: widget.isNew ? 'Welcome, ${s.displayName.split(' ').first}!' : 'One more thing',
-      subtitle: 'Add your mobile number to finish setting up your account.',
-      pills: [
-        if (widget.isNew) const HeaderPill(Icons.card_giftcard_rounded, '10 free scans', color: Color(0xFF16A34A)),
-        HeaderPill(Icons.verified_user_outlined, s.email ?? s.username),
-      ],
+      subtitle: 'Add your mobile number to finish setting up ${s.email ?? s.username}.',
       children: [
         Form(
           key: _form,
@@ -95,7 +93,7 @@ class _AddPhoneScreenState extends State<AddPhoneScreen> {
             decoration: const InputDecoration(
               labelText: 'Mobile number',
               hintText: '98765 43210',
-              prefixIcon: Icon(Icons.phone_outlined),
+              prefixIcon: Icon(AppIcons.phone),
               errorMaxLines: 2,
             ),
           ),
@@ -106,7 +104,7 @@ class _AddPhoneScreenState extends State<AddPhoneScreen> {
           style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(54)),
           onPressed: _busy ? null : _save,
           child: _busy
-              ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))
+              ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: AppColors.text))
               : const Text('Continue'),
         ),
       ],

@@ -2,6 +2,7 @@
 /// and changed from the account menu.
 library;
 
+import 'app_icons.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -32,18 +33,18 @@ Future<PhotoChoice?> pickProfilePhoto(BuildContext context, {bool canRemove = fa
         mainAxisSize: MainAxisSize.min,
         children: [
           ListTile(
-            leading: const Icon(Icons.photo_camera_outlined),
+            leading: const Icon(AppIcons.camera),
             title: const Text('Take a photo'),
             onTap: () => Navigator.pop(c, ImageSource.camera),
           ),
           ListTile(
-            leading: const Icon(Icons.photo_library_outlined),
+            leading: const Icon(AppIcons.images),
             title: const Text('Choose from gallery'),
             onTap: () => Navigator.pop(c, ImageSource.gallery),
           ),
           if (canRemove)
             ListTile(
-              leading: const Icon(Icons.delete_outline, color: Color(0xFFDC2626)),
+              leading: const Icon(AppIcons.trash2, color: Color(0xFFDC2626)),
               title: const Text('Remove photo', style: TextStyle(color: Color(0xFFDC2626))),
               onTap: () => Navigator.pop(c, 'remove'),
             ),
@@ -84,8 +85,11 @@ Future<void> changeMyPhoto(BuildContext context) async {
 
 /// The logged-in user's photo, or their initials. Rebuilds when it changes.
 class MyAvatar extends StatelessWidget {
-  const MyAvatar({super.key, this.size = 46, this.showEditBadge = false});
+  const MyAvatar({super.key, this.size = 46, this.showEditBadge = false, this.light = false});
   final double size;
+
+  /// Initials in purple on lilac rather than on ink.
+  final bool light;
 
   /// A small camera badge, for places where tapping changes the photo.
   final bool showEditBadge;
@@ -97,7 +101,7 @@ class MyAvatar extends StatelessWidget {
     final initials = words.isEmpty ? '?' : (words.first[0] + (words.length > 1 ? words[1][0] : '')).toUpperCase();
     final url = session.photoUrl;
     final avatar = url == null
-        ? Initials(initials, dark: true, size: size)
+        ? Initials(initials, dark: !light, size: size)
         : ClipOval(
             child: Image.network(
               url,
@@ -105,7 +109,7 @@ class MyAvatar extends StatelessWidget {
               height: size,
               fit: BoxFit.cover,
               // Offline or the link expired: fall back to the initials.
-              errorBuilder: (_, _, _) => Initials(initials, dark: true, size: size),
+              errorBuilder: (_, _, _) => Initials(initials, dark: !light, size: size),
             ),
           );
     if (!showEditBadge) return avatar;
@@ -123,7 +127,7 @@ class MyAvatar extends StatelessWidget {
               shape: BoxShape.circle,
               border: Border.all(color: Colors.white, width: 2),
             ),
-            child: const Icon(Icons.photo_camera, size: 12, color: Colors.white),
+            child: const Icon(AppIcons.camera, size: 12, color: Colors.white),
           ),
         ),
       ],

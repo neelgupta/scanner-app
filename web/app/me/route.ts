@@ -14,6 +14,8 @@ export const GET = route(async (req) => {
     name: user.name ?? null,
     email: user.email ?? null,
     phone: user.phone ?? null,
+    usernameAuto: !!user.usernameAuto,
+    loginName: user.loginName ?? null,
     admin: !!user.admin,
     ...(await appLinkFor(req, user)),
     // The web panel: the role and what it allows (lib/roles.ts). Admins can do everything.
@@ -24,18 +26,26 @@ export const GET = route(async (req) => {
   });
 });
 
-const MeIn = z.object({ photo: ProfileFields.photo.optional(), phone: ProfileFields.phone.optional() });
+const MeIn = z.object({
+  photo: ProfileFields.photo.optional(),
+  phone: ProfileFields.phone.optional(),
+  name: ProfileFields.name.optional(),
+  loginName: ProfileFields.username.optional(),
+});
 
 /**
- * The user changes their own details from the app: profile photo (a data URL to set it, null to remove it) and/or
- * mobile number (asked after signing up with Google, which doesn't share it).
+ * The user changes their own details from the app: profile photo (a data URL to set it, null to remove it), mobile
+ * number, full name, and the username to log in with (Complete your profile).
  */
 export const PATCH = route(async (req) => {
   const user = await requireUser(req);
   const parsed = MeIn.safeParse(await readJson(req, 5 * 1024 * 1024));
   if (!parsed.success) throw new HttpError(400, firstIssue(parsed.error));
-  const { photo, phone } = parsed.data;
-  if (phone) await deps.users.update(user.username, { phone });
+  const { photo, phone, name, loginName } = parsed.data;
+  // The username first: if it's taken, nothing else is saved.
+  if (loginName && !(await deps.users.setLoginName(user.username, loginName)))
+    throw new HttpError(409, "This username is taken. Choose another.");
+  if (phone || name) await deps.users.update(user.username, { phone, name });
   if (photo === undefined) return json({ ok: true, phone: phone ?? user.phone ?? null });
   if (photo === null) {
     await deps.users.clearPhoto(user.username);

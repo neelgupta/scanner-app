@@ -72,6 +72,10 @@ export type Payment = {
   invoiceNo?: string;
   /** The Razorpay key ID that made the link (links from other keys are never reused). */
   providerKey?: string;
+  /** How they paid, as Razorpay names it ("upi", "card", "netbanking"…); unset until it's been asked. */
+  method?: string;
+  /** All or part of it was given back. */
+  refunded?: boolean;
 };
 
 export type Settings = { freeScans: number };
@@ -184,6 +188,8 @@ function toPayment(r: Row): Payment {
   if (r.gst_percent != null) p.gstPercent = Number(r.gst_percent);
   if (r.invoice_no != null) p.invoiceNo = r.invoice_no;
   if (r.provider_key != null) p.providerKey = r.provider_key;
+  if (r.method != null) p.method = r.method;
+  if (r.refunded) p.refunded = true;
   return p;
 }
 
@@ -419,6 +425,11 @@ export class BillingStore {
       ],
     );
     return toPayment(r);
+  }
+
+  /** What Razorpay says about a paid payment now. */
+  async setPaymentDetails(id: string, method: string | undefined, refunded: boolean): Promise<void> {
+    await this.db.query("update payments set method = coalesce($2, method), refunded = $3 where id = $1", [id, method ?? null, refunded]);
   }
 
   async updatePayment(id: string, changes: Partial<Pick<Payment, "linkId" | "linkUrl" | "status">>) {

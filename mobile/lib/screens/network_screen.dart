@@ -1,3 +1,4 @@
+import '../app_icons.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -12,13 +13,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api.dart';
 import '../app_state.dart';
+import '../filter_sheet.dart';
 import '../main.dart';
 import '../network.dart';
 import '../theme.dart';
 import '../ui.dart';
 import '../whatsapp_share.dart';
 
-/// My network: an Active / Inactive switch, the distance (1–30 km, 5 to start) and a map of the other NoKard users
+/// My network: an Active / Inactive switch, the distance (1–50 km, 5 to start) and a map of the other NoKard users
 /// who are active within it. Tapping someone shows their name and lets you send them a note and files on WhatsApp.
 class NetworkScreen extends StatefulWidget {
   const NetworkScreen({super.key});
@@ -170,7 +172,7 @@ class _NetworkScreenState extends State<NetworkScreen> with WidgetsBindingObserv
     if (!on) {
       final ok = await confirm(
         context,
-        icon: Icons.location_off_outlined,
+        icon: AppIcons.mapPinOff,
         title: 'Go inactive?',
         message: "People near you won't see you any more, and you won't see them. Your location is removed.",
         confirmLabel: 'Go inactive',
@@ -198,6 +200,13 @@ class _NetworkScreenState extends State<NetworkScreen> with WidgetsBindingObserv
     await Network.saveKm(km);
     _fit();
     await _guard(() async => _show(await Network.status(_session, km)), quiet: true);
+  }
+
+  Future<void> _openFilters() async {
+    final km = await openPage<int>(context, _DistanceFilter(_km));
+    if (km == null || km == _km || !mounted) return;
+    setState(() => _km = km);
+    await _setKm(km);
   }
 
   /// The map shows the whole circle around you.
@@ -233,15 +242,14 @@ class _NetworkScreenState extends State<NetworkScreen> with WidgetsBindingObserv
     final s = _status;
     final active = s?.active ?? false;
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('My network'),
+      appBar: PageHeader(
+        'My network',
         actions: [
-          if (active)
-            IconButton(
-              tooltip: 'Refresh',
-              onPressed: _busy ? null : () => _refresh(),
-              icon: const Icon(Icons.refresh_rounded),
-            ),
+          if (active) ...[
+            CircleButton(icon: AppIcons.refreshCw, tooltip: 'Refresh', onPressed: _busy ? null : () => _refresh()),
+            const SizedBox(width: 8),
+          ],
+          FilterButton(count: _km == defaultKm ? 0 : 1, onPressed: _openFilters),
         ],
       ),
       body: SafeArea(
@@ -257,8 +265,12 @@ class _NetworkScreenState extends State<NetworkScreen> with WidgetsBindingObserv
                   children: [
                     Row(
                       children: [
-                        Icon(active ? Icons.location_on_rounded : Icons.location_off_outlined,
-                            color: active ? AppColors.good : AppColors.muted),
+                        CircleAvatar(
+                          radius: 17,
+                          backgroundColor: active ? AppColors.goodSoft : AppColors.primarySoft,
+                          child: Icon(active ? AppIcons.mapPin : AppIcons.mapPinOff,
+                              size: 19, color: active ? AppColors.good : AppColors.muted),
+                        ),
                         const SizedBox(width: 10),
                         Expanded(
                           child: Column(
@@ -291,7 +303,7 @@ class _NetworkScreenState extends State<NetworkScreen> with WidgetsBindingObserv
                     const SizedBox(height: 6),
                     Row(
                       children: [
-                        const Icon(Icons.radar_rounded, size: 20, color: AppColors.primary),
+                        const Icon(AppIcons.radar, size: 20, color: AppColors.primary),
                         const SizedBox(width: 10),
                         Text('Range', style: Theme.of(context).textTheme.bodyMedium),
                         Expanded(
@@ -407,7 +419,7 @@ class _NetworkScreenState extends State<NetworkScreen> with WidgetsBindingObserv
                   color: AppColors.primary,
                   shape: BoxShape.circle,
                   border: Border.all(color: Colors.white, width: 3),
-                  boxShadow: const [BoxShadow(color: Color(0x553459E6), blurRadius: 8)],
+                  boxShadow: const [BoxShadow(color: Color(0x557C5CFF), blurRadius: 8)],
                 ),
               ),
             ),
@@ -443,6 +455,46 @@ class _NetworkScreenState extends State<NetworkScreen> with WidgetsBindingObserv
   }
 }
 
+/// "Distance range".
+class _DistanceFilter extends StatefulWidget {
+  const _DistanceFilter(this.km);
+  final int km;
+
+  @override
+  State<_DistanceFilter> createState() => _DistanceFilterState();
+}
+
+class _DistanceFilterState extends State<_DistanceFilter> {
+  late int _km = widget.km;
+
+  @override
+  Widget build(BuildContext context) => FilterPage(
+        count: _km == defaultKm ? 0 : 1,
+        onClear: () => setState(() => _km = defaultKm),
+        onApply: () => Navigator.pop(context, _km),
+        sections: [
+          FilterSection('Distance range', children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text('Within $_km km', style: const TextStyle(color: AppColors.primary, fontWeight: FontWeight.w700)),
+              ),
+            ),
+            Slider(
+              value: _km.toDouble(),
+              min: minKm.toDouble(),
+              max: maxKm.toDouble(),
+              divisions: maxKm - minKm,
+              onChanged: (v) => setState(() => _km = v.round()),
+            ),
+            const SliderEnds('$minKm km', '$maxKm km'),
+            const SizedBox(height: 6),
+          ]),
+        ],
+      );
+}
+
 String _ago(DateTime t) {
   final m = DateTime.now().difference(t).inMinutes;
   if (m < 2) return 'just now';
@@ -460,7 +512,11 @@ class _PersonPin extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final initials = Initials(person.initials, size: 40);
+    final initials = Container(
+      color: AppColors.lime,
+      alignment: Alignment.center,
+      child: Text(person.initials, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+    );
     return Container(
       decoration: BoxDecoration(
         shape: BoxShape.circle,
@@ -488,7 +544,7 @@ class _Inactive extends StatelessWidget {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          const Icon(Icons.travel_explore_rounded, size: 56, color: AppColors.primary),
+          const Icon(AppIcons.globe, size: 56, color: AppColors.primary),
           const SizedBox(height: 14),
           Text('Find NoKard users near you', style: Theme.of(context).textTheme.titleMedium, textAlign: TextAlign.center),
           const SizedBox(height: 8),
@@ -501,7 +557,7 @@ class _Inactive extends StatelessWidget {
           const SizedBox(height: 18),
           FilledButton.icon(
             onPressed: onActivate,
-            icon: const Icon(Icons.location_on_rounded),
+            icon: const Icon(AppIcons.mapPin),
             label: const Text('Go active'),
           ),
         ],
@@ -705,7 +761,7 @@ class _PersonSheetState extends State<_PersonSheet> {
                     alignment: Alignment.centerRight,
                     child: TextButton.icon(
                       onPressed: _saveMine,
-                      icon: const Icon(Icons.bookmark_add_outlined, size: 18),
+                      icon: const Icon(AppIcons.bookmarkPlus, size: 18),
                       label: Text(_saved == null ? 'Save as my message' : 'Save as my message (replace)'),
                     ),
                   ),
@@ -714,11 +770,11 @@ class _PersonSheetState extends State<_PersonSheet> {
                   ListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.insert_drive_file_outlined),
+                    leading: const Icon(AppIcons.file),
                     title: Text(f.name, maxLines: 1, overflow: TextOverflow.ellipsis),
                     trailing: IconButton(
                       tooltip: 'Remove',
-                      icon: const Icon(Icons.close_rounded),
+                      icon: const Icon(AppIcons.x),
                       onPressed: () => setState(() => _files.removeAt(i)),
                     ),
                   ),
@@ -727,17 +783,17 @@ class _PersonSheetState extends State<_PersonSheet> {
                     alignment: Alignment.centerLeft,
                     child: TextButton.icon(
                       onPressed: _sending || _files.length >= _maxFiles ? null : _attach,
-                      icon: const Icon(Icons.attach_file_rounded),
+                      icon: const Icon(AppIcons.paperclip),
                       label: const Text('Add attachment'),
                     ),
                   ),
                 const SizedBox(height: 8),
                 FilledButton.icon(
-                  style: FilledButton.styleFrom(backgroundColor: whatsappTone.strong),
+                  style: FilledButton.styleFrom(backgroundColor: whatsappTone.strong, foregroundColor: Colors.white),
                   onPressed: canSend ? _send : null,
                   icon: _sending
                       ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))
-                      : const Icon(Icons.chat),
+                      : const Icon(AppIcons.messagesSquare),
                   label: const Text('Send on WhatsApp'),
                 ),
                 const SizedBox(height: 6),

@@ -7,12 +7,15 @@ import 'package:material_ui/material_ui.dart';
 import 'api.dart';
 import 'screens/login_screen.dart';
 import 'screens/shell_screen.dart';
+import 'screens/welcome_screen.dart';
+import 'brand.dart';
 import 'theme.dart';
 import 'activity.dart';
 import 'push.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  runApp(MaterialApp(debugShowCheckedModeBanner: false, theme: buildTheme(), home: const SplashScreen()));
   await Activity.init();
   await _startCrashReports();
   final session = await Session.load();
@@ -29,7 +32,7 @@ class NokardApp extends StatelessWidget {
       title: 'NoKard',
       debugShowCheckedModeBanner: false,
       theme: buildTheme(),
-      home: session == null ? const LoginScreen() : ShellScreen(session: session!),
+      home: session == null ? const WelcomeScreen() : ShellScreen(session: session!),
     );
   }
 }

@@ -1,3 +1,4 @@
+import '../app_icons.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -24,25 +25,29 @@ String emailWhen(DateTime d) {
 
 /// What an email's state reads as ("Sent 4:41 PM", "Scheduled tomorrow 6:00 PM"…), with an icon and colour.
 (String, IconData, Color) emailState(SentEmail e) => switch (e.status) {
-      'sent' => ('Sent ${emailWhen(e.sentAt ?? e.sendAt)}', Icons.done_all_rounded, AppColors.good),
-      'pending' when e.sendAt.isAfter(DateTime.now()) => ('Scheduled ${emailWhen(e.sendAt)}', Icons.schedule_rounded, AppColors.primary),
-      'pending' || 'sending' => ('Sending…', Icons.send_rounded, AppColors.primary),
-      'waiting_gmail' => ('Waiting for Gmail', Icons.hourglass_top_rounded, AppColors.hot),
-      'failed' => ('Not sent', Icons.error_outline_rounded, const Color(0xFFDC2626)),
-      _ => ('Cancelled', Icons.block_rounded, AppColors.muted),
+      'sent' => ('Sent ${emailWhen(e.sentAt ?? e.sendAt)}', AppIcons.checkCheck, AppColors.good),
+      'pending' when e.sendAt.isAfter(DateTime.now()) => ('Scheduled ${emailWhen(e.sendAt)}', AppIcons.clock, AppColors.primary),
+      'pending' || 'sending' => ('Sending…', AppIcons.send, AppColors.primary),
+      'waiting_gmail' => ('Waiting for Gmail', AppIcons.hourglass, AppColors.hot),
+      'failed' => ('Not sent', AppIcons.circleAlert, const Color(0xFFDC2626)),
+      _ => ('Cancelled', AppIcons.ban, AppColors.muted),
     };
 
 /// The whole email as it was (or will be) sent: to, from, subject, message, files, template and what happened.
-Future<void> showEmailDetails(BuildContext context, SentEmail e) => showModalBottomSheet<void>(
+/// [onSend] and [onCancel] (Sent emails) add buttons for an email that hasn't gone yet.
+Future<void> showEmailDetails(BuildContext context, SentEmail e, {VoidCallback? onSend, VoidCallback? onCancel}) =>
+    showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
-      builder: (c) => _EmailDetails(email: e),
+      builder: (c) => _EmailDetails(email: e, onSend: onSend, onCancel: onCancel),
     );
 
 class _EmailDetails extends StatelessWidget {
-  const _EmailDetails({required this.email});
+  const _EmailDetails({required this.email, this.onSend, this.onCancel});
   final SentEmail email;
+  final VoidCallback? onSend;
+  final VoidCallback? onCancel;
 
   @override
   Widget build(BuildContext context) {
@@ -114,7 +119,7 @@ class _EmailDetails extends StatelessWidget {
                     await Clipboard.setData(ClipboardData(text: '${e.subject}\n\n${e.bodyWithButtons}'));
                     if (context.mounted) snack(context, 'Email copied.');
                   },
-                  icon: const Icon(Icons.copy_rounded, size: 18),
+                  icon: const Icon(AppIcons.copy, size: 18),
                   label: const Text('Copy'),
                 ),
               ],
@@ -128,6 +133,26 @@ class _EmailDetails extends StatelessWidget {
               ),
               child: SelectableText(e.body, style: const TextStyle(fontSize: 14, height: 1.45)),
             ),
+            if (onSend != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: FilledButton(
+                  onPressed: () {
+                    Navigator.pop(context);
+                    onSend!();
+                  },
+                  child: const Text('Send from mail app'),
+                ),
+              ),
+            if (onCancel != null)
+              TextButton(
+                style: TextButton.styleFrom(foregroundColor: AppColors.danger),
+                onPressed: () {
+                  Navigator.pop(context);
+                  onCancel!();
+                },
+                child: const Text("Don't send"),
+              ),
           ],
         ),
       ),
@@ -154,7 +179,7 @@ class EmailList extends StatelessWidget {
                 leading: Icon(icon, color: color),
                 title: Text(e.templateTitle ?? e.subject, overflow: TextOverflow.ellipsis),
                 subtitle: Text('$state · ${e.subject}', maxLines: 1, overflow: TextOverflow.ellipsis),
-                trailing: const Icon(Icons.chevron_right_rounded),
+                trailing: const Icon(AppIcons.chevronRight),
                 onTap: () => showEmailDetails(context, e),
               );
             }),

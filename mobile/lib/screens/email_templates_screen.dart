@@ -1,3 +1,4 @@
+import '../app_icons.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:material_ui/material_ui.dart';
@@ -5,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../api.dart';
 import '../app_state.dart';
 import '../email_api.dart';
+import '../filter_sheet.dart';
 import '../google_account.dart';
 import '../main.dart';
 import '../records.dart';
@@ -12,6 +14,7 @@ import '../theme.dart';
 import '../ui.dart';
 import 'auth_layout.dart';
 import 'email_details.dart';
+import 'contacts_tab.dart';
 import 'email_report_screen.dart';
 
 /// Profile → Email templates: up to 5 emails that go to the people whose cards you save, from your own Gmail.
@@ -89,7 +92,7 @@ class _EmailTemplatesScreenState extends State<EmailTemplatesScreen> {
   Future<void> _disconnectGmail() async {
     final ok = await confirm(
       context,
-      icon: Icons.link_off_rounded,
+      icon: AppIcons.unlink,
       title: 'Disconnect Gmail?',
       message: "Template emails stop going out. Ones not sent yet wait, and go once you connect Gmail again.",
       confirmLabel: 'Disconnect',
@@ -116,32 +119,23 @@ class _EmailTemplatesScreenState extends State<EmailTemplatesScreen> {
     final theme = Theme.of(context);
     final setup = _setup;
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Email templates'),
-        actions: [
-          IconButton(
-            tooltip: 'Clicks report',
-            icon: const Icon(Icons.insights_rounded),
-            onPressed: () => openPage(context, const EmailReportScreen()),
-          ),
-          IconButton(
-            tooltip: 'Sent emails',
-            icon: const Icon(Icons.outbox_outlined),
-            onPressed: () => openPage(context, const SentEmailsScreen()),
-          ),
-        ],
-      ),
-      floatingActionButton: setup == null || setup.templates.length >= setup.maxTemplates
+      appBar: const PageHeader('Email templates'),
+      bottomNavigationBar: setup == null || setup.templates.length >= setup.maxTemplates
           ? null
-          : FloatingActionButton.extended(
-              onPressed: () => _open(),
-              icon: const Icon(Icons.add),
-              label: const Text('New template'),
+          : SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+                child: FilledButton.icon(
+                  onPressed: () => _open(),
+                  icon: const Icon(AppIcons.plus, size: 20),
+                  label: const Text('New template'),
+                ),
+              ),
             ),
       body: RefreshIndicator(
         onRefresh: _load,
         child: ListView(
-          padding: withNavBar(context, const EdgeInsets.fromLTRB(20, 4, 20, 100)),
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
           children: [
             if (_error != null)
               Panel(child: Text(_error!, style: TextStyle(color: theme.colorScheme.error)))
@@ -156,10 +150,24 @@ class _EmailTemplatesScreenState extends State<EmailTemplatesScreen> {
                 onPickAccount: () => _connectGmail(pick: true),
                 onDisconnect: _disconnectGmail,
               ),
-              if (_overall case final o?) ...[
-                const SizedBox(height: 14),
-                OverallStrip(overall: o, onTap: () => openPage(context, const EmailReportScreen())),
-              ],
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  _LinkTile(
+                    icon: AppIcons.chartLine,
+                    title: 'Clicks report',
+                    subtitle: _overall == null ? 'Who clicked' : '${_overall!.clicks} ${_overall!.clicks == 1 ? 'click' : 'clicks'}',
+                    onTap: () => openPage(context, const EmailReportScreen()),
+                  ),
+                  const SizedBox(width: 10),
+                  _LinkTile(
+                    icon: AppIcons.mail,
+                    title: 'Sent emails',
+                    subtitle: _overall == null ? 'All emails' : '${_overall!.sent} sent',
+                    onTap: () => openPage(context, const SentEmailsScreen()),
+                  ),
+                ],
+              ),
               const SizedBox(height: 20),
               Row(
                 children: [
@@ -172,7 +180,7 @@ class _EmailTemplatesScreenState extends State<EmailTemplatesScreen> {
                 Panel(
                   child: Column(
                     children: [
-                      const Icon(Icons.mark_email_read_outlined, size: 40, color: AppColors.muted),
+                      const Icon(AppIcons.mailCheck, size: 40, color: AppColors.muted),
                       const SizedBox(height: 8),
                       Text('No templates yet', style: theme.textTheme.titleSmall),
                       const SizedBox(height: 4),
@@ -203,12 +211,6 @@ class _EmailTemplatesScreenState extends State<EmailTemplatesScreen> {
                     style: theme.textTheme.bodySmall,
                   ),
                 ),
-              const SizedBox(height: 12),
-              Text(
-                'When you save a card that has an email address, the active template for its event is sent (one for '
-                'the event wins over one for all events). Cards without an email address get nothing.',
-                style: theme.textTheme.bodySmall,
-              ),
             ],
           ],
         ),
@@ -241,32 +243,31 @@ class _GmailPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     if (setup.gmail != null) {
+      Widget link(String text, Color color, VoidCallback onTap) => InkWell(
+            onTap: busy ? null : onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 3, horizontal: 4),
+              child: Text(text, style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w600)),
+            ),
+          );
       return Panel(
-        color: AppColors.goodSoft,
+        padding: const EdgeInsets.all(12),
         child: Row(
           children: [
-            const Icon(Icons.verified_rounded, color: AppColors.good),
-            const SizedBox(width: 12),
+            const CircleAvatar(radius: 16, backgroundColor: AppColors.lime, child: Icon(AppIcons.check, color: AppColors.text, size: 19)),
+            const SizedBox(width: 10),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Sending from your Gmail', style: theme.textTheme.titleSmall),
-                  Text(setup.gmail!, style: theme.textTheme.bodyMedium),
+                  Text(setup.gmail!, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600), overflow: TextOverflow.ellipsis),
+                  Text('Sending from your Gmail', style: theme.textTheme.bodySmall),
                 ],
               ),
             ),
             Column(
-              mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                TextButton(onPressed: busy ? null : onPickAccount, child: const Text('Change')),
-                TextButton(
-                  onPressed: busy ? null : onDisconnect,
-                  style: TextButton.styleFrom(foregroundColor: const Color(0xFFDC2626)),
-                  child: const Text('Disconnect'),
-                ),
-              ],
+              children: [link('Change', AppColors.primary, onPickAccount), link('Disconnect', AppColors.danger, onDisconnect)],
             ),
           ],
         ),
@@ -278,7 +279,7 @@ class _GmailPanel extends StatelessWidget {
         children: [
           Row(
             children: [
-              const Icon(Icons.mail_lock_outlined, color: AppColors.primary),
+              const Icon(AppIcons.mailQuestionMark, color: AppColors.primary),
               const SizedBox(width: 10),
               Expanded(child: Text('Connect Gmail to send automatically', style: theme.textTheme.titleSmall)),
             ],
@@ -320,7 +321,7 @@ class _GmailPanel extends StatelessWidget {
           else
             OutlinedButton.icon(
               onPressed: () => openPage(context, const SentEmailsScreen()),
-              icon: const Icon(Icons.outbox_outlined),
+              icon: const Icon(AppIcons.mailPlus),
               label: const Text('Open Sent emails'),
             ),
         ],
@@ -333,6 +334,52 @@ String _timeLabel(String hhmm) {
   final [h, m] = hhmm.split(':').map(int.parse).toList();
   final hour = h % 12 == 0 ? 12 : h % 12;
   return '$hour:${m.toString().padLeft(2, '0')} ${h < 12 ? 'AM' : 'PM'}';
+}
+
+/// Clicks report and Sent emails, side by side above the templates.
+class _LinkTile extends StatelessWidget {
+  const _LinkTile({required this.icon, required this.title, required this.subtitle, required this.onTap});
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Expanded(
+        child: Panel(
+          padding: const EdgeInsets.all(12),
+          onTap: onTap,
+          child: Row(
+            children: [
+              CircleAvatar(radius: 16, backgroundColor: AppColors.primarySoft, child: Icon(icon, size: 18, color: AppColors.primary)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                    Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11.5, color: AppColors.muted)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+}
+
+/// A small coloured label: ACTIVE / OFF, Sent, Clicked…
+class _Pill extends StatelessWidget {
+  const _Pill(this.text, this.color);
+  final String text;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(99)),
+        child: Text(text, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: color)),
+      );
 }
 
 class _TemplateCard extends StatelessWidget {
@@ -350,90 +397,52 @@ class _TemplateCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final t = template;
-    Widget fact(IconData icon, String text) => Padding(
-          padding: const EdgeInsets.only(top: 4),
-          child: Row(
-            children: [
-              Icon(icon, size: 15, color: AppColors.muted),
-              const SizedBox(width: 6),
-              Expanded(child: Text(text, style: theme.textTheme.bodySmall?.copyWith(fontSize: 13), overflow: TextOverflow.ellipsis)),
-            ],
-          ),
+    Widget fact(IconData icon, String text) => Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 14, color: AppColors.muted),
+            const SizedBox(width: 4),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 130),
+              child: Text(text, style: theme.textTheme.bodySmall?.copyWith(fontSize: 12), overflow: TextOverflow.ellipsis),
+            ),
+          ],
         );
     return Panel(
+      padding: const EdgeInsets.all(12),
       onTap: onTap,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Expanded(child: Text(t.title, style: theme.textTheme.titleMedium, overflow: TextOverflow.ellipsis)),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: t.active ? AppColors.goodSoft : AppColors.background,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  t.active ? 'ACTIVE' : 'OFF',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w800,
-                    color: t.active ? AppColors.good : AppColors.muted,
-                  ),
-                ),
-              ),
+              Expanded(child: Text(t.title, style: theme.textTheme.titleMedium?.copyWith(fontSize: 14.5), overflow: TextOverflow.ellipsis)),
+              _Pill(t.active ? 'ACTIVE' : 'OFF', t.active ? AppColors.good : AppColors.muted),
             ],
           ),
-          fact(Icons.subject_rounded, t.subject),
-          fact(Icons.event_outlined, t.event ?? 'All events'),
-          fact(
-            t.manual ? Icons.touch_app_outlined : t.auto ? Icons.bolt_rounded : Icons.schedule_rounded,
-            t.manual
-                ? 'Sent only when you send it (Email in the chat or on a contact)'
-                : t.auto
-                    ? 'Sent right after you save the card'
-                    : 'Sent at ${_timeLabel(t.sendTime ?? '18:00')}',
-          ),
-          if (t.buttons.isNotEmpty)
-            fact(Icons.smart_button_outlined, t.buttons.map((b) => b.label).join(' · ')),
-          if (t.attachments.isNotEmpty)
-            fact(Icons.attach_file_rounded, '${t.attachments.length} ${t.attachments.length == 1 ? 'file' : 'files'} attached'),
-          if (clicks case final c?) ...[
-            const SizedBox(height: 10),
-            // Sent and clicks at a glance; tap for who clicked what.
-            Material(
-              color: AppColors.primarySoft,
-              borderRadius: BorderRadius.circular(12),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(12),
-                onTap: onClicks,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.insights_rounded, size: 18, color: AppColors.primary),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          [
-                            '${c.sent} sent',
-                            if (t.buttons.isNotEmpty || c.buttons.any((b) => b.clicks > 0)) ...[
-                              '${c.buttons.fold(0, (n, b) => n + b.clicks)} clicks',
-                              '${c.clickedBy} ${c.clickedBy == 1 ? 'person' : 'people'} clicked',
-                            ],
-                          ].join(' · '),
-                          style: const TextStyle(color: AppColors.primary, fontWeight: FontWeight.w700, fontSize: 13),
-                        ),
-                      ),
-                      const Text('View', style: TextStyle(color: AppColors.primary, fontWeight: FontWeight.w700, fontSize: 13)),
-                      const Icon(Icons.chevron_right_rounded, size: 18, color: AppColors.primary),
-                    ],
-                  ),
+          const SizedBox(height: 4),
+          Text(t.subject, style: theme.textTheme.bodySmall, maxLines: 1, overflow: TextOverflow.ellipsis),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Expanded(
+                child: Wrap(
+                  spacing: 12,
+                  runSpacing: 4,
+                  children: [
+                    fact(AppIcons.calendar, t.event ?? 'All events'),
+                    fact(
+                      t.manual ? AppIcons.pointer : t.auto ? AppIcons.zap : AppIcons.clock,
+                      t.manual ? 'Manual' : t.auto ? 'Instantly' : _timeLabel(t.sendTime ?? '18:00'),
+                    ),
+                    if (clicks case final c?)
+                      InkWell(onTap: onClicks, child: fact(AppIcons.chartLine, '${c.sent} sent')),
+                  ],
                 ),
               ),
-            ),
-          ],
+              const Icon(AppIcons.chevronRight, color: AppColors.muted),
+            ],
+          ),
         ],
       ),
     );
@@ -637,7 +646,7 @@ class _TemplateEditorScreenState extends State<TemplateEditorScreen> {
   Future<void> _delete() async {
     final ok = await confirm(
       context,
-      icon: Icons.delete_outline_rounded,
+      icon: AppIcons.trash2,
       title: 'Delete this template?',
       message: "Its emails that haven't gone out yet won't be sent.",
       confirmLabel: 'Delete',
@@ -661,14 +670,27 @@ class _TemplateEditorScreenState extends State<TemplateEditorScreen> {
     // The event list: All events, the user's events, and this template's own one if it's no longer in the list.
     final events = [...s.events, if (_t.event != null && !s.events.contains(_t.event)) _t.event!];
     Widget label(String text) => Padding(
-          padding: const EdgeInsets.only(top: 18, bottom: 8),
-          child: Text(text, style: theme.textTheme.titleSmall),
+          padding: const EdgeInsets.only(top: 14, bottom: 8),
+          child: Text(text, style: theme.textTheme.bodySmall),
         );
+    InputDecoration white(String hint) {
+      OutlineInputBorder outline(Color color) =>
+          OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide(color: color));
+      return InputDecoration(
+        hintText: hint,
+        fillColor: AppColors.surface,
+        border: outline(AppColors.border),
+        enabledBorder: outline(AppColors.border),
+        focusedBorder: outline(AppColors.primary),
+      );
+    }
+
     return Scaffold(
-      appBar: AppBar(
-        title: Text(_isNew ? 'New template' : 'Edit template'),
+      appBar: PageHeader(
+        _isNew ? 'New template' : 'Edit template',
         actions: [
-          if (!_isNew) IconButton(tooltip: 'Delete', icon: const Icon(Icons.delete_outline_rounded), onPressed: _delete),
+          if (!_isNew)
+            CircleButton(icon: AppIcons.trash2, tooltip: 'Delete', color: AppColors.danger, onPressed: _delete),
         ],
       ),
       bottomNavigationBar: SafeArea(
@@ -677,102 +699,78 @@ class _TemplateEditorScreenState extends State<TemplateEditorScreen> {
           child: FilledButton(
             onPressed: _saving ? null : _save,
             child: _saving
-                ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))
+                ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: AppColors.text))
                 : const Text('Submit'),
           ),
         ),
       ),
       body: ListView(
-        padding: withNavBar(context, const EdgeInsets.fromLTRB(20, 4, 20, 24)),
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
         children: [
           TextField(
             controller: _title,
             textCapitalization: TextCapitalization.sentences,
-            decoration: const InputDecoration(labelText: 'Title', hintText: 'e.g. Thank you after the expo'),
+            decoration: pillField('Template name', icon: AppIcons.pencil),
           ),
-          const SizedBox(height: 8),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Active'),
-            subtitle: Text(
-              !_t.active
-                  ? 'Off: nothing is sent'
-                  : _t.manual
-                      ? 'Ready to send from the chat or a contact'
-                      : 'Sent to the cards you save',
-            ),
-            value: _t.active,
-            onChanged: (v) => setState(() => _t.active = v),
-          ),
-
-          label('Event'),
-          DropdownButtonFormField<String?>(
-            initialValue: _t.event,
-            isExpanded: true,
-            decoration: const InputDecoration(prefixIcon: Icon(Icons.event_outlined)),
-            items: [
-              const DropdownMenuItem(value: null, child: Text('All events')),
-              for (final e in events) DropdownMenuItem(value: e, child: Text(e, overflow: TextOverflow.ellipsis)),
-            ],
-            onChanged: (v) => setState(() => _t.event = v),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Text(
-              _t.event == null
-                  ? "Used for every card, unless another template is for the card's event."
-                  : 'Used only for cards saved under ${_t.event}.',
-              style: theme.textTheme.bodySmall,
-            ),
-          ),
-
-          label('When to send'),
+          const SizedBox(height: 10),
           Row(
             children: [
-              for (final (i, (mode, icon, text)) in const [
-                ('auto', Icons.bolt_rounded, 'Instantly'),
-                ('scheduled', Icons.schedule_rounded, 'At a time'),
-                ('manual', Icons.touch_app_outlined, 'Manually'),
-              ].indexed) ...[
-                if (i > 0) const SizedBox(width: 8),
-                Expanded(
-                  child: _ModeTile(
-                    icon: icon,
-                    label: text,
-                    selected: _t.mode == mode,
-                    onTap: () => setState(() => _t.mode = mode),
-                  ),
+              Expanded(
+                child: DropdownButtonFormField<String?>(
+                  initialValue: _t.event,
+                  isExpanded: true,
+                  decoration: pillField('All events', icon: AppIcons.calendar),
+                  items: [
+                    const DropdownMenuItem(value: null, child: Text('All events')),
+                    for (final e in events) DropdownMenuItem(value: e, child: Text(e, overflow: TextOverflow.ellipsis)),
+                  ],
+                  onChanged: (v) => setState(() => _t.event = v),
                 ),
-              ],
+              ),
+              const SizedBox(width: 12),
+              Column(
+                children: [
+                  Switch(value: _t.active, onChanged: (v) => setState(() => _t.active = v)),
+                  Text(_t.active ? 'Active' : 'Off', style: theme.textTheme.bodySmall?.copyWith(fontSize: 11)),
+                ],
+              ),
             ],
           ),
-          const SizedBox(height: 8),
-          if (_t.auto)
-            Text('Sent right after you save the card.', style: theme.textTheme.bodySmall)
-          else if (_t.manual)
-            Text(
-              'Never sent on its own. Send it yourself with Email in the chat or on a contact\'s page.',
-              style: theme.textTheme.bodySmall,
-            )
-          else ...[
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(color: AppColors.primarySoft, borderRadius: BorderRadius.circular(99)),
+            child: Row(
+              children: [
+                for (final (mode, icon, text) in const [
+                  ('auto', AppIcons.zap, 'Instantly'),
+                  ('scheduled', AppIcons.clock, 'At a time'),
+                  ('manual', AppIcons.pointer, 'Manually'),
+                ])
+                  Expanded(
+                    child: _ModeTile(icon: icon, label: text, selected: _t.mode == mode, onTap: () => setState(() => _t.mode = mode)),
+                  ),
+              ],
+            ),
+          ),
+          // "At a time" needs its time.
+          if (_t.scheduled)
             ListTile(
               contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.access_time_rounded),
+              leading: const Icon(AppIcons.clock),
               title: Text('Send at ${_timeLabel(_t.sendTime ?? '18:00')}'),
-              subtitle: const Text('Cards saved after this time are sent the next day.'),
-              trailing: const Icon(Icons.edit_outlined),
+              trailing: const Icon(AppIcons.pencil),
               onTap: _pickTime,
             ),
-          ],
 
-          label('Email'),
+          const SizedBox(height: 12),
           TextField(
             controller: _subject,
             focusNode: _subjectFocus,
             textCapitalization: TextCapitalization.sentences,
-            decoration: const InputDecoration(labelText: 'Subject'),
+            decoration: pillField('Subject', icon: AppIcons.mail),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           TextField(
             controller: _body,
             focusNode: _bodyFocus,
@@ -780,10 +778,11 @@ class _TemplateEditorScreenState extends State<TemplateEditorScreen> {
             maxLines: 20,
             keyboardType: TextInputType.multiline,
             textCapitalization: TextCapitalization.sentences,
-            decoration: const InputDecoration(labelText: 'Content', alignLabelWithHint: true),
+            style: const TextStyle(fontSize: 14, height: 1.45),
+            decoration: white('Write your email'),
           ),
           const SizedBox(height: 10),
-          Text('Tap to add a detail where the cursor is:', style: theme.textTheme.bodySmall),
+          Text('Insert', style: theme.textTheme.bodySmall),
           const SizedBox(height: 6),
           Wrap(
             spacing: 6,
@@ -792,21 +791,15 @@ class _TemplateEditorScreenState extends State<TemplateEditorScreen> {
               for (final (key, name) in _variables)
                 ActionChip(
                   label: Text(name),
-                  avatar: const Icon(Icons.data_object_rounded, size: 16),
+                  avatar: const Icon(AppIcons.braces, size: 16),
+                  backgroundColor: AppColors.surface,
+                  shape: const StadiumBorder(side: BorderSide(color: AppColors.border)),
                   visualDensity: VisualDensity.compact,
                   onPressed: () => _insert(key),
                 ),
             ],
           ),
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Text(
-              'A missing name becomes "there" (Hi there,). Other missing details are left empty.',
-              style: theme.textTheme.bodySmall,
-            ),
-          ),
-
-          label('Buttons'),
+          if (_buttons.isNotEmpty) label('Buttons'),
           for (final (i, b) in _buttons.indexed)
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
@@ -819,7 +812,7 @@ class _TemplateEditorScreenState extends State<TemplateEditorScreen> {
                         Expanded(child: Text('Button ${i + 1}', style: theme.textTheme.labelLarge)),
                         IconButton(
                           tooltip: 'Remove',
-                          icon: const Icon(Icons.close_rounded),
+                          icon: const Icon(AppIcons.x),
                           onPressed: () => setState(() {
                             _buttons.removeAt(i);
                             b.label.dispose();
@@ -859,39 +852,38 @@ class _TemplateEditorScreenState extends State<TemplateEditorScreen> {
                 ),
               ),
             ),
-          if (_buttons.length < widget.setup.maxButtons)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                onPressed: () => setState(() => _buttons.add((label: TextEditingController(), url: TextEditingController()))),
-                icon: const Icon(Icons.add_rounded),
-                label: Text(_buttons.isEmpty ? 'Add a button (website, brochure, book a call…)' : 'Add another button'),
-              ),
-            ),
-          Text(
-            'Up to ${widget.setup.maxButtons}, shown under the text. Every click is counted: see who clicked in '
-            'Clicks report (top of Email templates).',
-            style: theme.textTheme.bodySmall,
-          ),
-
-          label('Attachments'),
+          if (_fileCount > 0) label('Attachments'),
           for (final a in _t.attachments.where((a) => !_removed.contains(a.id)))
             _FileRow(name: a.filename, size: a.size, onRemove: () => setState(() => _removed.add(a.id))),
           for (final f in _newFiles)
             _FileRow(name: f.file.name, size: f.size, onRemove: () => setState(() => _newFiles.remove(f))),
-          if (_fileCount < widget.setup.maxAttachments)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                onPressed: _pickFiles,
-                icon: const Icon(Icons.attach_file_rounded),
-                label: Text(_fileCount == 0 ? 'Add a file (brochure, price list…)' : 'Add another file'),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: _SoftButton(
+                  icon: AppIcons.plus,
+                  label: 'Add button',
+                  onPressed: _buttons.length < widget.setup.maxButtons
+                      ? () => setState(() => _buttons.add((label: TextEditingController(), url: TextEditingController())))
+                      : null,
+                ),
               ),
-            ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _SoftButton(
+                  icon: AppIcons.paperclip,
+                  label: 'Add file',
+                  onPressed: _fileCount < widget.setup.maxAttachments ? _pickFiles : null,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
           Text(
-            'Up to ${widget.setup.maxAttachments} files, ${widget.setup.maxAttachmentBytes ~/ (1024 * 1024)} MB each. '
-            'They go with every email of this template.',
-            style: theme.textTheme.bodySmall,
+            'Up to ${widget.setup.maxButtons} buttons. Every click is counted.',
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodySmall?.copyWith(fontSize: 11.5),
           ),
         ],
       ),
@@ -899,7 +891,7 @@ class _TemplateEditorScreenState extends State<TemplateEditorScreen> {
   }
 }
 
-/// One "When to send" choice: icon above its name, highlighted when chosen.
+/// One "When to send" segment, white when chosen.
 class _ModeTile extends StatelessWidget {
   const _ModeTile({required this.icon, required this.label, required this.selected, required this.onTap});
   final IconData icon;
@@ -909,40 +901,48 @@ class _ModeTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = selected ? AppColors.primary : AppColors.muted;
     return Material(
-      color: selected ? AppColors.primarySoft : AppColors.surface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: BorderSide(color: selected ? AppColors.primary : AppColors.border, width: selected ? 1.5 : 1),
-      ),
-      clipBehavior: Clip.antiAlias,
+      color: selected ? AppColors.surface : Colors.transparent,
+      shape: const StadiumBorder(),
       child: InkWell(
+        customBorder: const StadiumBorder(),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
-          child: Column(
-            children: [
-              Icon(icon, color: color, size: 22),
-              const SizedBox(height: 6),
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  style: TextStyle(
-                    color: selected ? AppColors.primary : AppColors.text,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                    fontSize: 14,
-                  ),
-                ),
-              ),
-            ],
+          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(
+              children: [
+                Icon(icon, size: 16, color: selected ? AppColors.primary : AppColors.text),
+                const SizedBox(width: 5),
+                Text(label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
+              ],
+            ),
           ),
         ),
       ),
     );
   }
+}
+
+/// "Add button" / "Add file".
+class _SoftButton extends StatelessWidget {
+  const _SoftButton({required this.icon, required this.label, required this.onPressed});
+  final IconData icon;
+  final String label;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) => FilledButton.icon(
+        style: FilledButton.styleFrom(
+          backgroundColor: AppColors.primarySoft,
+          foregroundColor: AppColors.primary,
+          minimumSize: const Size(0, 44),
+        ),
+        onPressed: onPressed,
+        icon: Icon(icon, size: 18),
+        label: Text(label),
+      );
 }
 
 String _mime(String name) {
@@ -979,10 +979,10 @@ class _FileRow extends StatelessWidget {
   Widget build(BuildContext context) => ListTile(
         contentPadding: EdgeInsets.zero,
         dense: true,
-        leading: const Icon(Icons.insert_drive_file_outlined),
+        leading: const Icon(AppIcons.file),
         title: Text(name, overflow: TextOverflow.ellipsis),
         subtitle: Text(_size(size)),
-        trailing: IconButton(tooltip: 'Remove', icon: const Icon(Icons.close_rounded), onPressed: onRemove),
+        trailing: IconButton(tooltip: 'Remove', icon: const Icon(AppIcons.x), onPressed: onRemove),
       );
 }
 
@@ -1000,6 +1000,112 @@ class SentEmailsScreen extends StatefulWidget {
 class _SentEmailsScreenState extends State<SentEmailsScreen> {
   List<SentEmail>? _emails;
   String? _error;
+  final _search = TextEditingController();
+
+  /// "Email status": only emails that are these ("Sent", "Clicked", as on the pill); empty for all.
+  Set<String> _only = {};
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  static (String, Color) _state(SentEmail e) => switch (e.status) {
+        'sent' when e.buttons.any((b) => b.clicks > 0) => ('Clicked', AppColors.good),
+        'sent' => ('Sent', AppColors.primary),
+        'pending' || 'sending' => ('Scheduled', AppColors.primary),
+        'waiting_gmail' => ('Waiting', AppColors.hot),
+        'failed' => ('Not sent', AppColors.danger),
+        _ => ('Cancelled', AppColors.muted),
+      };
+
+  Future<void> _openFilters() async {
+    final picked = await openPage<Set<String>>(context, _EmailStatusFilters(_only));
+    if (picked != null && mounted) setState(() => _only = picked);
+  }
+
+  void _openEmail(SentEmail e) {
+    final canAct = e.status == 'waiting_gmail' || e.status == 'pending' || e.status == 'failed';
+    showEmailDetails(
+      context,
+      e,
+      onSend: canAct && e.status != 'pending' ? () => _sendByHand(e) : null,
+      onCancel: canAct ? () => _cancel(e) : null,
+    );
+  }
+
+  static String _day(DateTime d) {
+    final now = DateTime.now();
+    final days = DateTime(now.year, now.month, now.day).difference(DateTime(d.year, d.month, d.day)).inDays;
+    return switch (days) { 0 => 'Today', 1 => 'Yesterday', _ => d.year == now.year ? shortDate(d) : longDate(d) };
+  }
+
+  Widget _row(SentEmail e) {
+    final (label, color) = _state(e);
+    final at = e.sentAt ?? e.sendAt;
+    final name = e.toName ?? e.toEmail;
+    return InkWell(
+      onTap: () => _openEmail(e),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Row(
+          children: [
+            Initials(Contact({'Name': name}, 0).initials, size: 36),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+                  Text(e.subject, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: AppColors.muted)),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text('${at.hour % 12 == 0 ? 12 : at.hour % 12}:${at.minute.toString().padLeft(2, '0')} ${at.hour < 12 ? 'AM' : 'PM'}',
+                    style: const TextStyle(fontSize: 11, color: AppColors.muted)),
+                const SizedBox(height: 4),
+                _Pill(label, color),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// One white card per day, newest first.
+  List<Widget> _grouped(List<SentEmail> list) {
+    final q = _search.text.trim().toLowerCase();
+    final days = <String, List<SentEmail>>{};
+    for (final e in list) {
+      if (_only.isNotEmpty && !_only.contains(_state(e).$1)) continue;
+      if (q.isNotEmpty && !'${e.toName ?? ''} ${e.toEmail} ${e.subject}'.toLowerCase().contains(q)) continue;
+      (days[_day(e.sentAt ?? e.sendAt)] ??= []).add(e);
+    }
+    if (days.isEmpty) return [const Panel(child: Text('No emails match.'))];
+    return [
+      for (final day in days.entries) ...[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(2, 6, 2, 8),
+          child: Text(day.key, style: const TextStyle(fontSize: 12, color: AppColors.muted)),
+        ),
+        Panel(
+          padding: EdgeInsets.zero,
+          child: Column(
+            children: [
+              for (final (i, e) in day.value.indexed) ...[if (i > 0) const Divider(height: 1), _row(e)],
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+      ],
+    ];
+  }
 
   EmailApi get _api => EmailApi(AppScope.read(context).session);
 
@@ -1063,7 +1169,7 @@ class _SentEmailsScreenState extends State<SentEmailsScreen> {
     final theme = Theme.of(context);
     final list = _emails;
     return Scaffold(
-      appBar: AppBar(title: const Text('Sent emails')),
+      appBar: const PageHeader('Sent emails'),
       body: RefreshIndicator(
         onRefresh: _load,
         child: ListView(
@@ -1082,61 +1188,18 @@ class _SentEmailsScreenState extends State<SentEmailsScreen> {
                   style: theme.textTheme.bodyMedium?.copyWith(color: AppColors.muted),
                 ),
               )
-            else
-              for (final e in list) ...[_EmailCard(email: e, onSend: () => _sendByHand(e), onCancel: () => _cancel(e)), const SizedBox(height: 10)],
+            else ...[
+              SearchAndFilter(
+                controller: _search,
+                filterCount: _only.length,
+                onChanged: () => setState(() {}),
+                onFilter: _openFilters,
+              ),
+              const SizedBox(height: 8),
+              ..._grouped(list),
+            ],
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _EmailCard extends StatelessWidget {
-  const _EmailCard({required this.email, required this.onSend, required this.onCancel});
-  final SentEmail email;
-  final VoidCallback onSend;
-  final VoidCallback onCancel;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final e = email;
-    final (String label, _, Color color) = emailState(e);
-    final canAct = e.status == 'waiting_gmail' || e.status == 'pending' || e.status == 'failed';
-    return Panel(
-      // Tap: the whole email.
-      onTap: () => showEmailDetails(context, e),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(e.toName ?? e.toEmail, style: theme.textTheme.titleSmall),
-          if (e.toName != null) Text(e.toEmail, style: theme.textTheme.bodySmall),
-          const SizedBox(height: 4),
-          Text(e.subject, style: theme.textTheme.bodyMedium, maxLines: 1, overflow: TextOverflow.ellipsis),
-          const SizedBox(height: 6),
-          Row(
-            children: [
-              Icon(Icons.circle, size: 9, color: color),
-              const SizedBox(width: 6),
-              Expanded(child: Text(label, style: TextStyle(color: color, fontWeight: FontWeight.w700, fontSize: 13))),
-              if (e.templateTitle != null) Text(e.templateTitle!, style: theme.textTheme.bodySmall),
-            ],
-          ),
-          if (e.error != null && e.status != 'sent' && e.status != 'cancelled')
-            Padding(padding: const EdgeInsets.only(top: 4), child: Text(e.error!, style: theme.textTheme.bodySmall)),
-          if (canAct)
-            Wrap(
-              spacing: 4,
-              children: [
-                if (e.status != 'pending') TextButton(onPressed: onSend, child: const Text('Send from mail app')),
-                TextButton(
-                  onPressed: onCancel,
-                  style: TextButton.styleFrom(foregroundColor: const Color(0xFFDC2626)),
-                  child: const Text("Don't send"),
-                ),
-              ],
-            ),
-        ],
       ),
     );
   }
@@ -1226,7 +1289,7 @@ class _TemplatePicker extends StatelessWidget {
                   onTap: () => Navigator.pop(context, manage),
                   child: const Row(
                     children: [
-                      Icon(Icons.mail_lock_outlined, color: AppColors.hot),
+                      Icon(AppIcons.mailQuestionMark, color: AppColors.hot),
                       SizedBox(width: 10),
                       Expanded(
                         child: Text(
@@ -1240,7 +1303,7 @@ class _TemplatePicker extends StatelessWidget {
               ),
             if (setup.templates.isEmpty)
               ListTile(
-                leading: const Icon(Icons.add_circle_outline_rounded, color: AppColors.primary),
+                leading: const Icon(AppIcons.circlePlus, color: AppColors.primary),
                 title: const Text('Create a template'),
                 subtitle: const Text('Write it once, send it to anyone you meet'),
                 onTap: () => Navigator.pop(context, manage),
@@ -1251,7 +1314,11 @@ class _TemplatePicker extends StatelessWidget {
                   final before = sent.where((e) => e.templateId == t.id && e.status != 'cancelled').toList();
                   final last = before.firstOrNull;
                   return ListTile(
-                    leading: Icon(Icons.mail_outline_rounded, color: t.active ? AppColors.primary : AppColors.muted),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+                    leading: CircleAvatar(
+                      backgroundColor: AppColors.primarySoft,
+                      child: Icon(AppIcons.mail, size: 20, color: t.active ? AppColors.primary : AppColors.muted),
+                    ),
                     title: Text(t.title, overflow: TextOverflow.ellipsis),
                     subtitle: Text(
                       [
@@ -1263,8 +1330,12 @@ class _TemplatePicker extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                     ),
                     trailing: last != null && last.status == 'sent'
-                        ? const Icon(Icons.done_all_rounded, color: AppColors.good, size: 20)
-                        : const Icon(Icons.send_rounded, size: 20),
+                        ? const Icon(AppIcons.checkCheck, color: AppColors.good, size: 20)
+                        : const CircleAvatar(
+                            radius: 16,
+                            backgroundColor: AppColors.lime,
+                            child: Icon(AppIcons.send, size: 16, color: AppColors.text),
+                          ),
                     onTap: () async {
                       if (last != null) {
                         final again = await confirm(
@@ -1280,7 +1351,7 @@ class _TemplatePicker extends StatelessWidget {
                   );
                 }),
               ListTile(
-                leading: const Icon(Icons.tune_rounded),
+                leading: const Icon(AppIcons.slidersHorizontal),
                 title: const Text('Manage templates'),
                 onTap: () => Navigator.pop(context, manage),
               ),
@@ -1290,4 +1361,31 @@ class _TemplatePicker extends StatelessWidget {
       ),
     );
   }
+}
+
+// ---------- Filters ----------
+
+/// "Email status", for Sent emails.
+class _EmailStatusFilters extends StatefulWidget {
+  const _EmailStatusFilters(this.chosen);
+  final Set<String> chosen;
+
+  @override
+  State<_EmailStatusFilters> createState() => _EmailStatusFiltersState();
+}
+
+class _EmailStatusFiltersState extends State<_EmailStatusFilters> {
+  late final _status = {...widget.chosen};
+
+  @override
+  Widget build(BuildContext context) => FilterPage(
+        count: _status.length,
+        onClear: () => setState(_status.clear),
+        onApply: () => Navigator.pop(context, _status),
+        sections: [
+          FilterSection('Email status', chosen: _status.length, children: [
+            ...filterOptions(['Sent', 'Clicked'], _status, () => setState(() {})),
+          ]),
+        ],
+      );
 }

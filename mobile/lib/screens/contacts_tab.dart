@@ -1,3 +1,6 @@
+import 'nitya_screen.dart';
+import '../brand_icon.dart';
+import '../app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../export.dart';
@@ -8,8 +11,9 @@ import '../theme.dart';
 import '../ui.dart';
 import 'contact_screen.dart';
 import 'duplicate_compare_screen.dart';
+import 'filters_screen.dart';
+import 'follow_up_screen.dart';
 import 'home_tab.dart';
-import 'nitya_screen.dart';
 
 class ContactsTab extends StatefulWidget {
   const ContactsTab({super.key});
@@ -22,8 +26,7 @@ class ContactsTabState extends State<ContactsTab> {
   final _search = TextEditingController();
   final _searchFocus = FocusNode();
 
-  /// 'all', 'hot', 'due', 'dup' (duplicates), or `tag:NAME`.
-  String _filter = 'all';
+  ContactFilters _filters = const ContactFilters();
 
   /// "Search with AI": what the AI made of the search box's text ([_aiFor]). Dropped when the text changes.
   SearchPlan? _ai;
@@ -59,7 +62,9 @@ class ContactsTabState extends State<ContactsTab> {
 
   /// Called when another tab sends the user here (e.g. Home's search bar).
   void show({String? filter, bool focusSearch = false}) {
-    if (filter != null) setState(() => _filter = filter);
+    // 'hot' and 'due' come from elsewhere in the app.
+    final quick = {'hot': ContactFilters.hot, 'due': ContactFilters.due}[filter];
+    if (quick != null) setState(() => _filters = ContactFilters(quick: {quick}));
     if (focusSearch) WidgetsBinding.instance.addPostFrameCallback((_) => _searchFocus.requestFocus());
   }
 
@@ -70,42 +75,12 @@ class ContactsTabState extends State<ContactsTab> {
     super.dispose();
   }
 
-  List<Contact> _visible(List<Contact> all) {
-    return all.where((c) {
-      final ok = switch (_filter) {
-        'hot' => c.isHot,
-        'due' => c.isFollowUpDue,
-        final f when f.startsWith('tag:') => c.tags.contains(f.substring(4)),
-        _ => true,
-      };
-      return ok && (_aiOn ? _ai!.matches(c) : c.matches(_search.text));
-    }).toList();
-  }
+  List<Contact> _visible(List<Contact> all) =>
+      all.where((c) => _filters.matches(c) && (_aiOn ? _ai!.matches(c) : c.matches(_search.text))).toList();
 
-  Future<void> _pickTag(AppState s) async {
-    final used = {for (final c in s.contacts) ...c.tags, ...s.allTags}.toList()..sort();
-    final tag = await showModalBottomSheet<String>(
-      context: context,
-      showDragHandle: true,
-      builder: (c) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
-              child: Text('Show contacts tagged', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-            ),
-            for (final t in used)
-              ListTile(
-                title: Text(t),
-                trailing: Text('${s.contacts.where((x) => x.tags.contains(t)).length}'),
-                onTap: () => Navigator.pop(c, t),
-              ),
-          ],
-        ),
-      ),
-    );
-    if (tag != null) setState(() => _filter = 'tag:$tag');
+  Future<void> _openFilters(AppState s) async {
+    final picked = await openPage<ContactFilters>(context, FiltersScreen(filters: _filters, contacts: s.contacts));
+    if (picked != null && mounted) setState(() => _filters = picked);
   }
 
   @override
@@ -114,14 +89,13 @@ class ContactsTabState extends State<ContactsTab> {
     final theme = Theme.of(context);
     final list = _visible(s.contacts);
     // Duplicates: the matching cards (search and AI search still apply), in groups.
-    final dups = _filter == 'dup' ? duplicateGroups(list) : const <DuplicateGroup>[];
-    final dupCount = duplicateGroups(s.contacts).fold(0, (n, g) => n + g.contacts.length);
-    final tagFilter = _filter.startsWith('tag:') ? _filter.substring(4) : null;
+    final showDups = _filters.quick.contains(ContactFilters.duplicates);
+    final dups = showDups ? duplicateGroups(list) : const <DuplicateGroup>[];
 
     return RefreshIndicator(
       onRefresh: s.reload,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+        padding: withNavBar(context, const EdgeInsets.fromLTRB(24, 12, 24, 24)),
         children: [
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
@@ -132,35 +106,26 @@ class ContactsTabState extends State<ContactsTab> {
                 list.length == s.contacts.length ? '${s.contacts.length} total' : '${list.length} of ${s.contacts.length}',
                 style: theme.textTheme.bodySmall?.copyWith(fontSize: 13),
               ),
-              // Exports what's shown, so a search or filter narrows the file.
-              IconButton(
+              // Exports what a search or filter shows. (All cards: Profile → Export cards.)
+              if (list.length != s.contacts.length) IconButton(
                 tooltip: 'Export cards',
                 visualDensity: VisualDensity.compact,
-                icon: const Icon(Icons.file_download_outlined),
+                icon: const Icon(AppIcons.download),
                 onPressed: () => exportCards(context, list),
               ),
             ],
           ),
           const SizedBox(height: 14),
-          TextField(
+          SearchAndFilter(
             controller: _search,
             focusNode: _searchFocus,
-            textInputAction: TextInputAction.search,
-            onChanged: (_) => setState(() {}),
+            filterCount: _filters.count,
+            onChanged: () => setState(() {}),
             // Enter: a sentence ("CEOs from Turkey") goes to the AI; a word or two is searched as you type.
             onSubmitted: (q) {
               if (q.trim().split(RegExp(r'\s+')).length >= 3 || _visible(s.contacts).isEmpty) _askAi(s);
             },
-            decoration: InputDecoration(
-              hintText: 'Search, or ask: "cards from Turkey"',
-              prefixIcon: const Icon(Icons.auto_awesome_outlined, color: AppColors.primary),
-              suffixIcon: _search.text.isEmpty
-                  ? null
-                  : IconButton(
-                      icon: const Icon(Icons.close),
-                      onPressed: () => setState(_search.clear),
-                    ),
-            ),
+            onFilter: () => _openFilters(s),
           ),
           if (_search.text.trim().isNotEmpty)
             AiSearchRow(
@@ -172,43 +137,6 @@ class ContactsTabState extends State<ContactsTab> {
               onAsk: () => _askAi(s),
               onOff: () => setState(() => _ai = null),
             ),
-          const SizedBox(height: 12),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                FilterPill('All', on: _filter == 'all', onTap: () => setState(() => _filter = 'all')),
-                FilterPill(
-                  'Hot leads',
-                  on: _filter == 'hot',
-                  tone: redTone,
-                  icon: Icons.local_fire_department_rounded,
-                  onTap: () => setState(() => _filter = 'hot'),
-                ),
-                FilterPill(
-                  'Follow-up due',
-                  on: _filter == 'due',
-                  tone: amberTone,
-                  icon: Icons.schedule_rounded,
-                  onTap: () => setState(() => _filter = 'due'),
-                ),
-                FilterPill(
-                  dupCount == 0 ? 'Duplicates' : 'Duplicates ($dupCount)',
-                  on: _filter == 'dup',
-                  tone: amberTone,
-                  icon: Icons.content_copy_rounded,
-                  onTap: () => setState(() => _filter = 'dup'),
-                ),
-                FilterPill(
-                  tagFilter ?? 'Tags',
-                  on: tagFilter != null,
-                  tone: tagFilter == null ? followUpTone : tagTone(tagFilter),
-                  icon: Icons.sell_outlined,
-                  onTap: () => _pickTag(s),
-                ),
-              ],
-            ),
-          ),
           const SizedBox(height: 14),
           if (s.restoring || (s.loading && s.contacts.isEmpty))
             const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()))
@@ -216,7 +144,7 @@ class ContactsTabState extends State<ContactsTab> {
             const ConnectGooglePanel()
           else if (s.loadError != null && s.contacts.isEmpty)
             Panel(child: Text("Couldn't load your cards: ${s.loadError}"))
-          else if (_filter == 'dup')
+          else if (showDups)
             if (dups.isEmpty)
               Panel(
                 child: Text(
@@ -241,84 +169,163 @@ class ContactsTabState extends State<ContactsTab> {
   }
 }
 
+/// The search pill with the filter button beside it (Contacts, Follow-ups).
+class SearchAndFilter extends StatelessWidget {
+  const SearchAndFilter({
+    super.key,
+    required this.controller,
+    required this.filterCount,
+    required this.onChanged,
+    required this.onFilter,
+    this.onSubmitted,
+    this.focusNode,
+  });
+  final TextEditingController controller;
+  final FocusNode? focusNode;
+  final int filterCount;
+  final VoidCallback onChanged;
+  final VoidCallback onFilter;
+  final ValueChanged<String>? onSubmitted;
 
-/// One contact in a list: initials, name, status, role, note and when/where they were met.
+  @override
+  Widget build(BuildContext context) {
+    OutlineInputBorder outline(Color color) =>
+        OutlineInputBorder(borderRadius: BorderRadius.circular(99), borderSide: BorderSide(color: color));
+    return Row(
+      children: [
+        Expanded(
+          child: TextField(
+            controller: controller,
+            focusNode: focusNode,
+            textInputAction: TextInputAction.search,
+            onChanged: (_) => onChanged(),
+            onSubmitted: onSubmitted,
+            decoration: InputDecoration(
+              hintText: 'Search with name, status, tag, etc...',
+              fillColor: AppColors.surface,
+              contentPadding: const EdgeInsets.symmetric(vertical: 12),
+              border: outline(AppColors.border),
+              enabledBorder: outline(AppColors.border),
+              focusedBorder: outline(AppColors.primary),
+              prefixIcon: const Icon(AppIcons.search, color: AppColors.text, size: 20),
+              suffixIcon: controller.text.isEmpty
+                  ? null
+                  : IconButton(
+                      icon: const Icon(AppIcons.x, size: 18),
+                      onPressed: () {
+                        controller.clear();
+                        onChanged();
+                      },
+                    ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Badge(
+          isLabelVisible: filterCount > 0,
+          label: Text('$filterCount'),
+          backgroundColor: AppColors.primary,
+          child: IconButton(
+            tooltip: 'Filters',
+            style: IconButton.styleFrom(
+              backgroundColor: AppColors.surface,
+              side: const BorderSide(color: AppColors.border),
+              fixedSize: const Size(46, 46),
+            ),
+            onPressed: onFilter,
+            icon: const Icon(AppIcons.listFilter, color: AppColors.text),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// One contact in a list: initials, name, role and status; then where and when they were met, and the quick
+/// ways to reach them. With [waiting], how long they've been waiting is shown instead (Follow-ups).
 class ContactCard extends StatelessWidget {
-  const ContactCard({super.key, required this.contact});
+  const ContactCard({super.key, required this.contact, this.waiting = false});
   final Contact contact;
+  final bool waiting;
 
   @override
   Widget build(BuildContext context) {
     final c = contact;
     final theme = Theme.of(context);
-    final footer = [
-      if (c.event != null) c.event,
-      if (c.date != null) shortDate(c.date!),
-    ].join(' · ');
-    return Panel(
-      onTap: () => openPage(context, ContactScreen(contact: c)),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Initials(c.initials),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(c.title, style: theme.textTheme.titleMedium, maxLines: 1, overflow: TextOverflow.ellipsis),
-                    ),
-                    StatusBadge(c.status),
-                  ],
-                ),
-                if (c.roleLine.isNotEmpty) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    [c.business, if (c['Name'] != null) c.designation].whereType<String>().join(' · '),
-                    style: theme.textTheme.bodySmall?.copyWith(fontSize: 13),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
-                if (c.note != null) ...[
-                  const SizedBox(height: 6),
-                  Text('"${c.note}"', style: theme.textTheme.bodyMedium, maxLines: 2, overflow: TextOverflow.ellipsis),
-                ],
-                const SizedBox(height: 6),
-                // Tags in their colours, then where and when they were met; Ask Nitya on the right.
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Expanded(
-                      child: Wrap(
-                        spacing: 10,
-                        runSpacing: 4,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          for (final t in c.tags.take(3))
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(Icons.circle, size: 8, color: tagTone(t).strong),
-                                const SizedBox(width: 4),
-                                Text(t, style: TextStyle(color: tagTone(t).strong, fontWeight: FontWeight.w600, fontSize: 12.5)),
-                              ],
-                            ),
-                          if (footer.isNotEmpty)
-                            Text(footer, style: const TextStyle(color: AppColors.muted, fontWeight: FontWeight.w600, fontSize: 12.5)),
-                          if (!c.synced) const NotSyncedBadge(),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    AskNityaPill(onTap: () => openPage(context, NityaScreen(contact: c))),
-                  ],
-                ),
-              ],
+    final role = [if (c['Name'] != null) c.designation, c.business].whereType<String>().join(', ');
+    final days = c.date == null ? null : DateTime.now().difference(c.date!).inDays;
+    final footer = waiting
+        ? (days == null ? '' : (days == 0 ? 'Met today' : 'Waiting $days ${days == 1 ? 'day' : 'days'}'))
+        : [if (c.event != null) c.event, if (c.date != null) shortDate(c.date!)].join(' · ');
+    final phone = c.phone;
+    final email = c.email;
+    Widget action(String tip, Widget icon, VoidCallback onTap, {Color color = AppColors.primarySoft}) => Padding(
+          padding: const EdgeInsets.only(left: 6),
+          child: IconButton(
+            tooltip: tip,
+            style: IconButton.styleFrom(
+              backgroundColor: color,
+              fixedSize: const Size(34, 34),
+              minimumSize: const Size(34, 34),
+              padding: EdgeInsets.zero,
             ),
+            onPressed: onTap,
+            icon: icon,
+          ),
+        );
+    return Panel(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+      onTap: () => openPage(context, ContactScreen(contact: c)),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Initials(c.initials),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(c.title, style: theme.textTheme.titleMedium?.copyWith(fontSize: 15), maxLines: 1, overflow: TextOverflow.ellipsis),
+                    if (role.isNotEmpty || c.date != null)
+                      Text(role.isNotEmpty ? role : 'Met ${shortDate(c.date!)}',
+                          style: theme.textTheme.bodySmall, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              StatusBadge(c.status),
+            ],
+          ),
+          const SizedBox(height: 8),
+          const Divider(height: 1),
+          const SizedBox(height: 4),
+          Row(
+            children: [
+              Expanded(
+                child: Wrap(
+                  spacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if (footer.isNotEmpty)
+                      Text(footer, style: TextStyle(color: waiting ? AppColors.hot : AppColors.muted, fontSize: 12)),
+                    if (!c.synced) const NotSyncedBadge(),
+                  ],
+                ),
+              ),
+              if (phone != null && !waiting)
+                action('Call', const BrandIcon.call(), () => openLink(context, phoneUri(phone)), color: callTone.soft),
+              if (phone != null)
+                action('WhatsApp', const BrandIcon.whatsapp(), () => openLink(context, whatsappUri(phone)),
+                    color: whatsappTone.soft),
+              if (email != null)
+                action('Email', const BrandIcon.gmail(size: 17), () => openLink(context, emailUri(email)), color: emailTone.soft),
+              action('Ask Nitya', const BrandIcon.sparkles(), () => openPage(context, NityaScreen(contact: c)), color: aiTone.soft),
+              if (waiting)
+                action('Follow up', Icon(AppIcons.send, size: 17, color: sendTone.strong),
+                    () => openPage(context, FollowUpScreen(contact: c)),
+                    color: sendTone.soft),
+            ],
           ),
         ],
       ),
@@ -347,7 +354,7 @@ class _DuplicateGroupView extends StatelessWidget {
             decoration: BoxDecoration(color: tone.soft, borderRadius: BorderRadius.circular(14)),
             child: Row(
               children: [
-                Icon(Icons.content_copy_rounded, size: 18, color: tone.strong),
+                Icon(AppIcons.copy, size: 18, color: tone.strong),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text('${group.contacts.length} cards look like the same person',
@@ -355,7 +362,7 @@ class _DuplicateGroupView extends StatelessWidget {
                 ),
                 TextButton.icon(
                   onPressed: () => openPage(context, DuplicateCompareScreen(group: group)),
-                  icon: const Icon(Icons.compare_arrows_rounded, size: 18),
+                  icon: const Icon(AppIcons.arrowLeftRight, size: 18),
                   label: const Text('Compare'),
                 ),
               ],

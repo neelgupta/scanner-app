@@ -1,6 +1,7 @@
 /// A note box with a mic button: speak and the words are typed in (phone's speech recognition).
 library;
 
+import 'app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart';
@@ -62,23 +63,19 @@ class _VoiceNoteFieldState extends State<VoiceNoteField> {
   @override
   Widget build(BuildContext context) {
     return Panel(
-      padding: const EdgeInsets.fromLTRB(12, 12, 14, 12),
+      padding: const EdgeInsets.fromLTRB(12, 10, 14, 10),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Tooltip(
             message: _listening ? 'Stop' : 'Speak a note',
             child: InkWell(
-              borderRadius: BorderRadius.circular(14),
+              customBorder: const CircleBorder(),
               onTap: _toggle,
-              child: Container(
-                width: 52,
-                height: 52,
-                decoration: BoxDecoration(
-                  color: _listening ? const Color(0xFFDC2626) : AppColors.navy,
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Icon(_listening ? Icons.stop_rounded : Icons.mic_none_rounded, color: Colors.white),
+              child: CircleAvatar(
+                radius: 20,
+                backgroundColor: _listening ? AppColors.danger : AppColors.primarySoft,
+                child: Icon(_listening ? AppIcons.square : AppIcons.mic,
+                    size: 21, color: _listening ? Colors.white : AppColors.primary),
               ),
             ),
           ),
@@ -86,7 +83,7 @@ class _VoiceNoteFieldState extends State<VoiceNoteField> {
           Expanded(
             child: TextField(
               controller: widget.controller,
-              minLines: 2,
+              minLines: 1,
               maxLines: 5,
               textCapitalization: TextCapitalization.sentences,
               decoration: InputDecoration(
@@ -95,7 +92,7 @@ class _VoiceNoteFieldState extends State<VoiceNoteField> {
                 border: InputBorder.none,
                 enabledBorder: InputBorder.none,
                 focusedBorder: InputBorder.none,
-                contentPadding: const EdgeInsets.only(top: 4),
+                contentPadding: const EdgeInsets.symmetric(vertical: 8),
               ),
             ),
           ),
