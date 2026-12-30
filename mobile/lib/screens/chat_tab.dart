@@ -24,7 +24,6 @@ import 'email_details.dart';
 import 'email_templates_screen.dart';
 import 'home_tab.dart';
 import '../brand.dart';
-import 'filters_screen.dart';
 import 'nitya_screen.dart';
 import 'plans_screen.dart';
 
@@ -158,22 +157,15 @@ class ChatTabState extends State<ChatTab> {
   /// The card being replied to (a saved Contact or a QueueItem), like a WhatsApp reply. Null: the latest card.
   Object? _replyTo;
 
-  /// The header's search box, and the filters: with either in use only the matching cards' messages show.
+  /// The header's search box: with text in it only the matching cards' messages show.
   final _search = TextEditingController();
   bool _searching = false;
-  ContactFilters _filters = const ContactFilters();
 
   bool _matches(Object target) {
     final q = _searching ? _search.text.trim() : '';
-    if (q.isEmpty && _filters.count == 0) return true;
-    // A photo not read yet has no details: only "Card scan: Reading" finds it.
-    if (target is QueueItem) {
-      return q.isEmpty &&
-          _filters.contactCount == 0 &&
-          _filters.scan.contains(ContactFilters.reading) &&
-          target.status != QueueStatus.failed;
-    }
-    return target is Contact && _filters.matches(target) && target.matches(q);
+    if (q.isEmpty) return true;
+    // A photo not read yet has no details to search.
+    return target is Contact && target.matches(q);
   }
 
   final _scroll = ScrollController();
@@ -575,22 +567,6 @@ class ChatTabState extends State<ChatTab> {
                       _searching = !_searching;
                       _search.clear();
                     }),
-                  ),
-                  IconButton(
-                    tooltip: 'Filters',
-                    icon: Badge(
-                      isLabelVisible: _filters.count > 0,
-                      label: Text('${_filters.count}'),
-                      backgroundColor: AppColors.primary,
-                      child: const Icon(AppIcons.listFilter),
-                    ),
-                    onPressed: () async {
-                      final picked = await openPage<ContactFilters>(
-                        context,
-                        FiltersScreen(filters: _filters, contacts: s.contacts, duplicates: false, cardScan: true),
-                      );
-                      if (picked != null && mounted) setState(() => _filters = picked);
-                    },
                   ),
                 ],
               ),

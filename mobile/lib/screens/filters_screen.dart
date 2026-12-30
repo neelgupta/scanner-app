@@ -6,7 +6,7 @@ import '../records.dart';
 import '../theme.dart';
 import '../ui.dart';
 
-/// What Contacts, Follow-ups and Chat are narrowed to. Within a section any choice matches; sections add up.
+/// What Contacts and Follow-ups are narrowed to. Within a section any choice matches; sections add up.
 class ContactFilters {
   const ContactFilters({
     this.quick = const {},
@@ -19,7 +19,6 @@ class ContactFilters {
     this.to,
     this.minWaiting = 0,
     this.maxWaiting = waitingLimit,
-    this.scan = const {},
   });
 
   /// [hot], [due], [duplicates].
@@ -42,12 +41,8 @@ class ContactFilters {
   final int minWaiting;
   final int maxWaiting;
 
-  /// "Card scan" (Chat only): [saved], [reading].
-  final Set<String> scan;
-
   static const hot = 'Hot leads', due = 'Follow-up due', duplicates = 'Duplicates', noEvent = 'No event', noCity = 'No city';
   static const today = 'Today', yesterday = 'Yesterday', week = 'Last 7 days', month = 'Last 30 days', custom = 'Custom range';
-  static const saved = 'Saved', reading = 'Reading';
   static const waitingLimit = 30;
 
   /// "NASHIK", "Nashik " and "nashik" are one city.
@@ -59,14 +54,10 @@ class ContactFilters {
   bool get _byDate => added != null && (added != custom || from != null || to != null);
   bool get _byWaiting => minWaiting > 0 || maxWaiting < waitingLimit;
 
-  /// Filters that only a saved card can match (all but "Card scan").
-  int get contactCount =>
+  int get count =>
       quick.length + statuses.length + tags.length + events.length + cities.length + (_byDate ? 1 : 0) + (_byWaiting ? 1 : 0);
 
-  int get count => contactCount + scan.length;
-
   bool matches(Contact c) {
-    if (scan.isNotEmpty && !scan.contains(saved)) return false;
     if (quick.contains(hot) && !c.isHot) return false;
     if (quick.contains(due) && !c.isFollowUpDue) return false;
     if (statuses.isNotEmpty && !statuses.contains(c.status)) return false;
@@ -98,15 +89,12 @@ const _dates = [ContactFilters.today, ContactFilters.yesterday, ContactFilters.w
 
 /// The full-page filter list for saved cards. Returns the new filters on Apply, or null when closed.
 class FiltersScreen extends StatefulWidget {
-  const FiltersScreen({super.key, required this.filters, required this.contacts, this.duplicates = true, this.cardScan = false});
+  const FiltersScreen({super.key, required this.filters, required this.contacts, this.duplicates = true});
   final ContactFilters filters;
   final List<Contact> contacts;
 
   /// Whether "Duplicates" is offered (Contacts only).
   final bool duplicates;
-
-  /// Whether "Card scan" is offered (Chat only: the one place cards still being read are listed).
-  final bool cardScan;
 
   @override
   State<FiltersScreen> createState() => _FiltersScreenState();
@@ -118,7 +106,6 @@ class _FiltersScreenState extends State<FiltersScreen> {
   late final _tags = {...widget.filters.tags};
   late final _events = {...widget.filters.events};
   late final _cities = {...widget.filters.cities};
-  late final _scan = {...widget.filters.scan};
   late String? _added = widget.filters.added;
   late DateTime? _from = widget.filters.from;
   late DateTime? _to = widget.filters.to;
@@ -131,7 +118,6 @@ class _FiltersScreenState extends State<FiltersScreen> {
         tags: _tags,
         events: _events,
         cities: _cities,
-        scan: _scan,
         added: _added,
         from: _from,
         to: _to,
@@ -142,7 +128,7 @@ class _FiltersScreenState extends State<FiltersScreen> {
   void _changed() => setState(() {});
 
   void _clear() => setState(() {
-        for (final s in [_quick, _status, _tags, _events, _cities, _scan]) {
+        for (final s in [_quick, _status, _tags, _events, _cities]) {
           s.clear();
         }
         _added = _from = _to = null;
@@ -289,10 +275,6 @@ class _FiltersScreenState extends State<FiltersScreen> {
             }),
           ),
         ]),
-        if (widget.cardScan)
-          FilterSection('Card scan', chosen: _scan.length, children: [
-            ...filterOptions([ContactFilters.saved, ContactFilters.reading], _scan, _changed),
-          ]),
       ],
     );
   }
