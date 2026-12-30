@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
-import "./globals.css";
 
 export const metadata: Metadata = { title: "NoKard", robots: { index: false, follow: false } };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
+  // suppressHydrationWarning: the landing page adds a class to <html> before React loads.
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
       <body>{children}</body>
     </html>
   );

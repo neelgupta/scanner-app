@@ -1,0 +1,21 @@
+# NoKard
+
+> Scan business cards and grow your network. NoKard's AI reads the details, researches the contact, saves to Google Sheets and drafts your follow-up. 10 free scans.
+
+NoKard is an AI business card scanner and networking follow-up app for iPhone and Android. You photograph a card, AI reads the details, researches the person, and drafts the WhatsApp or email follow-up. The user always reviews and taps Send; NoKard never sends messages on its own. Every new account gets 10 free scans. Google Sheets, Drive and Gmail are optional. Duplicates are grouped for comparison and never merged automatically.
+
+## Key facts
+- Category: business card scanner, visiting card scanner, AI contact management, follow-up app
+- Platforms: Android (Google Play) and iPhone (App Store), plus a web dashboard on the same account
+- Free trial: 10 free scans per new account
+- Your data: contacts live in NoKard; optional Google Sheet and Drive are in the user's own Google account
+
+## Pages
+- [NoKard home: product overview, how it works, features, FAQ](https://nokard.in/)
+- [How it works](https://nokard.in/#how-it-works)
+- [Features](https://nokard.in/#features)
+- [FAQ](https://nokard.in/#faq)
+- [Download](https://nokard.in/#download)
+
+## Optional
+- [Full text version of this page for language models](https://nokard.in/llms-full.txt)

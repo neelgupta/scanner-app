@@ -1,0 +1,55 @@
+# NoKard: AI Business Card Scanner & Networking Follow-up App
+
+Scan business cards and grow your network. NoKard's AI reads the details, researches the contact, saves to Google Sheets and drafts your follow-up. 10 free scans.
+
+## What NoKard does
+- AI business card scanner for networking: reads name, designation, business, phone, email, website and address from a photo
+- Scan both sides of a card, up to three cards read at a time in the background
+- Optional Google Sheet in your own account with the card photo saved to your own Drive
+- Ask Nitya: AI assistant that researches one contact from the card, the company website and the web
+- AI search in plain language, for example cards from Turkey
+- AI-drafted WhatsApp and email follow-ups: you review and tap Send
+- Follow-up reminders and a list of everyone you still need to follow up with
+- Event tagging, tags, notes and lead status for every contact
+- Duplicate detection: cards sharing an email or phone are grouped and compared side by side, never merged automatically
+- Share your own QR card
+- Web dashboard to manage your contacts on a bigger screen
+
+## How it works
+1. **Photograph the card.** Tap Scan or open the Chat and take a photo of the card, front and back if needed. Keep shooting: cards are read in the background, up to three at a time.
+2. **AI reads the details.** Name, designation, business, phone numbers, emails, website and address are pulled from the photo, and the contact appears right in the chat with Save, Note, Email and Ask Nitya buttons.
+3. **Review, tag and save.** Pick the event you are at, add quick tags, a typed or spoken note, and set a lead status. The contact is saved in NoKard and, if you have connected Google, in your own Sheet.
+4. **AI drafts it, you send it.** AI drafts a WhatsApp or email message. Send it now, or schedule it and let NoKard remind you. Everyone you still need to follow up with sits in one list.
+
+## Frequently asked questions
+### What is NoKard?
+NoKard is an AI business card scanner and networking follow-up app that turns business cards into contacts. You photograph a card, AI reads the details, and you save it. From there NoKard helps you organise contacts, search them, and follow up with AI-drafted WhatsApp or email messages.
+
+### What does the AI do in NoKard?
+Four things. It reads the details from a photo of a business card. Ask Nitya, an AI assistant for one contact, reads the company website and searches the web to tell you who they are and how to approach them. AI search understands plain-language questions such as "cards from Turkey". And AI drafts WhatsApp and email follow-ups from what you know about the person. You always review, edit and send them yourself.
+
+### How many free scans do I get?
+Every new account starts with 10 free scans. When they are used up, the app shows the plans available for continuing to scan.
+
+### Can I save my contacts to Google Sheets?
+Yes. If you connect your Google account, NoKard writes each saved card as a row in a Google Sheet in your own account, with columns such as Name, Designation, Business, Email, Contact, Website, Event, Tags, Status and your notes. It is optional, and cards are always saved in NoKard first.
+
+### How can I follow up with the people I meet?
+Open a contact and choose Follow up. AI drafts a WhatsApp or email message using what you know about the person (role, business, event, your notes). You review it and send it yourself, now or at a time you schedule — NoKard reminds you when it is ready. You can also set up template emails that go out from your own Gmail.
+
+### Does NoKard send WhatsApp messages automatically?
+No. NoKard prepares the message and opens WhatsApp with it typed in, and you tap Send. WhatsApp does not let apps send messages on their own, and you stay in control of what goes out.
+
+### What is Ask Nitya?
+Ask Nitya is an AI assistant for one contact at a time. Ask who the person is, what their company does or how to approach them, and it answers using the card details, the company website and a web search. It only answers questions about that card.
+
+### Can I find and manage duplicate contacts?
+Yes. The Duplicates filter groups cards that share an email address or phone number, and you can compare them side by side. NoKard never merges contacts automatically.
+
+## Facts to keep accurate
+- 10 free scans for every new account.
+- WhatsApp follow-ups are prepared by NoKard; the user taps Send.
+- Google Sheet, Drive and Gmail connections are optional.
+- Duplicates are never merged automatically.
+
+Canonical page: https://nokard.in/

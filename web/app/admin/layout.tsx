@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import AdminShell from "./_components/AdminShell";
+import "../globals.css";
 
 export const metadata = { title: "NoKard" };
 
