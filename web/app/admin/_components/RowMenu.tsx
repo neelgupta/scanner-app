@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from "react";
 
 export type MenuItem = { label: string; onSelect: () => void; danger?: boolean };
 
-type Pos = { right: number; top?: number; bottom?: number };
+type Pos = { right: number; top: number | "auto"; bottom?: number };
 
 export function RowMenu({ items, label }: { items: MenuItem[]; label: string }) {
   const [pos, setPos] = useState<Pos | null>(null);
@@ -53,7 +53,8 @@ export function RowMenu({ items, label }: { items: MenuItem[]; label: string }) 
     const r = button.current!.getBoundingClientRect();
     const right = window.innerWidth - r.right;
     const height = items.length * 38 + 14;
-    setPos(r.bottom + 4 + height > window.innerHeight ? { right, bottom: window.innerHeight - r.top + 4 } : { right, top: r.bottom + 4 });
+    // Upwards needs top: "auto", or the .menu class's own `top` pushes the menu off the screen.
+    setPos(r.bottom + 4 + height > window.innerHeight ? { right, top: "auto", bottom: window.innerHeight - r.top + 4 } : { right, top: r.bottom + 4 });
   }
 
   // Nothing the signed-in person may do here: no button at all.

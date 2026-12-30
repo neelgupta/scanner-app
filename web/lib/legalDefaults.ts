@@ -7,7 +7,7 @@
 import type { LegalKey } from "./legal";
 
 /** When this text was last changed: the "Last updated" date until an admin saves their own. */
-export const DEFAULTS_UPDATED = "2026-12-18T00:00:00.000Z";
+export const DEFAULTS_UPDATED = "2026-12-30T00:00:00.000Z";
 
 const TERMS = `
 <p>These Terms &amp; Conditions ("Terms") govern your use of the NoKard mobile app, the NoKard web panel and related services (together, the "Service"), provided by {{company}} ("we", "us", "our"). By creating an account, logging in or using the Service, you agree to these Terms and to our <a href="/privacy">Privacy Policy</a>. If you do not agree, please do not use the Service.</p>
@@ -132,6 +132,7 @@ const PRIVACY = `
 <li>Photos of the cards you scan (front and back) and the details read from them, such as names, job titles, companies, phone numbers, email addresses, websites and addresses.</li>
 <li>Anything you add to a contact: notes (typed, or dictated using your phone's speech recognition), the event you met them at, follow-up status, reminders and messages you draft.</li>
 <li>Your own "My card" details, if you set them up.</li>
+<li>If you set up a visitor form for an event: the details visitors send you through it.</li>
 </ul>
 <h3>Email</h3>
 <ul>
@@ -149,6 +150,7 @@ const PRIVACY = `
 <p>{{/plans}}</p>
 <h3>Usage and technical data</h3>
 <p>When you last used the app, how many cards you have scanned, which screens you open and the steps you take in the app or web panel (for example, scanning a card or connecting Google{{plans}}, or starting a purchase{{/plans}}), your app version, records of the AI processing done for your account (to manage costs and fair use), your IP address and server logs used for security and troubleshooting. This activity record does not include the contents of your cards or messages.</p>
+<p>The mobile app also sends crash reports and diagnostics (such as your device model, operating system version, an installation ID and your username) through Google Firebase Crashlytics, and, if you allow notifications, a device token used by Google Firebase Cloud Messaging to deliver them.</p>
 
 <h2>2. How we use your data</h2>
 <ul>
@@ -178,7 +180,7 @@ const PRIVACY = `
 
 <h2>6. Who we share data with</h2>
 <ul>
-<li><strong>Service providers</strong> who help us run NoKard, under contracts that protect your data: Google Cloud (hosting and database, in India), Microsoft Azure, OpenAI and Google (AI processing),{{plans}} Razorpay (payments),{{/plans}} and email delivery services for our service emails.</li>
+<li><strong>Service providers</strong> who help us run NoKard, under contracts that protect your data: Google Cloud (hosting and database, in India), Microsoft Azure, OpenAI and Google (AI processing),{{plans}} Razorpay (payments),{{/plans}} Google Firebase (crash reports and push notifications), and email delivery services for our service emails.</li>
 <li><strong>People you choose to share with:</strong> contacts you email or message, people you share your My card link with, and, if My network is on, other users who also have it on (your name, phone number and approximate distance and location).</li>
 <li><strong>Your organisation:</strong> if your account was given to you by an organisation, its administrators may see your account and data in the web panel.</li>
 <li><strong>When the law requires it,</strong> or to protect the rights, safety and security of our users, the public or {{company}}.</li>
@@ -190,7 +192,7 @@ const PRIVACY = `
 <li><strong>Camera:</strong> to photograph business cards.</li>
 <li><strong>Microphone:</strong> only when you tap the mic to dictate a note. Speech is turned into text by your phone's speech recognition service.</li>
 <li><strong>Location:</strong> only when you turn on My network.</li>
-<li><strong>Notifications:</strong> to remind you of scheduled follow-ups.</li>
+<li><strong>Notifications:</strong> to remind you of scheduled follow-ups, and to send service messages such as nearby alerts, offers and plan reminders.</li>
 </ul>
 <p>"Save to phone contacts" opens your phone's own contact screen, so NoKard does not need access to your contact list. You can change permissions at any time in your phone's settings.</p>
 
@@ -201,6 +203,9 @@ const PRIVACY = `
 <li>{{plans}}Payment and invoice records are kept for as long as tax and accounting laws require, even after an account is closed.{{/plans}}</li>
 <li>When you delete your account in the app (<strong>Profile → Delete account</strong>), we immediately erase your cards and their photos, notes, events, email templates and attachments, emails waiting to be sent, your Gmail connection, Ask Nitya chats and research, your location, profile photo, name, email address, mobile number and password, and NoKard's data on your phone. We keep{{plans}} payment and GST invoice records as tax law requires, and{{/plans}} usage and cost counts, which stay linked only to your username (no name or contact details). If you ask us by email instead, we do the same within 30 days. Data in your own Google Sheet and Drive stays under your control.</li>
 </ul>
+
+<h2 id="delete">Deleting your NoKard account</h2>
+<p>In the NoKard app, open <strong>Profile → Delete account</strong>, type DELETE and confirm. If you no longer have the app, send a deletion request from your registered email address to {{email}}; we delete the account and its data within 30 days. What is erased and what we keep is described in "How long we keep data" above.</p>
 
 <h2>9. Security</h2>
 <p>Data travels to and from our servers over encrypted connections (HTTPS). Passwords are hashed, and Google access tokens are stored encrypted. Access to the admin panel is limited by roles and permissions. No system is completely secure, so please use a strong password and keep your phone protected.</p>

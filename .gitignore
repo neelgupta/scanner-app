@@ -35,3 +35,5 @@ web/AGENTS.md
 
 # Firebase config: never commit
 mobile/android/app/google-services.json
+/play-store
+/play-store.zip
