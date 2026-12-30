@@ -1,0 +1,6 @@
+/* TEAM */
+Product: NoKard
+
+/* SITE */
+Standards: HTML5, CSS3, React
+Last update: 2026-12-30
